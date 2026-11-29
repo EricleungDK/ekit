@@ -797,6 +797,11 @@ def main(argv):
         parser.error("--stats-out applies to baseline only (mutmut's stats for the shards)")
     if args.stats_in is not None and args.check != "mutants":
         parser.error("--stats-in applies to mutants only (the baseline's --stats-out dir)")
+    if args.stats_out is not None and (not args.stats_out or os.path.lexists(args.stats_out)
+                                       and not os.path.isdir(args.stats_out)):
+        parser.error(f"--stats-out: want a directory path (one that does not exist yet is made), not {args.stats_out!r}")
+    if args.stats_in is not None and not args.stats_in:
+        parser.error("--stats-in: want a directory path, not ''")
     if args.linked_issue and args.check not in ("r2", "all"):
         parser.error("--linked-issue applies to r2 and all (the subcommands that run R2)")
     if args.check == "merge":

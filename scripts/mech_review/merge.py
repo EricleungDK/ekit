@@ -74,7 +74,7 @@ def load_envelope(path):
 
 MUT_SUMS = ("mutant_build_s", "mutant_test_s")  # summed over the shards
 BASE_KEYS = ("baseline_build_s", "baseline_test_s")  # measured once, by the baseline step (#46)
-FIXED = "before_first_mutant_s"  # each shard's seconds before its first mutant (#130): summed, never defaulted
+FIXED = "listing_s"  # each shard's listing step, its stats run in it when it had none handed over (#130): summed
 
 
 def _num(x):
@@ -86,7 +86,7 @@ def combine_timing(items, tested, baseline_timing=None):
     Mutant build and test sums and the average are kept when every shard reported them. A shard that tested nothing
     counts as zero for the sums (it has no mutant time to report). A crashed shard (no timing, tested unknown) drops them,
     so a missing shard never shrinks a total silently. Baseline seconds come once, from the baseline step, never summed
-    over the shards. The time before the first mutant (#130) is summed when every shard reported it. Wall is the
+    over the shards. The listing seconds (#130) are summed when every shard reported them. Wall is the
     slowest shard (they run in parallel); per-shard wall is kept; top five slowest."""
     reported = [(lab, t, n) for lab, t, n in items if t or n == 0]
     out = {}

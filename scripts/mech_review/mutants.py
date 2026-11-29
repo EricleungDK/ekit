@@ -1473,7 +1473,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, version), stats_out)
+        save_stats(crate, stats_key(rv, crate, version, runner), stats_out)
     rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
@@ -1492,17 +1492,25 @@ STATS_FILE = "mutmut-stats.json"
 STATS_KEY = "ekit-r3-stats-key.json"
 STATS_FORMAT = 1
 STATS_STALE = (("head", "for another head"), ("project_dir", "for another project dir"),
-               ("mutmut", "for another mutmut version"), ("config", "for another mutmut config"))
+               ("mutmut", "for another mutmut version"), ("config", "for another mutmut config"),
+               ("python", "for another python environment"), ("pytest_addopts", "for other PYTEST_ADDOPTS"))
+# the suite's python (the python3 on PATH, the venv that holds mutmut in CI and r3-local): its version and every
+# installed distribution, the test plugins included
+ENV_PROBE = ["python3", "-c", "import sys\nfrom importlib import metadata\nprint(sys.version)\n"
+             "print('\\n'.join(sorted(f\"{d.metadata.get('Name')}=={d.version}\" for d in metadata.distributions())))"]
 
 
-def stats_key(rv, crate, version):
-    """what mutmut's stats in crate are valid for: the head commit, the project dir, mutmut's `--version` line and the
-    pyproject.toml the run reads (the [tool.mutmut] table R3 wrote, the repo's pytest options). Called once that table
-    is written, so the file is there."""
+def stats_key(rv, crate, version, runner):
+    """what mutmut's stats in crate are valid for: the head commit, the project dir, mutmut's `--version` line, the
+    pyproject.toml the run reads (the [tool.mutmut] table R3 wrote, the repo's pytest options), the suite's python
+    (ENV_PROBE's output, hashed; None when the probe fails, which no key matches) and PYTEST_ADDOPTS. Called once the
+    table is written, so the file is there."""
     with open(os.path.join(crate, "pyproject.toml"), "rb") as f:
         config = hashlib.sha256(f.read()).hexdigest()
+    rc, env = runner(ENV_PROBE, crate, PROBE_TIMEOUT)
+    python = hashlib.sha256(env.encode("utf-8", "surrogateescape")).hexdigest() if rc == 0 else None
     return {"format": STATS_FORMAT, "head": rv.head, "project_dir": rv.project_dir, "mutmut": _first_line(version),
-            "config": config}
+            "config": config, "python": python, "pytest_addopts": os.environ.get("PYTEST_ADDOPTS", "")}
 
 
 def clear_stats(out):
@@ -1515,9 +1523,10 @@ def clear_stats(out):
 
 
 def save_stats(crate, key, out):
-    """the stats mutmut kept in crate, with their key, into out; nothing when it kept none."""
+    """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
+    early) or when the suite's python could not be probed."""
     src = os.path.join(crate, "mutants", STATS_FILE)
-    if not os.path.isfile(src):
+    if not os.path.isfile(src) or key["python"] is None:
         return
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
@@ -1541,16 +1550,47 @@ def load_stats(src, crate, key):
         doc = json.loads(data)
     except ValueError:
         return "unreadable"
-    if not isinstance(theirs, dict) or theirs.get("format") != STATS_FORMAT or not isinstance(doc, dict) \
-            or "tests_by_mangled_function_name" not in doc:
+    if not isinstance(theirs, dict) or theirs.get("format") != STATS_FORMAT or not mutmut_loads(doc):
         return "unreadable"
     for field, why in STATS_STALE:
-        if theirs.get(field) != key[field]:
+        if key[field] is None or theirs.get(field) != key[field]:
             return why
     os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
     with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
         f.write(data)
     return None
+
+
+def _table(x, of):
+    return isinstance(x, dict) and all(isinstance(k, str) and of(v) for k, v in x.items())
+
+
+def _strs(x):
+    return isinstance(x, list) and all(isinstance(v, str) for v in x)
+
+
+def _seconds(x):
+    return _secs(x) is not None
+
+
+# the keys mutmut 3.8.1's stats.load_stats pops, each with the shape it then uses: the first three it requires; any
+# key it does not pop fails its `assert not data`
+STATS_SHAPE = {"tests_by_mangled_function_name": lambda x: _table(x, _strs),
+               "duration_by_test": lambda x: _table(x, _seconds),
+               "stats_time": lambda x: x is None or _seconds(x),
+               "function_hashes": lambda x: _table(x, lambda v: isinstance(v, str)),
+               "function_dependencies": lambda x: _table(x, _strs),
+               "config_fingerprint": lambda x: _table(x, lambda v: isinstance(v, str)),
+               "watched_file_hashes": lambda x: _table(x, lambda v: isinstance(v, str)),
+               "git_commit": lambda x: x is None or isinstance(x, str)}
+STATS_REQUIRED = ("tests_by_mangled_function_name", "duration_by_test", "stats_time")
+
+
+def mutmut_loads(doc):
+    """True when mutmut 3.8.1's load_stats takes doc as it is: a table with its required keys, no key it does not
+    know, each of the shape it uses. A file it would crash on is never handed over."""
+    return isinstance(doc, dict) and all(k in doc for k in STATS_REQUIRED) and \
+        all(k in STATS_SHAPE and STATS_SHAPE[k](v) for k, v in doc.items())
 
 
 def stats_note(why):
@@ -1598,15 +1638,19 @@ class Mutmut:
 
     def check(self, rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=DEFAULT_MAX_MUTANTS, stats_in=None):
         """stats_in (#130): the baseline's stats dir; used when its key is this run's, else mutmut runs its own stats
-        run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports its
-        seconds before step 2, its listing with the stats run in it, as timing.before_first_mutant_s."""
-        said = []  # the handoff's word, once it is known
-        check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, said)
-        if said:
-            check = dict(check, note=check["note"] + said[0])
+        run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports the
+        seconds of its listing step (step 1, which holds mutmut's stats run when it has no stats handed over) as
+        timing.listing_s, on every result after that step ran. Step 2's own start (the clean run of the shard's
+        mutants' tests, mutmut's forced-fail check) is not in it."""
+        run = {}  # what step 1 said: the handoff's note, the listing's seconds
+        check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run)
+        if "note" in run:
+            check = dict(check, note=check["note"] + run["note"])
+        if "listing_s" in run:
+            check = dict(check, timing=dict(check.get("timing") or {}, listing_s=run["listing_s"]))
         return check, ents
 
-    def _check(self, rv, cmd, budget_min, shard, runner, max_mutants, stats_in, said):
+    def _check(self, rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run):
         repo, mb, head, adapter, test_globs, project_dir = rv
         cmd = cmd or self.default_cmd
         # every shard lists the mutants of all changed files and runs its own share of the capped, risk-ordered list
@@ -1630,13 +1674,14 @@ class Mutmut:
                                      "(python toolchain step) or set setup-command"), []
             t0 = time.monotonic()
             if stats_in is not None:
-                said.append(stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version))))
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner)))
             base = shlex.split(cmd)
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
             rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
-            listed_s = round(time.monotonic() - t0, 2) if shard else None  # a shard's time before its first mutant
+            if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
+                run["listing_s"] = round(time.monotonic() - t0, 2)
             stop = _run_stopped(rc, text, (EARLY, NO_MATCH))
             if stop:
                 return stop
@@ -1669,8 +1714,6 @@ class Mutmut:
                 if not own:
                     check = apply_cap(_check("pass", "0 mutants in this shard" + off_note(off), 0, 0), own, extra,
                                       max_mutants)
-                    if listed_s is not None:
-                        check["timing"] = {"before_first_mutant_s": listed_s}  # its listing ran all the same
                     return empty_share(check, counted), []
                 # step 2: only the mutants of the touched functions run (this shard's share, when that is not all)
                 filters = touched if len(own) == len(inside) else [_glob_escape(n) for n in own]
@@ -1754,8 +1797,6 @@ class Mutmut:
                                         "counting an unlocated mutant as outside the diff, or as a fail without a look")])
             shown = f"{tested}/{total if total is not None else '?'}"
             timing = {"wall_s": round(wall, 2)}
-            if listed_s is not None:
-                timing["before_first_mutant_s"] = listed_s
             fails = [e for e in ents if e["severity"] == "fail"]
             if rc == "timeout":
                 if fails:
