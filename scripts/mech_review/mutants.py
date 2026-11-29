@@ -21,6 +21,7 @@ Verdict (per shard):
 """
 import ast
 import fnmatch
+import hashlib
 import itertools
 import json
 import math
@@ -1447,9 +1448,10 @@ def _unmeasured(rv, shards, why):
     return p
 
 
-def _py_measure(rv, files, cmd, runner, wt, budget):
+def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     """(the suite's test seconds, mutants on changed lines) in the worktree wt at head, or why not (a str). files: the
-    changed production files under project-dir (repo-root paths)."""
+    changed production files under project-dir (repo-root paths). stats_out (#130): where the listing's stats go, with
+    their key, for the shards."""
     repo, mb, head, adapter, test_globs, project_dir = rv
     crate, bad = crate_check(rv, wt)
     if bad:
@@ -1459,8 +1461,8 @@ def _py_measure(rv, files, cmd, runner, wt, budget):
     # first the config: mutmut 3.8.1 reads it before any command, --version included
     if not _write_config(crate, paths, lambda sources: also_copy(repo, head, project_dir, sources)):
         return "the repo already configures mutmut ([tool.mutmut])"
-    rc, text = runner(base + ["--version"], crate, PROBE_TIMEOUT)
-    if rc != 0 or not text.startswith("mutmut, version"):
+    rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
+    if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
     test_s, why = _suite_seconds(runner, crate, budget)
     if why:
@@ -1470,6 +1472,8 @@ def _py_measure(rv, files, cmd, runner, wt, budget):
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
+    if stats_out is not None:
+        save_stats(crate, stats_key(rv, crate, version), stats_out)
     rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
@@ -1480,6 +1484,81 @@ def _py_measure(rv, files, cmd, runner, wt, budget):
     return test_s, len(kept)
 
 
+# #130: mutmut 3.8.1 keeps its stats (which tests reach which function, each test's time) in mutants/mutmut-stats.json
+# and loads them there before its run (stats.py load_stats; __main__.py collect_or_load_stats): with the file there it
+# runs no stats run, only the tests the file does not know. The baseline step keeps its listing's file for the shards,
+# with a key of what it is valid for; a shard uses it only when the key is its own.
+STATS_FILE = "mutmut-stats.json"
+STATS_KEY = "ekit-r3-stats-key.json"
+STATS_FORMAT = 1
+STATS_STALE = (("head", "for another head"), ("project_dir", "for another project dir"),
+               ("mutmut", "for another mutmut version"), ("config", "for another mutmut config"))
+
+
+def stats_key(rv, crate, version):
+    """what mutmut's stats in crate are valid for: the head commit, the project dir, mutmut's `--version` line and the
+    pyproject.toml the run reads (the [tool.mutmut] table R3 wrote, the repo's pytest options). Called once that table
+    is written, so the file is there."""
+    with open(os.path.join(crate, "pyproject.toml"), "rb") as f:
+        config = hashlib.sha256(f.read()).hexdigest()
+    return {"format": STATS_FORMAT, "head": rv.head, "project_dir": rv.project_dir, "mutmut": _first_line(version),
+            "config": config}
+
+
+def clear_stats(out):
+    """an earlier run's stats in out are never handed on: the baseline removes them before it lists."""
+    for name in (STATS_FILE, STATS_KEY):
+        try:
+            os.remove(os.path.join(out, name))
+        except FileNotFoundError:
+            pass
+
+
+def save_stats(crate, key, out):
+    """the stats mutmut kept in crate, with their key, into out; nothing when it kept none."""
+    src = os.path.join(crate, "mutants", STATS_FILE)
+    if not os.path.isfile(src):
+        return
+    os.makedirs(out, exist_ok=True)
+    shutil.copyfile(src, os.path.join(out, STATS_FILE))
+    with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
+        json.dump(key, f)
+
+
+def load_stats(src, crate, key):
+    """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate; else why not:
+    missing, unreadable, or for another head, project dir, mutmut version or config. Nothing is written then."""
+    try:
+        with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
+            theirs = json.load(f)
+        with open(os.path.join(src, STATS_FILE), "rb") as f:
+            data = f.read()
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
+    except (OSError, ValueError):
+        return "unreadable"
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return "unreadable"
+    if not isinstance(theirs, dict) or theirs.get("format") != STATS_FORMAT or not isinstance(doc, dict) \
+            or "tests_by_mangled_function_name" not in doc:
+        return "unreadable"
+    for field, why in STATS_STALE:
+        if theirs.get(field) != key[field]:
+            return why
+    os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
+    with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
+        f.write(data)
+    return None
+
+
+def stats_note(why):
+    """the shard note's word on mutmut's stats (#130): handed over by the baseline, or its own run and why."""
+    return "; stats from the baseline (no stats run here)" if why is None else \
+        f"; own stats run: the baseline's stats are {why}"
+
+
 class Mutmut:
     """R3 for python: mutmut 3.8.1 on the changed production files, in the crate dir of a worktree at head. mutmut has no
     line filter and writes mutants for whole files, so it runs in two steps: list the mutants (LIST_ONLY), then run only
@@ -1488,7 +1567,7 @@ class Mutmut:
     in its output); the per-mutant timeout is mutmut's own (timeout_multiplier), so --mutant-timeout is not applied."""
     default_cmd = "mutmut"
 
-    def baseline(self, rv, cmd, budget_min, shards, runner=None, max_mutants=DEFAULT_MAX_MUTANTS):
+    def baseline(self, rv, cmd, budget_min, shards, runner=None, max_mutants=DEFAULT_MAX_MUTANTS, stats_out=None):
         """The baseline step (python, #64): the whole suite runs once at head (the session time in pytest's JUnit XML is
         the measured test time) and step 1 lists the mutants on changed lines; the shard count follows from their cost,
         as for rust, and no mutant on a changed line runs no shard. A baseline that measures nothing (no mutmut, a suite
@@ -1502,7 +1581,7 @@ class Mutmut:
         budget = None if budget_min is None else budget_min * 60
         t0 = time.monotonic()
         with red.worktree(repo, head) as wt:
-            got = _py_measure(rv, files, cmd, runner, wt, budget)
+            got = _py_measure(rv, files, cmd, runner, wt, budget, stats_out)
         if isinstance(got, str):
             return _unmeasured(rv, shards, got)
         test_s, mutants = got
@@ -1517,7 +1596,17 @@ class Mutmut:
         chk["timing"] = {"wall_s": round(time.monotonic() - t0, 2), "baseline_test_s": round(test_s, 2)}
         return _payload(True, count, mutants, None, chk, [])
 
-    def check(self, rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=DEFAULT_MAX_MUTANTS):
+    def check(self, rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=DEFAULT_MAX_MUTANTS, stats_in=None):
+        """stats_in (#130): the baseline's stats dir; used when its key is this run's, else mutmut runs its own stats
+        run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports its
+        seconds before step 2, its listing with the stats run in it, as timing.before_first_mutant_s."""
+        said = []  # the handoff's word, once it is known
+        check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, said)
+        if said:
+            check = dict(check, note=check["note"] + said[0])
+        return check, ents
+
+    def _check(self, rv, cmd, budget_min, shard, runner, max_mutants, stats_in, said):
         repo, mb, head, adapter, test_globs, project_dir = rv
         cmd = cmd or self.default_cmd
         # every shard lists the mutants of all changed files and runs its own share of the capped, risk-ordered list
@@ -1535,16 +1624,19 @@ class Mutmut:
                                  lambda sources: also_copy(repo, head, project_dir, sources)):
                 return _check("n/a", f"the repo already configures mutmut ([tool.mutmut]) in {project_dir} (env): "
                                      "R3 cannot set only_mutate; not overridden"), []
-            rc, text = runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT)
-            if rc != 0 or not text.startswith("mutmut, version"):
+            rc, version = runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT)
+            if rc != 0 or not version.startswith("mutmut, version"):
                 return _check("n/a", f"mutmut not installed (env): `{cmd}` not runnable; install mutmut 3.8.1 "
                                      "(python toolchain step) or set setup-command"), []
             t0 = time.monotonic()
+            if stats_in is not None:
+                said.append(stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version))))
             base = shlex.split(cmd)
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
             rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
+            listed_s = round(time.monotonic() - t0, 2) if shard else None  # a shard's time before its first mutant
             stop = _run_stopped(rc, text, (EARLY, NO_MATCH))
             if stop:
                 return stop
@@ -1577,6 +1669,8 @@ class Mutmut:
                 if not own:
                     check = apply_cap(_check("pass", "0 mutants in this shard" + off_note(off), 0, 0), own, extra,
                                       max_mutants)
+                    if listed_s is not None:
+                        check["timing"] = {"before_first_mutant_s": listed_s}  # its listing ran all the same
                     return empty_share(check, counted), []
                 # step 2: only the mutants of the touched functions run (this shard's share, when that is not all)
                 filters = touched if len(own) == len(inside) else [_glob_escape(n) for n in own]
@@ -1660,6 +1754,8 @@ class Mutmut:
                                         "counting an unlocated mutant as outside the diff, or as a fail without a look")])
             shown = f"{tested}/{total if total is not None else '?'}"
             timing = {"wall_s": round(wall, 2)}
+            if listed_s is not None:
+                timing["before_first_mutant_s"] = listed_s
             fails = [e for e in ents if e["severity"] == "fail"]
             if rc == "timeout":
                 if fails:
@@ -2157,29 +2253,37 @@ def cannot_start(err):
         "names; the tool itself is installed", "a mutation check that did not run")])
 
 
-def baseline(rv, cmd=None, budget_min=None, shards=4, runner=None, max_mutants=DEFAULT_MAX_MUTANTS):
+def baseline(rv, cmd=None, budget_min=None, shards=4, runner=None, max_mutants=DEFAULT_MAX_MUTANTS, stats_out=None):
     """The baseline step for mb..head (#46): run the shards or not, how many, the per-mutant timeout derived from the
     measured baseline, and R3 when it ends the check (fail, n/a, or no mutant). Skipped without a production change.
-    Returns {run, count, mutants, timeout, check, entries}."""
+    stats_out (#130, python): the dir that gets mutmut's stats and their key for the shards (an earlier run's are
+    removed first). Returns {run, count, mutants, timeout, check, entries}."""
     tool = _built_in(rv)
+    if stats_out is not None:
+        os.makedirs(stats_out, exist_ok=True)
+        clear_stats(stats_out)
     if not red.prod_changes(rv):
         return _payload(False, 0, 0, None, _check("skipped", "no production file changed"), [])
     try:
-        return tool.baseline(rv, cmd, budget_min, shards, runner, max_mutants=max_mutants)
+        kw = {"stats_out": stats_out} if isinstance(tool, Mutmut) else {}  # the other tools keep no stats
+        return tool.baseline(rv, cmd, budget_min, shards, runner, max_mutants=max_mutants, **kw)
     except red.CannotStart as e:
         return _payload(False, 0, 0, None, *cannot_start(e))
 
 
-def run(rv, cmd=None, budget_min=None, shard=None, mutant_timeout=None, runner=None, max_mutants=DEFAULT_MAX_MUTANTS):
+def run(rv, cmd=None, budget_min=None, shard=None, mutant_timeout=None, runner=None, max_mutants=DEFAULT_MAX_MUTANTS,
+        stats_in=None):
     """R3 for mb..head. Returns (check, entries). Skipped without a production change; n/a without the tool.
     mutant_timeout None is auto (see CargoMutants). max_mutants: the cap per PR (#26). The stack's tool runs in the
-    crate dir of a worktree at head (the caller's checkout does not move)."""
+    crate dir of a worktree at head (the caller's checkout does not move). stats_in (#130, python): the baseline's
+    stats dir (Mutmut.check); the other tools run no stats step and ignore it."""
     runner = runner or default_runner()
     tool = _built_in(rv)
     if not red.prod_changes(rv):
         return _check("skipped", "no production file changed"), []
     try:
-        check, ents = tool.check(rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=max_mutants)
+        kw = {"stats_in": stats_in} if isinstance(tool, Mutmut) else {}
+        check, ents = tool.check(rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=max_mutants, **kw)
     except red.CannotStart as e:
         return cannot_start(e)
     if check["status"] == "partial":

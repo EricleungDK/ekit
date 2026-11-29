@@ -81,6 +81,8 @@ def _timing_lines(env):
         parts.append(f"{tested}/{total if _num(total) else '?'} mutants")
     if _num(t.get("wall_s")):
         parts.append(f"{_fmt(t['wall_s'])}s wall")
+    if _num(t.get("before_first_mutant_s")):  # #130: the fixed cost, every shard's summed by merge
+        parts.append(f"{_fmt(t['before_first_mutant_s'])}s before the first mutant (shards summed)")
     detail = []
     if _num(t.get("mutant_build_s")):
         detail.append(f"build {_fmt(t['mutant_build_s'])}s")

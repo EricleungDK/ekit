@@ -242,6 +242,12 @@ def build_parser():
                         "of shards that ran (0 only when --baseline says none ran)")
     p.add_argument("--envelope", action="append", metavar="K=FILE",
                    help="merge only: result of shard K (0-based), repeatable; a missing shard fails R3 with a CI entry")
+    p.add_argument("--stats-out", metavar="DIR",
+                   help="baseline only (#130, python): write mutmut's stats and the key they are valid for to DIR, "
+                        "for the shards' --stats-in")
+    p.add_argument("--stats-in", metavar="DIR",
+                   help="mutants only (#130, python): the baseline's --stats-out DIR; used when its key is this run's "
+                        "(no stats run of the shard's own), else the shard runs its own and its note says why")
     p.add_argument("--baseline", metavar="FILE", help="merge only: the baseline step's result (`baseline` output)")
     p.add_argument("--baseline-reason", metavar="WHY",
                    help="merge only: why there is no baseline result (its job produced none): R3 fails with a CI entry")
@@ -340,7 +346,8 @@ def _baseline(parser, args, adapter=None):
     try:
         if adapter is None:
             env = engine.baseline(args.repo, args.base, args.head, args.stack, args.test_paths, args.mutants_cmd,
-                                  args.mutation_budget, shards, project_dir=args.project_dir, max_mutants=args.max_mutants)
+                                  args.mutation_budget, shards, project_dir=args.project_dir, max_mutants=args.max_mutants,
+                                  stats_out=args.stats_out)
         else:  # an adapter file's (#19): its declared tool's baseline, or n/a with no tool
             base, head, rv = _review(args, adapter)
             p = mutation_tool.baseline(rv, args.mutants_cmd, args.mutation_budget, shards, max_mutants=args.max_mutants)
@@ -786,6 +793,10 @@ def main(argv):
         parser.error("--fixtures applies to all and r0, and to red and mutants with --r0 (R0's fixture dir)")
     if args.r0 is not None and args.check not in R0_SIDE:
         parser.error("--r0 applies to red, all and mutants (R0's runtime half)")
+    if args.stats_out is not None and args.check != "baseline":
+        parser.error("--stats-out applies to baseline only (mutmut's stats for the shards)")
+    if args.stats_in is not None and args.check != "mutants":
+        parser.error("--stats-in applies to mutants only (the baseline's --stats-out dir)")
     if args.linked_issue and args.check not in ("r2", "all"):
         parser.error("--linked-issue applies to r2 and all (the subcommands that run R2)")
     if args.check == "merge":
@@ -826,7 +837,7 @@ def main(argv):
                          mutation_budget=args.mutation_budget, shard=args.shard, mutant_timeout=args.mutant_timeout,
                          project_dir=args.project_dir, adapter=adapter, max_mutants=args.max_mutants,
                          fixtures_dir=args.fixtures, r0=_r0_inputs(args, adapter, args.stack),
-                         linked_issues=args.linked_issue)
+                         linked_issues=args.linked_issue, stats_in=args.stats_in)
     except (gitio.Die, r0.FixtureError) as e:
         print(f"mech-review: {e}", file=sys.stderr)
         return 2
