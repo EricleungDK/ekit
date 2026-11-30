@@ -490,7 +490,7 @@ class SetupDetection(unittest.TestCase):
         with open(os.path.join(_kit.ROOT, "tests", "fixtures", "adapters", "maven.toml"), encoding="utf-8") as f:
             adapter = f.read()
         rc, env = self.doctor(dict(JAVA, **{".ekit/adapters/maven.toml": adapter}))
-        self.assertEqual((rc, env["detected"], env["setup"]), (1, {"stack": "maven", "project_dir": "."}, None))
+        self.assertEqual((rc, env["detected"], env["setup"]), (0, {"stack": "maven", "project_dir": "."}, None))
         self.assertEqual(self.entries(env), [(
             "adapter-fix", "confirm", ".ekit/adapters/maven.toml",
             "`maven` in . is checked through the repo's adapter file: doctor trial-runs the built-in stacks only",

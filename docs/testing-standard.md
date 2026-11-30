@@ -68,6 +68,8 @@ Status, one item per check, stack or feature, one line each and a blank line bet
 
 - R0's editing rules compare every plan entry with its twin (the base entry with the same folder and adapter), not the first one per folder, and judge a base entry that leaves a folder with entries left in it like an edit of them (#24); see [CI doc](mech-review-ci.md#r0-adapter-proof).
 
+- Adopting mech-review (#137): the setup PR (no stack on the base, no caller there, its own plan reads) and a PR on a plan whose stacks are all `planned` run on the `dormant` stack: D runs, the other checks read n/a naming the stacks not yet checked, and the check is green, never `no result`; `doctor` exits 0 when every entry is `confirm`, and `--stack` takes a stack the repo's adapter files or plan declare.
+
 ## Contents
 
 1. [Good test](#1-good-test)
