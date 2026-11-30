@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from . import (adapter_file, detect, doctor, engine, gitio, merge, mutation_tool, parser_cmd, parser_install, r0, r0_runtime, red,
-               report, resolve, stack_plan)
+               report, resolve, stack_plan, sweep)
 from .stack import ADAPTERS
 
 
@@ -764,7 +764,6 @@ def main(argv):
     if argv[:1] == ["parser-install"]:
         return parser_install.main(argv[1:], project_dir_arg)
     if argv[:1] == ["sweep"]:  # #132: the scheduled R3 sweep on main (python)
-        from . import sweep
         return sweep.main(argv[1:], project_dir_arg, budget_arg, max_mutants_arg)
     parser = build_parser()
     args = parser.parse_args(argv)
