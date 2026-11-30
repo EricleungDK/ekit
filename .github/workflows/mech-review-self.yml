@@ -25,5 +25,8 @@ jobs:
         .ekit/scenarios/**
       protected-paths: '.github/**'
       # a PR that touches the large functions of the engine has thousands of mutants in them, and each missed one
-      # costs a whole-suite run: more than the default 10 minutes
-      mutation-budget: '20'
+      # costs a whole-suite run: more than the default 10 minutes. #131: 160 riskiest first (40 a shard), measured on
+      # e05a90c at about 20 s a mutant after a 2-3 min listing (docs/mech-review-ci.md, R3 cap); 30 minutes leaves a
+      # shard about 14 for the whole suite's clean run and one retry (418-465 s each on CI) on a survivor
+      mutation-budget: '30'
+      max-mutants: '160'

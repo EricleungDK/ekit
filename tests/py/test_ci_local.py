@@ -125,7 +125,8 @@ class Inputs(Tmp):
         self.assertIn("stack: python\n", wf)
         self.assertIn("test-paths: |\n        tests/**\n        .ekit/scenarios/**\n      protected-paths", wf)
         self.assertIn("protected-paths: '.github/**'\n", wf)
-        self.assertIn("mutation-budget: '20'\n", wf)
+        self.assertIn("mutation-budget: '30'\n", wf)
+        self.assertIn("max-mutants: '160'\n", wf)
 
     def test_the_red_first_job_runs_r0s_runtime_half(self):
         with open(CALLED, encoding="utf-8") as f:
@@ -174,7 +175,7 @@ class Inputs(Tmp):
         (argv, _), = fake.step("r3")
         self.assertEqual(argv, [sys.executable, "-I", R3_LOCAL, "--repo", self.tmp, "--base", BASE, "--head", HEAD,
                                 "--stack", "python", "--test-paths", "tests/**", "--test-paths", ".ekit/scenarios/**",
-                                "--mutation-budget", "20", "--env-dir", "/x/env"])
+                                "--mutation-budget", "30", "--max-mutants", "160", "--env-dir", "/x/env"])
 
     def test_without_an_env_dir_r3_local_uses_its_own_temp_dir(self):
         fake = Fake()

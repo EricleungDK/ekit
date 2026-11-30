@@ -1,0 +1,143 @@
+name: mech-sweep
+
+# The scheduled R3 sweep on main (#132): mutmut over scripts/**, a batch of the mutants no run has tested yet, riskiest
+# first. The record of what was tested lives in the actions cache (a new entry per run attempt, restored by prefix; an
+# entry unused for 7 days is evicted, and the sweep then starts over: the open issues' markers still keep it from naming
+# a mutant twice). A confirmed MISSED mutant becomes an issue (one per file, labelled mech-sweep). The engine never calls
+# GitHub: it prints the issue actions and the post job applies them. See docs/mech-review-ci.md#scheduled-sweep.
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mech-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Python toolchain
+        # the same pins as the mech-review workflow's python R3 (pytest, mutmut 3.8.1), in a venv on PATH
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/py-venv"
+          "$RUNNER_TEMP/py-venv/bin/python" -m pip install --quiet "pytest==9.2.0" "mutmut==3.8.1"
+          echo "$RUNNER_TEMP/py-venv/bin" >> "$GITHUB_PATH"
+      - name: Restore the sweep record
+        # the newest record any earlier run saved (a miss, the first run or an evicted entry: an empty record)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mech-sweep-record
+          key: mech-sweep-record-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mech-sweep-record-
+      - name: Open sweep issues
+        # the open issues labelled mech-sweep with their comments: the engine comments on a file's open issue and never
+        # names a mutant one of them already names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/issues?state=open&labels=mech-sweep&per_page=100" \
+            --jq '[.[] | select(.pull_request == null) | {number, body}]' | jq -s 'add // []' > issues.json
+          : > open-issues.jsonl
+          jq -c '.[]' issues.json | while IFS= read -r issue; do
+            n=$(jq -r .number <<< "$issue")
+            comments=$(gh api --paginate "repos/$REPO/issues/$n/comments?per_page=100" --jq '[.[].body]' | jq -s 'add // []')
+            jq -c --argjson c "$comments" '. + {comments: $c}' <<< "$issue" >> open-issues.jsonl
+          done
+          jq -s . open-issues.jsonl > open-issues.json
+      - name: Sweep
+        # exit 0: a result (missed mutants are issue actions, not a failure); 1: nothing tested (n/a: mutmut not
+        # runnable, a listing the budget ended; fail: the suite is red at main); 2: usage or git error
+        run: |
+          set -uo pipefail
+          mkdir -p mech-sweep-out
+          args=(--repo . --head HEAD --paths 'scripts/**' --test-paths 'tests/**' --test-paths '.ekit/scenarios/**')
+          args+=(--record-in mech-sweep-record/record.json --record-out mech-sweep-out/record.json)
+          args+=(--open-issues open-issues.json --max-mutants 40 --mutation-budget 120)
+          rc=0
+          python3 -I -S scripts/mech-review.py sweep "${args[@]}" > mech-sweep-out/result.json || rc=$?
+          jq -r .summary mech-sweep-out/result.json >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || true
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::mech-review sweep exit $rc: nothing tested, the record not saved"
+            exit "$rc"
+          fi
+      - name: Upload the sweep result
+        uses: actions/upload-artifact@v4
+        with:
+          name: mech-sweep
+          path: mech-sweep-out
+          overwrite: true
+
+  post:
+    # the only job that can write issues; it runs no repo code. A comment that cannot be posted (a locked issue) opens
+    # the action's fallback issue instead; an action that still fails takes its mutants out of the saved record (tested
+    # and reported), so the next run tries only those again, and the job fails. The record is saved either way.
+    needs: sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mech-sweep
+          path: mech-sweep-out
+      - name: Post the issue actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          res=mech-sweep-out/result.json
+          if [ "$(jq '.issues | length' "$res")" -gt 0 ]; then
+            gh label create mech-sweep --repo "$REPO" --force --color B60205 \
+              --description "a mutant of main no test kills (scheduled R3 sweep, #132)" || echo "::warning::label not made"
+          fi
+          failed='[]'
+          while IFS= read -r act; do
+            ok=0
+            case "$(jq -r .action <<< "$act")" in
+              comment)
+                n=$(jq -r .issue <<< "$act")
+                if jq '{body}' <<< "$act" | gh api --method POST "repos/$REPO/issues/$n/comments" --input - > /dev/null; then
+                  ok=1
+                else
+                  echo "::warning::comment on #$n not posted: opening a new issue instead"
+                  jq '.fallback | {title, body, labels}' <<< "$act" \
+                    | gh api --method POST "repos/$REPO/issues" --input - > /dev/null && ok=1
+                fi ;;
+              create)
+                jq '{title, body, labels}' <<< "$act" | gh api --method POST "repos/$REPO/issues" --input - > /dev/null && ok=1 ;;
+            esac
+            if [ "$ok" -ne 1 ]; then
+              echo "::error::issue action for $(jq -r .file <<< "$act") not posted: its mutants are tried again next run"
+              failed=$(jq -c --argjson k "$(jq -c '.keys' <<< "$act")" '. + $k' <<< "$failed")
+            fi
+          done < <(jq -c '.issues[]' "$res")
+          mkdir -p mech-sweep-record
+          jq --argjson f "$failed" \
+            '.tested |= with_entries(select(.key as $k | $f | any(. == $k) | not)) | .reported -= $f' \
+            mech-sweep-out/record.json > record.tmp && mv record.tmp mech-sweep-record/record.json
+          [ "$failed" = '[]' ]
+      - name: Save the sweep record
+        # also when an action failed: the record then lacks only that action's mutants
+        if: ${{ !cancelled() && hashFiles('mech-sweep-record/record.json') != '' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: mech-sweep-record
+          key: mech-sweep-record-${{ github.run_id }}-${{ github.run_attempt }}

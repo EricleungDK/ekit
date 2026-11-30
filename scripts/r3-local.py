@@ -12,7 +12,7 @@ same time with the CI budget each, and the merge. Prints the merged summary, R3'
 entries and the unconfirmed survivors (#79: a mutant mutmut reports surviving whose whole-suite retry the budget did
 not reach; a missed mutant until a test kills it). Defaults are the workflow's (test-paths tests/**, budget 10,
 max-mutants 40); pass your caller's inputs (ekit: --test-paths 'tests/**' --test-paths '.ekit/scenarios/**'
---mutation-budget 20). The run tests the head commit: uncommitted changes are not in it. The shards share this
+--mutation-budget 30 --max-mutants 160). The run tests the head commit: uncommitted changes are not in it. The shards share this
 machine's CPUs (CI gives each its own runner), so wall times and mutmut's own timeouts can differ from CI's. setup-command and extra-apt-packages are not run.
 --env-dir keeps the tool and the results (reused while the pins and requirements match); default: a temp dir, removed.
 One run at a time on this machine (#120): a second run, any user's and any env dir's, waits for the first, naming its

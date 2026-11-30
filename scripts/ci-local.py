@@ -13,8 +13,8 @@ scenarios:
          R1 runs on every branch (--agent-prefix '*'): a local branch is often not named as the PR's.
   suite  python -m unittest discover -s tests/py on CI's Python (3.14) through uv with no project
          (uv run --no-project): no uv.lock and no .venv in the repo; one left there anyway is a failed step.
-  r3     scripts/r3-local.py with the same inputs and --mutation-budget 20: a fail entry or an unconfirmed survivor
-         fails the step.
+  r3     scripts/r3-local.py with the same inputs, --mutation-budget 30 and --max-mutants 160: a fail entry or an
+         unconfirmed survivor fails the step.
   scenarios  every .ekit/scenarios scenario (scenarios.py run, the one beside this file; #115), as the tests
          workflow's scenarios job runs it (#116): a FAIL fails the step, naming each; one this machine cannot run
          is not run here, naming it and what is missing: the runner's NOT-RUN (no shell for its run file), or a
@@ -51,7 +51,8 @@ RUNNER = os.path.join(SCRIPTS, "scenarios.py")
 STACK = "python"
 TEST_PATHS = ("tests/**", ".ekit/scenarios/**")
 PROTECTED_PATHS = (".github/**",)
-MUTATION_BUDGET = "20"
+MUTATION_BUDGET = "30"
+MAX_MUTANTS = "160"
 CI_PYTHON = "3.14"
 UV = ["uv", "run", "--no-project", "--python", CI_PYTHON]
 LEFT_BEHIND = ("uv.lock", ".venv")  # what a uv run with a project writes into the repo
@@ -146,7 +147,8 @@ def suite(run, a):
 
 
 def r3(run, a):
-    argv = [sys.executable, "-I", R3_LOCAL] + _inputs(a) + ["--mutation-budget", MUTATION_BUDGET]
+    argv = [sys.executable, "-I", R3_LOCAL] + _inputs(a)
+    argv += ["--mutation-budget", MUTATION_BUDGET, "--max-mutants", MAX_MUTANTS]
     argv += ["--env-dir", a.r3_env_dir] if a.r3_env_dir else []
     rc, out, err = run(argv)
     _show(out, err)
