@@ -39,7 +39,7 @@ A MISSED mutant is a change to your code that no test noticed. For each one, in 
 
 Never kill a mutant by asserting an internal call (`mock.assert_called_with(...)` on your own helper), by pinning a message's wording that no user relies on, or by moving or rewriting the line so the check no longer sees it. The entry's `hint` says the same.
 
-`N more caught only by the whole suite` in the R3 note is not a failure: those lines are tested, but only by a test that starts the program or imports it another way. Prefer adding a test that calls the function.
+`N more caught only by the whole suite` in the R3 note is not a failure: those lines are tested, but only by a test that starts the program or imports it another way. Prefer adding a test that calls the function. `N more caught by the targeted tests` is not a failure either: the module's own tests, or the PR's changed test files, caught them in a retry. An `unconfirmed survivor` (a `confirm` entry) is untested, not passed: read it as MISSED until a test kills it, or give R3 the budget to confirm it.
 
 ## Rounds
 

@@ -32,21 +32,27 @@ class Clock:
 
 class Timed(FakeMutmut):
     """FakeMutmut whose commands take time: costs {"list": mutmut's listing, "run": its run of the mutants, "suite":
-    one whole-suite run}; the rest take none. A mutmut run cut by its budget has run the first of its mutants."""
+    one whole-suite run, "retry" (optional, else "suite"): one whole-suite run on a mutant, "targeted" (optional): one
+    run of named test files (#131)}; the rest take none. A mutmut run cut by its budget has run the first of its
+    mutants."""
 
     def __init__(self, statuses, clock, costs, **kw):
         super().__init__(statuses, edits=EDITS, **kw)
         self.clock, self.costs = clock, costs
 
-    def cost(self, argv):
+    def cost(self, argv, cwd):
+        if argv[0] == "python3" and argv[len(mutants.SUITE):]:  # a run that names test files is a targeted one (#131)
+            return self.costs["targeted"]
         if argv[0] == "python3":
-            return self.costs["suite"]
+            with open(os.path.join(cwd, "calc.py")) as f:
+                mutated = f.read() != self.unmutated
+            return self.costs.get("retry", self.costs["suite"]) if mutated else self.costs["suite"]
         if argv[1] == "run":
             return self.costs["list" if argv[2:] == [mutants.LIST_ONLY] else "run"]
         return 0
 
     def __call__(self, argv, cwd, timeout):
-        need = self.cost(argv)
+        need = self.cost(argv, cwd)
         if timeout is not None and need > timeout:
             self.clock.now += timeout
             if argv[0] == "python3":
@@ -73,8 +79,11 @@ class Cli(DiffOfSub):
         env = json.loads(r.stdout)
         return env, r.returncode
 
-    def fake(self, statuses, list_s=1, run_s=1, suite_s=1, **kw):
-        return Timed(statuses, Clock(), {"list": list_s, "run": run_s, "suite": suite_s}, **kw)
+    def fake(self, statuses, list_s=1, run_s=1, suite_s=1, targeted_s=1, retry_s=None, **kw):
+        costs = {"list": list_s, "run": run_s, "suite": suite_s, "targeted": targeted_s}
+        if retry_s is not None:
+            costs["retry"] = retry_s
+        return Timed(statuses, Clock(), costs, **kw)
 
     @staticmethod
     def unconfirmed(env):
@@ -101,8 +110,9 @@ class TestUnconfirmedSurvivors(Cli):
         self.assertEqual([e for e in env["entries"] if e["severity"] == "fail"], [])
 
     def test_a_retry_the_budget_cuts_short_is_an_unconfirmed_survivor(self):
-        # 60 s: 40 for mutmut, 15 for the clean suite run, then 5 left for a retry that takes 15
-        fake = self.fake({SUB1: "survived", SUB2: "killed"}, list_s=20, run_s=20, suite_s=15)
+        # 60 s: 20 for mutmut, 15 for the clean suite run, then 25 left: room for one retry as long as the clean run
+        # (#131's bound), but this one takes 30
+        fake = self.fake({SUB1: "survived", SUB2: "killed"}, list_s=10, run_s=10, suite_s=15, retry_s=30)
         env, rc = self.mutants_cli(fake, 1)
         self.assertEqual((rc, len(fake.suite_runs), fake.applied), (0, 1, [SUB1]))  # the clean run only ends
         self.assertEqual((env["checks"]["R3"]["status"], env["checks"]["R3"]["tested"]), ("partial", 1))
