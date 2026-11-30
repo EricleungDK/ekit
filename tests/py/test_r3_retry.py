@@ -200,6 +200,17 @@ class TestCleanRunFits(Retry):
         env, rc = self.mutants_cli(fake, 10)
         self.assertEqual((rc, len(fake.suite_runs), env["entries"]), (0, 2, []))
 
+    def test_a_targeted_clean_run_stops_at_the_budget_when_less_is_left_than_the_suites_expected_time(self):
+        # 60 s, 20 left after mutmut; the targeted tests need 100 s, the suite is expected to take 400: the budget,
+        # not the 400 s hang limit, ends their clean run, so no retry is reached and the shard ends on time
+        fake = self.stats_fake({"tests/test_calc.py::test_sub": 400.0}, targeted_s=100, suite_fails_on=["c = a + b"])
+        env, rc = self.mutants_cli(fake, 1)
+        self.assertEqual((rc, fake.applied, fake.suite_runs), (0, [], []))
+        self.assertEqual(fake.clock.now - 1000, 60)
+        self.assertEqual([mutation(e) for e in self.unconfirmed(env)], [("calc.py", 6, M1)])
+        self.assertIn("1 unconfirmed survivor (budget hit before the targeted retry): untested",
+                      env["checks"]["R3"]["note"])
+
     def test_a_clean_run_and_one_retry_that_just_fit_run(self):
         # 578 s left after the targeted retry: exactly twice the expected 289 s
         fake = self.stats_fake({"tests/test_calc.py::test_sub": 289.0}, suite_fails_on=["c = a + b"])
