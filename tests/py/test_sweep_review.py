@@ -8,7 +8,7 @@ import unittest
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import mutants, sweep
-from test_sweep import F1, F2, G1, G2, H1, SimMutmut, SweepRepo
+from test_sweep import F1, F2, G1, G2, H1, SimMutmut, SweepRepo, git
 
 
 class NoApply(SimMutmut):
@@ -298,6 +298,33 @@ class TestRound2Units(unittest.TestCase):
         for text in ("a-->b", "x<!--y", "p\nq"):
             marker = sweep.file_marker(text)
             self.assertEqual((marker.count("<!--"), marker.count("-->"), "\n" in marker), (1, 1, False), marker)
+
+
+class TestTargetedTier(Review):
+    """#131's retry, on main: a module's own test files are its targeted set (no PR: no changed test files)."""
+
+    def setUp(self):
+        super().setUp()
+        for rel in ("tests/test_text.py", "tests/test_misc.py"):  # a set over half the test files is left out
+            self.write(rel, "def test_x():\n    pass\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "more tests")
+
+    def test_a_modules_own_test_catches_a_survivor_with_no_whole_suite_run(self):
+        fake = SimMutmut({F2: "survived"}, targeted_kills={"tests/test_calc.py": ["a + b"]})
+        out = self.run_issues(fake)
+        self.assertEqual([v["verdict"] for v in out["verdicts"] if v["mutant"] == F2], ["caught"])
+        self.assertEqual((out["issues"], out["unconfirmed"]), ([], []))
+        self.assertIn(["tests/test_calc.py"], fake.targeted_runs)
+        self.assertEqual(fake.suite_runs, 0)
+
+    def test_a_survivor_its_own_tests_miss_goes_on_to_the_whole_suite(self):
+        fake = SimMutmut({F2: "survived"}, targeted_kills={"tests/test_text.py": ["a + b"]})
+        out = self.run_issues(fake)
+        self.assertEqual([v["verdict"] for v in out["verdicts"] if v["mutant"] == F2], ["missed"])
+        self.assertEqual(fake.targeted_runs, [["tests/test_calc.py"], ["tests/test_calc.py"]])  # clean, then F2
+        self.assertEqual(fake.suite_runs, 2)  # clean, then F2
+        self.assertEqual([i["action"] for i in out["issues"]], ["create"])
 
 
 if __name__ == "__main__":

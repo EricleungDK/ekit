@@ -218,8 +218,11 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
                 found.append((n, v["file"], v["line"], v["desc"], statuses[n]))
         outcome = {}  # a survivor's verdict after the whole suite; none on a cut run: each one unconfirmed
         if found and not cut:
+            # #131's tiers: a module's own test files first (no PR on main: no changed test files), then the whole suite
             outcome, why = _confirm(runner, base, crate, project_dir, found,
-                                    lambda: None if budget is None else budget - (time.monotonic() - t0))
+                                    lambda: None if budget is None else budget - (time.monotonic() - t0),
+                                    mutants.targeted_tests(rv, wt, files),
+                                    mutants.py_order([f[0] for f in found], ranks), mutants.suite_seconds(crate))
             if why:
                 result["note"] = why
         for v in verdicts:
@@ -236,41 +239,42 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
     return result
 
 
-def _confirm(runner, base, crate, project_dir, found, left):
-    """({survivor name: (verdict, why unconfirmed or None)}, the run's note or None) from R3's whole-suite retry (mutants.whole_suite), read from what it
-    returns and from the runs it makes (each `mutmut apply` and the suite run after it): missed only when the whole
-    suite ran with the mutant in place and passed (its `passed`); caught when that run failed; other when it hung;
-    unconfirmed for the rest: a retry the budget did not reach or cut short, an apply that failed or wrote nothing, a
-    whole suite that fails on the unmutated tree. An unconfirmed survivor opens no issue and is tried again."""
-    after, clean, at = {}, [], [None]  # the suite's exit after each applied mutant; the clean run's; the one applied
+def _confirm(runner, base, crate, project_dir, found, left, targets=None, order=None, suite_s=None):
+    """({survivor name: (verdict, why unconfirmed or None)}, the run's note or None) from R3's survivor retry
+    (mutants.retry_survivors, #131: the module's targeted tests, then the whole suite), read from what it returns and
+    from the runs it makes (each `mutmut apply` and the test run after it): missed only when the whole suite ran with
+    the mutant in place and passed (its `passed`); caught when a run with it in place failed; other when the whole
+    suite hung on it; unconfirmed for the rest: a retry the budget did not reach, cut short or left no room for (the
+    reason retry_survivors gives), an apply that failed or wrote nothing, a whole suite that fails on the unmutated
+    tree. An unconfirmed survivor opens no issue and is tried again."""
+    after, clean, at = {}, [], [None]  # each applied mutant's test runs' exits; the whole suite's clean run; the applied
 
     def watch(argv, cwd, timeout):
         rc, text = runner(argv, cwd, timeout)
         if argv[:len(base) + 1] == base + ["apply"]:
             at[0] = argv[len(base) + 1] if rc == 0 else None
-        elif argv == mutants.SUITE:
-            if at[0] is None and not clean and not after:
+        elif argv[:len(mutants.SUITE)] == mutants.SUITE:  # the whole suite, or it on a targeted set of test files
+            if at[0] is not None:
+                after.setdefault(at[0], []).append(rc)
+            elif argv == mutants.SUITE:
                 clean.append(rc)
-            elif at[0] is not None:
-                after[at[0]] = rc
             at[0] = None
         return rc, text
-    _, state = mutants.whole_suite(watch, base, crate, project_dir, found, left)
-    unreached = {f[0] for f in state["unreached"]}
-    red = bool(clean) and clean[0] not in (0, "timeout")
+    _, state = mutants.retry_survivors(watch, base, crate, project_dir, found, left, targets, order, suite_s)
+    red = any(rc not in (0, "timeout") for rc in clean)
     out = {}
     for name, *_ in found:
-        rc = after.get(name)
+        rcs = after.get(name, [])
         if name in state["passed"]:
             out[name] = ("missed", None)
+        elif any(isinstance(rc, int) and not isinstance(rc, bool) and rc != 0 for rc in rcs):
+            out[name] = ("caught", None)
+        elif name in state["why"]:
+            out[name] = ("unconfirmed", state["why"][name][1])
         elif red:
             out[name] = ("unconfirmed", RED_SUITE)
-        elif name in unreached:
-            out[name] = ("unconfirmed", CLEAN_CUT if clean == ["timeout"] else RETRY_CUT)
-        elif rc == "timeout":
+        elif rcs and rcs[-1] == "timeout":
             out[name] = ("other", None)
-        elif isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
-            out[name] = ("caught", None)
         else:
             out[name] = ("unconfirmed", NOT_APPLIED)
     waiting = sum(1 for v, _ in out.values() if v == "unconfirmed")
@@ -279,17 +283,15 @@ def _confirm(runner, base, crate, project_dir, found, left):
         why = f"the whole suite fails on the unmutated tree (exit {clean[0]}): {waiting} survivor(s) unconfirmed"
     elif clean == ["timeout"]:
         why = f"the whole suite's clean run hit the budget: {waiting} survivor(s) unconfirmed"
-    elif waiting > len(unreached):
-        why = (f"{waiting - len(unreached)} survivor(s) unconfirmed: the whole suite did not run with them in place "
-               "(mutmut apply failed or wrote nothing)")
+    elif waiting > len(state["unreached"]):
+        why = (f"{waiting - len(state['unreached'])} survivor(s) unconfirmed: the whole suite did not run with them in "
+               "place (mutmut apply failed or wrote nothing)")
     return out, why
 
 
 # why a survivor is unconfirmed, as the summary lists it
 CUT_RUN = "the budget ended mutmut's run before the whole suite could try it"
 RED_SUITE = "the whole suite fails on the unmutated tree"
-CLEAN_CUT = "the whole suite's clean run hit the budget"
-RETRY_CUT = "the budget did not reach its whole-suite retry, or cut it short"
 NOT_APPLIED = "mutmut apply failed or wrote nothing"
 
 

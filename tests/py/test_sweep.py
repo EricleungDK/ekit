@@ -62,17 +62,31 @@ class SimMutmut:
     """mutmut 3.8.1 as the sweep drives it. statuses: {mutant name: the status a run of it ends with} (default killed);
     suite_kills: texts whose presence in a file makes the whole suite fail (the suite catches that mutant)."""
 
-    def __init__(self, statuses=None, suite_kills=(), spec=SPEC, cut_run=False):
-        # cut_run: the budget ends the run of the batch once its mutants ran (the runner reads it as `timeout`)
+    def __init__(self, statuses=None, suite_kills=(), spec=SPEC, cut_run=False, targeted_kills=None):
+        # cut_run: the budget ends the run of the batch once its mutants ran (the runner reads it as `timeout`);
+        # targeted_kills: {test file: texts}: a run of the suite on given test files (#131's targeted retry) fails when
+        # one of them is a test file here and a production file holds one of its texts; any other such run passes
         self.statuses, self.suite_kills, self.spec, self.cut_run = dict(statuses or {}), tuple(suite_kills), spec, cut_run
+        self.targeted_kills = dict(targeted_kills or {})
         self.ran, self.runs, self.applied, self.budgets, self.config = set(), [], [], [], None
+        self.suite_runs, self.targeted_runs = 0, []  # whole-suite runs; the test files of each targeted run
         self.list_rc, self.results_rc = None, 0  # list_rc: how the list-only run ends instead of mutmut's no-match
 
     def names(self):
         return [name(file, fn, n) for file, fn, n, _, _ in self.spec]
 
     def __call__(self, argv, cwd, timeout):
+        if argv[:len(mutants.SUITE)] == mutants.SUITE and len(argv) > len(mutants.SUITE):
+            tests = argv[len(mutants.SUITE):]
+            self.targeted_runs.append(tests)
+            texts = [t for test in tests for t in self.targeted_kills.get(test, ())]
+            for file in {s[0] for s in self.spec}:
+                with open(os.path.join(cwd, file)) as f:
+                    if any(t in f.read() for t in texts):
+                        return 1, "1 failed"
+            return 0, f"{len(tests)} passed"
         if argv == mutants.SUITE:
+            self.suite_runs += 1
             for file in {s[0] for s in self.spec}:
                 with open(os.path.join(cwd, file)) as f:
                     if any(t in f.read() for t in self.suite_kills):
