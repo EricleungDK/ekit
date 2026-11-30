@@ -40,7 +40,7 @@ from . import red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
-from .stack import ts_runner
+from .stack import PY_TEST_FILE, ts_runner
 
 DEFAULT_CMD = "cargo mutants"
 PROBE_TIMEOUT = 120  # seconds for `cargo mutants --version`
@@ -459,7 +459,8 @@ def unconfirmed_entry(file, line, desc):
     mutation has (missed_key), and the field UNCONFIRMED_FIELD."""
     e = entry("R3", file, line, missed_key(file, desc), "agent-fixable", "confirm",
               f"{UNCONFIRMED} {file}:{line}: {desc}",
-              "no test mutmut ran kills this mutant, and the budget ended before the whole suite could try it: treat "
+              "no test mutmut ran kills this mutant, nor do its targeted tests, and the budget ended before the whole "
+              "suite could try it: treat "
               f"it as MISSED. Add an assert that fails for this mutant: {desc}." + HOW,
               "treating an unconfirmed survivor as tested")
     e[UNCONFIRMED_FIELD] = True
@@ -1033,69 +1034,183 @@ SUITE_FACTOR, SUITE_FLOOR = 5, 30  # one suite run on a mutant may take 5x the c
 
 
 def suite_state():
-    """whole_suite's state before any retry: {caught, hung, passed, unreached}"""
-    return {"caught": 0, "hung": 0, "passed": set(), "unreached": []}
+    """the retry's state before any run: {caught, targeted, hung, passed, unreached}: caught by the whole suite, caught
+    by the targeted tests (#131), hung a run, ran the whole suite and passed (names), not confirmed (items)"""
+    return {"caught": 0, "targeted": 0, "hung": 0, "passed": set(), "unreached": []}
 
 
-def whole_suite(runner, base, crate, project_dir, found, left):
+# a test file's import statement that names the module (#131): `import calc`, `from pkg import calc`, `from pkg.calc
+# import x`, `from . import calc`; the stem as a whole word (`calc_util` and `calculate` do not name `calc`)
+TEST_IMPORT = r"^[ \t]*(?:from|import)[ \t][^\n]*\b{}\b"
+
+
+def module_stem(path):
+    """the name a test imports the module by: the file's stem, a package's dir name for its __init__.py"""
+    stem = posixpath.basename(path)[:-len(".py")]
+    return posixpath.basename(posixpath.dirname(path)) if stem == "__init__" else stem
+
+
+def targeted_tests(rv, wt, files):
+    """{changed production file: its targeted test files, sorted, relative to the crate dir} (#131). The test files are
+    the files at head under the project dir that the test paths hold and pytest collects by name (test_*.py, *_test.py,
+    tests.py). Of those, a file targets a module when its name holds the module's stem as a word between underscores
+    (test_calc.py, test_calc_more.py for calc.py) or an import statement in it names the stem (TEST_IMPORT); and every
+    test file the PR adds or changes targets every module. wt: the worktree at head, where the files are read."""
+    repo, mb, head, adapter, test_globs, project_dir = rv
+    tests = [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
+             if p and _under(p, project_dir) and adapter.classify(p, test_globs) == "test"
+             and PY_TEST_FILE.fullmatch(posixpath.basename(p))]
+    changed = {ch.new for ch in red.changes(repo, mb, head)} & set(tests)
+    texts = {}
+    out = {}
+    for f in files:
+        stem = module_stem(f)
+        named = re.compile(TEST_IMPORT.format(re.escape(stem)), re.M)
+        mine = set(changed)
+        for p in tests:
+            if f"_{stem}_" in "_" + posixpath.basename(p)[:-len(".py")] + "_":
+                mine.add(p)
+                continue
+            if p not in texts:
+                texts[p] = _read(os.path.join(wt, p)) or ""
+            if named.search(texts[p]):
+                mine.add(p)
+        out[f] = sorted(_crate_path(project_dir, p) for p in mine)
+    return out
+
+
+def _clean_run(runner, cmd, crate, left, n):
+    """the run on the unmutated tree a retry is judged against: (status, its seconds). status: "ok", "cut" (the budget
+    ended it, or none was left: no retry is reached) or "red" (not runnable here, or failing without any mutant: it
+    can say nothing about one)."""
+    spare = left()
+    if spare is not None and spare <= 0:
+        return "cut", 0.0
+    t0 = time.monotonic()
+    rc, _ = runner(cmd, crate, spare)
+    took = time.monotonic() - t0
+    if rc == 0:
+        return "ok", took
+    print(f"mech-review: R3: {'whole suite' if cmd == SUITE else 'targeted tests'} not used for {n} missed mutant(s): "
+          f"`{' '.join(cmd)}` ends with {rc} on the unmutated tree", file=sys.stderr)
+    return ("cut" if rc == "timeout" else "red"), took
+
+
+def _retry_one(runner, base, crate, project_dir, item, cmd, limit, spare, turn):
+    """`mutmut apply` writes the mutant into the worktree, cmd runs once (at most limit seconds, or what is left of the
+    budget), and the file is put back. Returns "unapplied", "caught", "passed", "hung" or "cut" (the budget cut it)."""
+    path = os.path.join(crate, _crate_path(project_dir, item[1]))
+    with open(path, "rb") as f:
+        original = f.read()
+    stamp = os.stat(path)
+    try:
+        arc, _ = runner(base + ["apply", item[0]], crate, PROBE_TIMEOUT)
+        with open(path, "rb") as f:
+            applied = arc == 0 and f.read() != original
+        if not applied:
+            return "unapplied"
+        # python trusts cached bytecode whose source time (whole seconds) and size match, and a test's child
+        # process writes that cache: each mutant's file gets a time of its own, so no run reads another's code
+        os.utime(path, (stamp.st_atime, int(stamp.st_mtime) + turn))
+        cut = spare is not None and spare < limit
+        rc = runner(cmd, crate, spare if cut else limit)[0]
+    finally:
+        with open(path, "wb") as f:
+            f.write(original)
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    if rc == "timeout":
+        return "cut" if cut else "hung"  # a hang: as mutmut and cargo-mutants treat a timeout, neither caught nor missed
+    return "caught" if isinstance(rc, int) and rc != 0 else "passed"
+
+
+def _spent(spare):
+    return spare is not None and spare <= 0
+
+
+def retry_survivors(runner, base, crate, project_dir, found, left, targets=None, order=None):
     """mutmut credits a test with a mutant only when the test calls the function inside mutmut's own process, under
     the module name mutmut derives from the file path. A test that reaches the code another way (it starts the program,
     or imports the file under another name) is a real test all the same, and cargo-mutants and Stryker's command
-    runner count it. So each mutant still missed on a changed line gets one more try: `mutmut apply` writes it into
-    the worktree, the whole suite runs once, and a suite that fails has caught it. The file is put back each time.
+    runner count it. So each mutant still missed on a changed line gets more tries, each on the mutant written into the
+    worktree by `mutmut apply` (the file is put back after each):
+    1. the targeted tests (#131): its module's test files and the PR's changed ones (targets: {repo file: crate-relative
+       test files}), one run per mutant after one clean run per set; a failing run has caught it.
+    2. the whole suite, for every mutant step 1 did not catch, after one clean run: a failing suite has caught it.
+       Bounded per shard (#131): a passing retry costs about the clean run, so at most floor(budget left after the
+       clean run / its seconds) retries start; the rest are not tried. The slots go riskiest first (order: the names
+       in risk order; a name not in it goes last, by its place in found), so which survivors get one does not depend
+       on the order mutmut lists them in.
+    A run may take 5x its clean run (at least 30 s): one that takes longer is a hang, neither caught nor missed.
     found: [(name, repo file, line, desc, status)]; left(): seconds of budget left, or None.
-    Returns (still missed, {caught, hung, passed, unreached}): passed holds the names the whole suite ran against and
-    passed; unreached holds the items whose retry the budget did not reach or cut short: untested (#26), each an
-    unconfirmed survivor (#79)."""
+    Returns (still missed, state): state["passed"] holds the names the whole suite ran against and passed;
+    state["unreached"] the items no retry confirmed (the budget or the bound left no run, or the budget cut one short):
+    untested (#26), each an unconfirmed survivor (#79). Both lists keep found's order."""
     state = suite_state()
-    spare = left()
-    if spare is not None and spare <= 0:
-        state["unreached"] = list(found)
-        return [], state
-    t0 = time.monotonic()
-    rc, _ = runner(SUITE, crate, spare)
-    if rc != 0:  # not runnable here, or red without any mutant: it can say nothing about one
-        print(f"mech-review: R3: whole suite not used for {len(found)} missed mutant(s): `{' '.join(SUITE)}` "
-              f"ends with {rc} on the unmutated tree", file=sys.stderr)
-        if rc == "timeout":  # the budget ended the clean run: no retry was reached
-            state["unreached"] = list(found)
-            return [], state
-        return found, state
-    limit = max(SUITE_FLOOR, SUITE_FACTOR * (time.monotonic() - t0))
-    missed = []
-    for turn, item in enumerate(found, 1):
-        spare = left()
-        if spare is not None and spare <= 0:
-            state["unreached"].append(item)  # out of budget: the retry is not reached, so the mutant is untested
+    turns = itertools.count(1)
+    place = {item[0]: i for i, item in enumerate(found)}
+    rest, unapplied = [], set()
+    groups = {}
+    for item in found:
+        groups.setdefault(tuple((targets or {}).get(item[1], ())), []).append(item)
+    for tests, items in groups.items():
+        if not tests:
+            rest += items
             continue
-        path = os.path.join(crate, _crate_path(project_dir, item[1]))
-        with open(path, "rb") as f:
-            original = f.read()
-        stamp = os.stat(path)
-        try:
-            arc, _ = runner(base + ["apply", item[0]], crate, PROBE_TIMEOUT)
-            with open(path, "rb") as f:
-                applied = arc == 0 and f.read() != original
-            # python trusts cached bytecode whose source time (whole seconds) and size match, and a test's child
-            # process writes that cache: each mutant's file gets a time of its own, so no run reads another's code
-            os.utime(path, (stamp.st_atime, int(stamp.st_mtime) + turn))
-            cut = spare is not None and spare < limit
-            rc = runner(SUITE, crate, spare if cut else limit)[0] if applied else 0
-        finally:
-            with open(path, "wb") as f:
-                f.write(original)
-            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-        if rc == "timeout" and not cut:
-            state["hung"] += 1  # as mutmut and cargo-mutants treat a timeout: neither caught nor missed
-        elif rc == "timeout":
-            state["unreached"].append(item)  # the budget cut the retry short: untested
-        elif isinstance(rc, int) and rc != 0:
-            state["caught"] += 1
+        cmd = SUITE + list(tests)
+        status, took = _clean_run(runner, cmd, crate, left, len(items))
+        if status != "ok":
+            (state["unreached"] if status == "cut" else rest).extend(items)
+            continue
+        limit = max(SUITE_FLOOR, SUITE_FACTOR * took)
+        for item in items:
+            spare = left()
+            if _spent(spare):
+                state["unreached"].append(item)
+                continue
+            got = _retry_one(runner, base, crate, project_dir, item, cmd, limit, spare, next(turns))
+            if got == "caught":
+                state["targeted"] += 1
+            elif got == "hung":
+                state["hung"] += 1
+            elif got == "cut":
+                state["unreached"].append(item)
+            else:
+                rest.append(item)
+                if got == "unapplied":
+                    unapplied.add(item[0])
+    missed = [item for item in rest if item[0] in unapplied]  # no run can try a mutant mutmut cannot write
+    rest = [item for item in rest if item[0] not in unapplied]
+    if rest:
+        status, took = _clean_run(runner, SUITE, crate, left, len(rest))
+        if status == "cut":  # the budget ended the clean run: no retry was reached
+            state["unreached"] += rest
+        elif status == "red":
+            missed += rest
         else:
-            missed.append(item)
-            if applied and rc == 0:
-                state["passed"].add(item[0])
-    return missed, state
+            limit = max(SUITE_FLOOR, SUITE_FACTOR * took)
+            rank = {n: i for i, n in enumerate(order or ())}
+            started, bound = 0, None
+            for turn, item in enumerate(sorted(rest, key=lambda it: (rank.get(it[0], len(rank)), place[it[0]]))):
+                spare = left()
+                if turn == 0 and spare is not None and took > 0:  # the bound: from the budget left after the clean run
+                    bound = math.floor(spare / took)
+                if _spent(spare) or (bound is not None and started >= bound):
+                    state["unreached"].append(item)  # no retry reached: the mutant is untested
+                    continue
+                started += 1
+                got = _retry_one(runner, base, crate, project_dir, item, SUITE, limit, spare, next(turns))
+                if got == "caught":
+                    state["caught"] += 1
+                elif got == "hung":
+                    state["hung"] += 1
+                elif got == "cut":
+                    state["unreached"].append(item)
+                else:
+                    missed.append(item)
+                    if got == "passed":
+                        state["passed"].add(item[0])
+    state["unreached"].sort(key=lambda it: place[it[0]])
+    return sorted(missed, key=lambda it: place[it[0]]), state
 
 
 MUTANT_DEF = re.compile(r"\s*(?:async\s+)?def\s+(x[^\s(]*__mutmut_(?:orig|\d+))\s*\(")
@@ -1830,8 +1945,9 @@ class Mutmut:
             if found and rc == "timeout":  # the budget ended mutmut's run: no whole-suite retry is reached
                 suite["unreached"], found = found, []
             elif found:
-                found, suite = whole_suite(runner, base, crate, project_dir, found,
-                                           lambda: None if budget is None else budget - (time.monotonic() - t0))
+                found, suite = retry_survivors(runner, base, crate, project_dir, found,
+                                               lambda: None if budget is None else budget - (time.monotonic() - t0),
+                                               targeted_tests(rv, wt, files), py_order([f[0] for f in found], ranks))
                 wall = time.monotonic() - t0
             unconfirmed = suite["unreached"]  # #79: named one by one, out of the tested count as before (#26)
             tested -= len(unconfirmed)
@@ -1864,6 +1980,8 @@ class Mutmut:
             else:
                 note = (f"{shown} tested: {len(fails)} missed in the diff, {outside} missed outside the diff, "
                         f"{unlocated} unlocated, {caught} caught")
+                if suite["targeted"]:
+                    note += f"; {suite['targeted']} more caught by the targeted tests"
                 if suite["caught"]:
                     note += f"; {suite['caught']} more caught only by the whole suite"
                 if suite["hung"]:
