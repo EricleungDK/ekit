@@ -758,6 +758,9 @@ def main(argv):
         return _resolve(argv[1:])
     if argv[:1] == ["parser-install"]:
         return parser_install.main(argv[1:], project_dir_arg)
+    if argv[:1] == ["sweep"]:  # #132: the scheduled R3 sweep on main (python)
+        from . import sweep
+        return sweep.main(argv[1:], project_dir_arg, budget_arg, max_mutants_arg)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.project_dir is None and args.check != "merge":  # merge alone tells an unset --project-dir from . (#62)
