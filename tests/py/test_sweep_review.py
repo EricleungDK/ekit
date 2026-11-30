@@ -1,5 +1,6 @@
 """#132 review round 1 (K1-K7, N1-N6): what the sweep confirms, records and prunes, the function key, the issue
 markers. The command line in this process with SweepRepo and SimMutmut (test_sweep), and the module functions."""
+import ast
 import json
 import os
 import tempfile
@@ -282,7 +283,11 @@ class TestSummaryText(unittest.TestCase):
 
 class TestRound2Units(unittest.TestCase):
     def test_n7_a_file_too_deep_for_ast_is_keyed_by_its_whole_text(self):
-        src = "def f():\n    return " + "+".join(["1"] * 10000) + "\n"
+        # a unary chain this deep overflows the parser on every python ekit supports (3.9 to 3.14: MemoryError); a
+        # chain of `+` is parsed by 3.14 at 10000 terms, so it does not reach this path there
+        src = "def f():\n    return " + "-" * 100000 + "1\n"
+        with self.assertRaises((RecursionError, MemoryError)):
+            ast.parse(src)
         self.assertIsNotNone(key(src))
         self.assertNotEqual(key(src), key(src + "\n\ndef g():\n    return 0\n"))
 
