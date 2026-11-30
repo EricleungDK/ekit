@@ -605,6 +605,19 @@ def _clear_of_links(run, tool):
                             f"engine makes there; {fix}")
 
 
+def _separator(v, field):
+    """a runner's or a listing's name separator (#140): one string for every level, or a table with one per level,
+    `{ group = "$", test = "#" }` (between groups, and before the test: JUnit's `Outer$Inner#method`)."""
+    if isinstance(v, str):
+        return _str(v, field)
+    if not isinstance(v, dict):
+        _err(field, "want a string or a table { group, test }")
+    _table(v, field, ("group", "test"), ("group", "test"))
+    if _str(v["group"], field + ".group") == _str(v["test"], field + ".test"):
+        _err(field, f"group and test are the same (`{v['test']}`): give one string")
+    return v
+
+
 def _run(d):
     """[run]: how R1 and R4 run one test and read the result. Returns the compiled patterns (outcome, name)."""
     f = "run"
@@ -661,7 +674,7 @@ def _run(d):
             if "after" in sc:
                 _str(sc["after"], rf + ".subcommand.after")
         if "separator" in r:
-            _str(r["separator"], rf + ".separator")
+            _separator(r["separator"], rf + ".separator")
     if "list" in d:
         compiled["list"] = _list(d["list"], f + ".list", seen)
     of = f + ".outcome"
@@ -696,7 +709,7 @@ def _list(d, field, runners):
     if extra:
         _err(field + ".pattern", f"`{d['pattern']}` has the group `{extra[0]}`: want only `name` and `file`")
     if "separator" in d:
-        _str(d["separator"], field + ".separator")
+        _separator(d["separator"], field + ".separator")
     if "runner" in d:
         _str(d["runner"], field + ".runner")
         if d["runner"] not in runners:

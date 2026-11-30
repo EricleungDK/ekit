@@ -406,14 +406,15 @@ class ParserR2(unittest.TestCase):
                                               "suppression", "rename-same-asserts", "reorder-asserts", "helper-asserts",
                                               "empty-diff", "source-ident-chars", "source-empty-asserts",
                                               "source-unbalanced-brackets", "ident-chars", "empty-asserts",
-                                              "unbalanced-brackets")})
+                                              "unbalanced-brackets", "name-separators")})
         twin_rc, twin, _ = self.r0(table)
         self.assertEqual((twin_rc, [(c["case"], c["status"], c["got"]) for c in twin["cases"] if c["kind"] != "malformed-table"]),
                          (rc, [(c["case"], c["status"], c["got"]) for c in check["cases"] if c["kind"] != "malformed-table"]))
         self.assertEqual([c["got"].split(": ", 1)[1] for c in check["cases"] if c["kind"] == "malformed-table"],
                          ["lexer: not with [parser]: the parser command gives the facts, a file declares no patterns beside it",
                           "asserts: not with [parser]: the parser command gives the facts, a file declares no patterns beside it",
-                          "lexer: not with [parser]: the parser command gives the facts, a file declares no patterns beside it"])
+                          "lexer: not with [parser]: the parser command gives the facts, a file declares no patterns beside it",
+                          "run.runner[0].separator.test: missing"])
 
     def test_r0_fails_a_parser_that_prints_invalid_json(self):
         path, base, _ = self.in_repo(self.emit("nope"))
@@ -427,7 +428,8 @@ class ParserR2(unittest.TestCase):
         """the needs-human entry of an R0 that did not run the parser: every case that reads source is unproven."""
         self.assertEqual((rc, check["status"]), (1, "unproven"), r.stdout)
         self.assertEqual({c["case"]: c["status"] for c in check["cases"] if c["status"] != "unproven"},
-                         {"ident-chars": "pass", "empty-asserts": "pass", "unbalanced-brackets": "pass"})
+                         {"ident-chars": "pass", "empty-asserts": "pass", "unbalanced-brackets": "pass",
+                          "name-separators": "pass"})
         ents = json.loads(r.stdout)["entries"]
         self.assertEqual([(e["check"], e["class"], e["severity"]) for e in ents], [("R0", "needs-human", "fail")])
         self.assertTrue(ents[0]["problem"].startswith("parser command changed: a person reviews it before it runs"),

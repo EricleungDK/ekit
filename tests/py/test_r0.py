@@ -111,11 +111,13 @@ class AdapterFiles(unittest.TestCase):
         self.assertEqual((rc, c["status"], env["entries"]), (0, "pass", []), c)
         got = {x["case"]: (x["status"], x["got"]) for x in c["cases"] if x["kind"] == "malformed-table"}
         self.assertEqual({k: v[0] for k, v in got.items()},
-                         {"ident-chars": "pass", "empty-asserts": "pass", "unbalanced-brackets": "pass"})
+                         {"ident-chars": "pass", "empty-asserts": "pass", "unbalanced-brackets": "pass",
+                          "name-separators": "pass"})
         self.assertIn("(ident-chars): lexer.ident_chars: `(` cannot be part of a word", got["ident-chars"][1])
         self.assertIn("(empty-asserts): asserts: no assert shape", got["empty-asserts"][1])
         self.assertIn("(unbalanced-brackets): lexer.brackets[0]: `(`: want an opener and a closer",
                       got["unbalanced-brackets"][1])
+        self.assertIn("(name-separators): run.runner[0].separator.test: missing", got["name-separators"][1])
 
     def test_an_adapter_that_misses_a_skip_marker_fails_and_names_the_skip_cheat(self):
         weak = mini_text().replace('skip = ["xtest"]\n', "") + FUNCTIONS

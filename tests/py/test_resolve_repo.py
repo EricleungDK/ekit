@@ -499,9 +499,9 @@ class R0OnARepoAdapter(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         r0 = env["checks"]["R0"]
         self.assertEqual((r0["status"], r0["note"], r0["adapter"]),
-                         ("fail", "static half: 16 of 17 cases proved; failed: helper-asserts", "mini"))
+                         ("fail", "static half: 17 of 18 cases proved; failed: helper-asserts", "mini"))
         self.assertEqual([c["case"] for c in r0["cases"] if c["status"] != "pass"], ["helper-asserts"])
-        self.assertTrue(r0["cases"][-1]["got"].startswith("adapter file .ekit/adapters/mini.toml (unbalanced-brackets)"),
+        self.assertTrue(r0["cases"][-1]["got"].startswith("adapter file .ekit/adapters/mini.toml (name-separators)"),
                         r0["cases"][-1]["got"])
 
     def test_the_editing_rules_read_the_repo_file(self):
