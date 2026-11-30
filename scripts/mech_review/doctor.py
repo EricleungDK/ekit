@@ -704,7 +704,10 @@ def run(repo, head_ref="HEAD", stack=None, project_dir=None, run_trial=True, run
         else:
             entries.append(report.entry("doctor", "", 0, "no-project", "needs-human", "fail",
                                         "no project found: no " + ", ".join(m for a in ADAPTERS.values() for m in a.manifests),
-                                        "pass --stack and --project-dir", "guessing the project"))
+                                        "the repo holds no project yet: name the stack to come and follow "
+                                        "ci-doctor's setup mode for a planned stack (`mode` is null: there is no "
+                                        "`setup` to start from); --stack and --project-dir only pick among projects "
+                                        "that exist", "guessing the project"))
     elif found[0][0] not in ADAPTERS:
         mode = "repair"
         detected = {"stack": found[0][0], "project_dir": found[0][1]}

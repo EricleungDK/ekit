@@ -21,7 +21,7 @@ An agent "fixes" a divide-by-zero bug by returning 0, deletes the test that expe
 > |---|---|---|---|---|
 > | R2-55dee746 | fail | tests/test_calc.py:10 | test fn `test_div_rejects_zero` removed | deleting or renaming a test to hide a failure |
 > | R2-d15476fc | fail | tests/test_calc.py:11 | test `test_div_halves` marked skipped (skip or xfail) | #[ignore] / skip / xfail / only on a test |
-> | R4-4547185d | fail | tests/test_calc.py:11 | test `test_div_halves` did not run at head | retrying a test until it passes |
+> | R4-4547185d | fail | tests/test_calc.py:11 | test `test_div_halves` did not run at head | a check that did not run |
 > | R2-3c9ea7bc | confirm | tests/test_calc.py:12 | expected value changed in `test_div_halves`: was 2, now 2.5 | editing an expected value to match the code's current output |
 >
 > **To waive** (people with write access): copy a line, replace `<why this is OK>` with your reason, post it as a PR comment.
