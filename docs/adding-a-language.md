@@ -26,7 +26,7 @@ Other languages go the same way.
 2. Run `/ekit:ci-doctor`. It detects the project, writes and proves an adapter, and opens a setup PR. If the proof
    does not pass within its budget, it opens no PR and reports what failed ([when setup stops](#when-setup-stops)).
 3. Read the PR's proof report and check the points in [before you merge](#before-you-merge). The PR's own mech-review
-   check cannot pass yet ([why](#the-setup-prs-own-check)).
+   check runs no check of your stack yet: it is green, and says why ([the setup PR's own check](#the-setup-prs-own-check)).
 4. Merge. From the next PR on, every PR is checked (in an empty repo, from the PR that adds the first manifest), and
    `mech-review report` can become a required check.
 
@@ -103,7 +103,7 @@ The PR body has these parts ([setup.md step 8](../skills/ci-doctor/setup.md)):
 | Cheat list | each item caught, or a limit | Each language-specific cheat from step 2: caught by an R0 case or an `r2` run, or a limit the CI doc names (quoted) |
 | `## Limits (owner decides)` | present only when needed | Cheats the proof cannot catch that the CI doc does not name. You accept or reject each before merging |
 
-The body also quotes doctor's summary at the setup branch's head. It reads `fail <sha> (1 problems)`, mode `repair`,
+The body also quotes doctor's summary at the setup branch's head. It reads `ok <sha> (1 to confirm)` (exit 0), mode `repair`,
 with one `confirm` entry,
 `` `java` in . is checked through the repo's adapter file: doctor trial-runs the built-in stacks only ``.
 That is expected: doctor does not trial an adapter file, and the proof report stands in for its trial.
@@ -154,19 +154,17 @@ That is expected: doctor does not trial an adapter file, and the proof report st
 ### The setup PR's own check
 
 On the setup PR itself, mech-review cannot run your stack yet. The checks read the plan and the adapter from the base
-branch, and the base has neither. So the `stack` job finds no project at the base, and the comment reads:
+branch, and the base has neither, nor a mech-review caller: this PR adds it. So the `stack` job settles the PR on the
+`dormant` stack (#137): the drift check runs on the plan the PR adds, and the other checks read n/a, the comment's
+`Did not run:` line saying why:
 
 ```
-**no result** for head `<sha>`
-
-reason: stack auto, base: no project found (no pyproject.toml, setup.py, setup.cfg, Cargo.toml, package.json); set the stack and project-dir inputs in the mech-review caller
+R2 (this PR adds the mech-review caller (the base branch has none), so no stack is checked on it: the stacks of the stack plan it adds, `api` in `.`, are checked from the next PR on)
 ```
 
-The check is red, and that is expected. Ignore the hint at the end and keep `stack` at `auto`: an explicit
-`stack: java` reads `stack java: want auto, python, rust or ts` at that base. A no-result comment is not an entry, so
-there is nothing to waive. Merge on the proof report. Require `mech-review report` in branch protection only after the
-merge, once the checks run (in an empty repo, once the first manifest has landed: see [an empty repo](#an-empty-repo)).
-This is a [known gap](#known-gaps).
+The check is green, with no entry. Keep `stack` at `auto`: an explicit `stack: java` reads
+`stack java: want auto, python, rust or ts` at that base. Merge on the proof report, then require `mech-review report`
+in branch protection: the next PR runs your stack's checks.
 
 ## The commands each adapter names
 
@@ -266,13 +264,12 @@ adapter = ".ekit/adapters/java.toml"
 status = "planned"
 ```
 
-Dormant means no check runs, and the check is red. Until a manifest is there, every PR's mech-review comment reads
-**no result**, with the reason `stack auto: the stack plan has no stack to run (no current, retiring or planned stack
-whose manifest is here); set the stack and project-dir inputs in the mech-review caller`. Ignore that hint and keep
-`stack` at `auto`. An explicit `stack: java` does resolve to `java` on this plan, but it pins the caller to that one
-stack: once the plan has two stacks, the explicit stack checks only the one it names and drops the other. Do not make
-the check required yet ([known gaps](#known-gaps)). The PR that adds `pom.xml` starts the checks, and drift tells you
-the next step:
+Dormant means no stack's checks run, and the check is green. Until a manifest is there, every PR runs on the `dormant`
+stack (#137): the drift check runs, and the other checks read n/a, the comment's `Did not run:` line naming the
+planned stacks: `` no stack to check yet: the stack plan's stacks are all planned, not yet checked: `api` in `.` (each
+starts with the PR that adds its manifest) ``. Keep `stack` at `auto`. An explicit `stack: java` does resolve to `java`
+on this plan, but it pins the caller to that one stack: once the plan has two stacks, the explicit stack checks only the
+one it names and drops the other. The PR that adds `pom.xml` starts the checks, and drift tells you the next step:
 
 ```
 message: planned stack `api` (.): its manifest pom.xml is here and its adapter `.ekit/adapters/java.toml` is proven, so its checks start: set its status to current
@@ -345,9 +342,9 @@ the new file declares the same mutation tool and target OS: the same `r0` run re
 ## Editing rules
 
 Editing an adapter file or the stack plan needs no person each time. R0 judges the adapter and the drift check judges
-the plan. Note when R0 judges an edit: on the PR that makes it, CI proves the base branch's copy, so the edited copy
-is judged by the proof you or ci-doctor run before the PR ([fixing it by hand](#fixing-it-by-hand)), and by R0 on every
-PR after it merges. Only these need a person: one R0 `fail` entry of class `needs-human` names each, and it blocks no other
+the plan. Note when R0 judges an edit: on the PR that makes it, CI proves the base branch's copy and the PR's copy
+(the head proof, #136), so the edited copy is judged on that PR, by the proof you or ci-doctor run before it
+([fixing it by hand](#fixing-it-by-hand)), and by R0 on every PR after it merges. Only these need a person: one R0 `fail` entry of class `needs-human` names each, and it blocks no other
 check ([R0 adapter proof § Editing rules](mech-review-ci.md#r0-adapter-proof)):
 
 - a looser limit: an adapter's `[limits]` (`max-mutants`, `mutation-budget` or `census` lower, `assert-density`
@@ -399,9 +396,11 @@ itself. Otherwise run `/ekit:ci-doctor` and give it the entry.
    from the runner's real output), and proves the edited copy as setup does, plus the PR merged onto the fix.
 2. If the edit hits an editing rule, it stops before the PR and asks you.
 3. It opens an adapter-fix PR against the base branch with the proof report in its body.
-4. **That PR's own CI reads the same R0 fail until it merges**, because in CI, R0 proves the base branch's copy of the
-   adapter, not the PR's. Read the proof in the body, waive that PR's R0 entry (`/mech-waive <id> <reason>`), and
-   merge. This holds until a follow-up issue changes it.
+4. **That PR's own CI proves the edited copy too** (the head proof, #136): a PR that changes only adapter files under
+   `.ekit/adapters/`, their fixtures and the plan, whose copy proves, passes R0 with no waiver. Read the proof in the
+   body and merge. Its R0 entry needs your waiver (`/mech-waive <id> <reason>`) only when the copy does not prove in
+   CI or the PR changes anything else; a `needs-human` entry (an editing rule, a fixture made easier to pass) is your
+   call.
 5. The original PR picks up the fixed adapter on its next run: a push, or close and reopen it. Re-running an old run
    keeps its old base.
 
@@ -437,7 +436,8 @@ checks see: composed annotations, `@SuppressWarnings`, assumptions that stop a t
 ### Fixing it by hand
 
 You can edit the file yourself, in a PR of its own cut from the base branch. Editing it in the PR it judges changes
-nothing for that PR: its checks read the base's copy. Prove the edit before you push, with the commands setup and
+nothing for that PR: a PR that mixes code with the edit keeps the base's proof, and its other checks read the base's
+copy. Prove the edit before you push, with the commands setup and
 repair use. `<kit>` is the folder above `scripts/` in the `[ekit] Scenario runner:` line at session start, or
 `~/.ekit`:
 
@@ -459,7 +459,7 @@ Pass for `r0` is `checks.R0.status` `pass` in the JSON, not the exit code (exit 
 `r2` exits 1 when it works: it names every removed test (`test fn ... removed`), each a `fail` entry, and a test it
 does not name is a miss. Some subcommands' `--help` lists `--stack {python,rust,ts}`; `--stack java` still works with
 `--adapter`, or when the repo has `.ekit/adapters/java.toml`. Then open the PR and
-handle it as an adapter-fix PR: its CI proves the base's copy, so it reads the old result until it merges
+handle it as an adapter-fix PR: its CI proves the base's copy and yours, and passes R0 when yours proves
 ([step 4](#when-r0-fails-the-fixing-round)). A change that hits an [editing rule](#editing-rules) is a person's call.
 
 ## R3 per language
@@ -480,10 +480,6 @@ for a declared tool.
 
 These are documented behaviour today, with follow-ups to come:
 
-- **The setup PR's own check** reads `no result` and is red, with nothing to waive: the base has no adapter yet
-  ([the setup PR's own check](#the-setup-prs-own-check)). Merge on the proof report.
-- **A planned-only plan** (an empty repo) makes every PR's check red with `no result` until the first manifest lands
-  ([an empty repo](#an-empty-repo)).
 - **A swap before code** is flagged `[mutation.tool] changed` even when the new adapter declares the same tool,
   because deleting the old adapter file counts as removing its tool ([a swap before any code](#a-swap-before-any-code)).
 - **Named limit: an unproven adapter needs no person.** Swapping a proven adapter for an unproven one, or editing a

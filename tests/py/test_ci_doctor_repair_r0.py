@@ -1,8 +1,9 @@
-"""What judges a repair PR (#24), as the engine does it today, pinned so the repair mode's docs and skill stay true.
-An adapter-fix PR that edits only the adapter file: R0's static half in CI (`r0 --base <base> --head <pr>`, no
---adapter) proves the base branch's copy, so the PR reads the same R0 fail until it merges; the edited copy passes when
-it is proved at the PR's own head (`--base <pr> --head <pr>`, the proof the repair PR's body carries); and R0's
-editing rules read the edit against the base, so a loosened limit or a changed target OS is the `needs-human` entry.
+"""What judges a repair PR (#24, #136), as the engine does it today, pinned so the repair mode's docs and skill stay
+true. An adapter-fix PR that edits only the adapter file: R0's static half in CI (`r0 --base <base> --head <pr>`, no
+--adapter) proves the base branch's copy and, since the PR changes it, the PR's copy too (the head proof, #136), so the
+repair passes R0 in its own CI when its copy proves; the edited copy also passes when it is proved at the PR's own head
+(`--base <pr> --head <pr>`, the proof the repair PR's body carries); and R0's editing rules read the edit against the
+base, so a loosened limit or a changed target OS is the `needs-human` entry.
 Every call goes through cli.main in this process."""
 import json
 import os
@@ -44,12 +45,11 @@ class AdapterFixPr(unittest.TestCase):
         env = json.loads(r.stdout) if r.stdout else None
         return r, env
 
-    def test_ci_proves_the_base_copy_so_the_repair_pr_reads_the_same_fail(self):
+    def test_ci_proves_the_prs_copy_too_so_the_repair_pr_passes(self):
         head = self.repo.commit({".ekit/adapters/maven.toml": self.good[".ekit/adapters/maven.toml"]})
         r, env = self.r0(self.base, head)
-        self.assertEqual((r.returncode, env["checks"]["R0"]["status"]), (1, "fail"), r.stderr)
-        self.assertEqual([(e["class"], e["problem"].split(": ")[1]) for e in env["entries"]],
-                         [("adapter-fix", "cheat `skip` gave no R2 fail")])
+        self.assertEqual((r.returncode, env["checks"]["R0"]["status"], env["entries"]), (0, "pass", []), r.stderr)
+        self.assertEqual(env["checks"]["R0"]["base"]["status"], "fail")  # the base's copy still fails its `skip` case
         r, env = self.r0(head, head)  # the repair's own proof: its edited copy
         self.assertEqual((r.returncode, env["checks"]["R0"]["status"], env["checks"]["R0"]["note"], env["entries"]),
                          (0, "pass", "static half: 18 of 18 cases proved", []), r.stderr)

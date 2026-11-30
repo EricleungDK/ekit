@@ -603,9 +603,33 @@ def _repo_adapters(repo, head, paths):
     return mine, sorted(own), entries, tuple(plan.ignore) if plan else ()
 
 
+def declared_stacks(repo, ref="HEAD"):
+    """the stack names the repo itself declares at ref (#137: doctor's --stack takes them): each
+    .ekit/adapters/<name>.toml, and each adapter file the stack plan names (its `name` when it reads, else its file
+    name). A plan that does not read lends none (doctor names it). gitio.Die: a git error."""
+    head = gitio.resolve(repo, ref)
+    names = {p.rpartition("/")[2][:-len(".toml")] for p in gitio.git(repo, "ls-tree", "-r", "--name-only", head,
+                                                                       "--", stack_plan.ADAPTERS_DIR).splitlines()
+             if p.endswith(".toml") and p.rpartition("/")[0] == stack_plan.ADAPTERS_DIR}
+    try:
+        plan = stack_plan.at(repo, head) if _reads_toml() else None
+    except stack_plan.PlanError:
+        plan = None
+    for e in plan.entries if plan else ():
+        if e.adapter is not None:
+            names.add(e.adapter.name)
+        elif e.adapter_ref.endswith(".toml"):
+            names.add(e.adapter_ref.rpartition("/")[2][:-len(".toml")])
+    return {n for n in names if stack_plan.valid_name(n)}
+
+
 def _envelope(head, detected, inputs, tried, setup, mode, entries):
     entries = report.finalize(entries)
-    summary = f"fail {head} ({len(entries)} problems)" if entries else f"ok {head}"
+    fails = sum(e["severity"] == "fail" for e in entries)
+    if fails:
+        summary = f"fail {head} ({len(entries)} problems)"
+    else:  # #137: confirm entries alone are things to confirm (a repo's own adapter file after setup), not a failure
+        summary = f"ok {head} ({len(entries)} to confirm)" if entries else f"ok {head}"
     return {"ekit": report.ekit_version(), "head": head, "detected": detected, "inputs": inputs, "trial": tried,
             "setup": setup, "mode": mode, "entries": entries, "summary": summary}
 
@@ -680,7 +704,10 @@ def run(repo, head_ref="HEAD", stack=None, project_dir=None, run_trial=True, run
         else:
             entries.append(report.entry("doctor", "", 0, "no-project", "needs-human", "fail",
                                         "no project found: no " + ", ".join(m for a in ADAPTERS.values() for m in a.manifests),
-                                        "pass --stack and --project-dir", "guessing the project"))
+                                        "the repo holds no project yet: name the stack to come and follow "
+                                        "ci-doctor's setup mode for a planned stack (`mode` is null: there is no "
+                                        "`setup` to start from); --stack and --project-dir only pick among projects "
+                                        "that exist", "guessing the project"))
     elif found[0][0] not in ADAPTERS:
         mode = "repair"
         detected = {"stack": found[0][0], "project_dir": found[0][1]}

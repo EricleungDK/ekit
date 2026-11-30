@@ -77,7 +77,8 @@ def not_a_test():
 """
 fns = A.test_fns(SRC)
 check("test_fns: module fn, pytest class method, unittest method, inherited TestCase method",
-      sorted(f.name for f in fns), sorted(["test_top", "TestStyle::test_m", "Base::test_u", "Child::testOld", "test_skipped"]))
+      sorted(f.name for f in fns), sorted(["test_top", "TestStyle::test_m", "Base::test_u", "Child::testOld", "test_skipped",
+                                           "Child::test_u"]))  # Child runs the test_u it inherits too (#138)
 check("test_fns: line is the def line", next(f.line for f in fns if f.name == "test_top"), 5)
 check("test_fns: decorator skip is an ignore marker",
       next(f.markers for f in fns if f.name == "test_skipped"), ["ignore"])
