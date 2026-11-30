@@ -168,7 +168,10 @@ out="$(sc run a/b)"; grep -qx "PASS a" <<<"$out" && fail "filter child excludes 
 eq "$(head -1 "$EKIT_STATE/order")" "b:$R/.ekit/scenarios/a" "filter child still gets its parent dir"
 out="$(sc run nope)"; rc=$?
 eq "$rc" "2" "unknown id → 2"; has "$out" "nope" "unknown id named"
-sc run a >/dev/null
+sc run a >/dev/null  # the full pass above is for these files: a filtered run after it keeps it (#141)
+out="$(sc check)"; eq "$?" "0" "filtered run after a full pass on the same files → check 0"
+has "$out" "fresh PASS: 5 scenarios, a full run by scenarios.py run" "check names the full run behind it"
+echo 'true # edited' > "$R/.ekit/scenarios/c/run.sh"; sc run a >/dev/null
 out="$(sc check)"; eq "$?" "1" "check rejects filtered run"; has "$out" "partial run" "check reason: partial run"
 sc run >/dev/null; out="$(sc check)"; eq "$?" "0" "full run after partial → check 0"
 rm -rf "$R/.ekit"
@@ -214,8 +217,8 @@ dsc() { (cd "$D" && env -u EKIT_STATE -u CLAUDE_PLUGIN_DATA HOME="$D/home" pytho
 out="$(dsc run 2>&1)"; rc=$?
 eq "$rc" "0" "read-only HOME → run still exit 0"
 lacks "$out" "Error" "read-only HOME → no traceback"
-eq "$(dsc check; echo $?)" "0" "read-only HOME → check fresh PASS"
-eq "$(cd "$D" && env -u EKIT_STATE CLAUDE_PLUGIN_DATA="$T/pdata" HOME="$T/home2" python3 -I "$SC" check; echo $?)" "0" "hook env (CLAUDE_PLUGIN_DATA, other HOME) sees runner PASS"
+eq "$(dsc check >/dev/null; echo $?)" "0" "read-only HOME → check fresh PASS"
+eq "$(cd "$D" && env -u EKIT_STATE CLAUDE_PLUGIN_DATA="$T/pdata" HOME="$T/home2" python3 -I "$SC" check >/dev/null; echo $?)" "0" "hook env (CLAUDE_PLUGIN_DATA, other HOME) sees runner PASS"
 [[ -f "$D/.git/ekit/results.json" ]] && ok "results under .git/ekit" || fail "results under .git/ekit"
 eq "$(git -C "$D" status --porcelain)" "" "results not in git status"
 chmod 755 "$D/home"
