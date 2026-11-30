@@ -630,6 +630,8 @@ class _Scan(ast.NodeVisitor):
         self.bodies = {}
         self.asserts = []
         self.calls = {}
+        self.classes = {}  # class name -> (base names, its own test* methods, its skip kind), for inherited tests
+        self.fn_asserts = {}  # function node -> the asserts recorded in it
 
     def _chain(self):
         return [e[1] for e in self.scope]
@@ -649,7 +651,41 @@ class _Scan(ast.NodeVisitor):
         self.scope.append(("class", node.name, tc or node.name.startswith("Test"), _skip_kind(node.decorator_list), None))
         for stmt in node.body:
             self.visit(stmt)
+        own = [s for s in node.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name.startswith("test")]
+        self.classes[node.name] = ([_last(b) for b in node.bases], own, _skip_kind(node.decorator_list))
+        if self.scope[-1][2]:
+            self._inherit(node, {s.name for s in own})
         self.scope.pop()
+
+    def _inherit(self, node, defined):
+        """#138: a test method a test class inherits from a class of this file (a TestCase base, a mixin) runs under
+        this class too (`Sub::test_a`): listed here, with the method's asserts and body, at the class's line. Bases in
+        order, depth first, the first definition of a name wins; a skip on the method or on a class on the way holds."""
+        found, seen = [], set()
+
+        def walk(name, skips):
+            if name in seen or name not in self.classes:
+                return
+            seen.add(name)
+            bases, own, kind = self.classes[name]
+            skips = skips | {kind}
+            for fn in own:
+                if fn.name not in defined:
+                    defined.add(fn.name)
+                    found.append((fn, skips | {_skip_kind(fn.decorator_list)}))
+            for b in bases:
+                walk(b, skips)
+
+        for b in self.classes[node.name][0]:
+            walk(b, set())
+        chain = self._chain()
+        for fn, skips in found:
+            qname = "::".join(chain + [fn.name])
+            skips = (skips | {e[3] for e in self.scope if e[0] == "class"}) - {None}
+            markers = ["ignore"] if "ignore" in skips or _body_skips(fn) else ["platform"] if skips else []
+            self.tests.append(TestFn(qname, node.lineno, markers, (fn.body[0].lineno, fn.end_lineno)))
+            self.bodies[qname] = (node.lineno, _ws(ast.unparse(fn)))
+            self.asserts += [a._replace(fn=qname, scope=True, owner=qname) for a in self.fn_asserts[fn]]
 
     def _imported_base(self, node):
         """a class with test* methods on a base this file does not define (`from _kit import Fixture`): unittest and
@@ -679,8 +715,10 @@ class _Scan(ast.NodeVisitor):
             self.tests.append(TestFn(qname, node.lineno, markers, (node.body[0].lineno, node.end_lineno)))
             self.bodies[qname] = (node.lineno, _ws(ast.unparse(node)))
         self.scope.append(("fn", node.name, is_test, qname, None))
+        start = len(self.asserts)
         for stmt in node.body:
             self.visit(stmt)
+        self.fn_asserts[node] = self.asserts[start:]  # what a class that inherits this method runs (#138)
         self.scope.pop()
 
     visit_FunctionDef = _func
