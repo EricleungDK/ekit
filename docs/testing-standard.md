@@ -68,6 +68,8 @@ Status, one item per check, stack or feature, one line each and a blank line bet
 
 - R0's editing rules compare every plan entry with its twin (the base entry with the same folder and adapter), not the first one per folder, and judge a base entry that leaves a folder with entries left in it like an edit of them (#24); see [CI doc](mech-review-ci.md#r0-adapter-proof).
 
+- Pass per tree (#141): a full scenario pass (`scenarios.py run`, or ci-local's scenarios step: `--by`) and a verify command's pass are recorded against the tree they ran on; the Stop gate takes any recorded full pass for the files as they are and names the run behind it, a filtered run never counts, and a verify command declared covered by another (`task-verify.py covers`) is green on the covering command's pass on the same files. `tests-links` measures doctor's promptness in CPU time, not wall time.
+
 ## Contents
 
 1. [Good test](#1-good-test)
