@@ -685,7 +685,7 @@ def _workflow_items(repo, mb, head):
         b, h = b_files.get(p), h_files.get(p)
         if b == h or "mech-review.yml" not in (b or "") + (h or ""):
             continue
-        closed = [f"workflow limits changed and could not be compared: {p}"]
+        closed = [f"{WF_CLOSED}: {p}"]
         bl = caller_limits(b) if b is not None else {}
         hl = caller_limits(h) if h is not None else {}
         if bl is None or hl is None:
@@ -758,6 +758,12 @@ def _raw_differs(b, h, key):
     return pick(b) != pick(h)
 
 
+# an editing rule's reason, named in the R0 check's note (#139)
+LIMIT, OS, TOOL = "a limit loosened", "a target OS changed", "a mutation tool added, removed or swapped"
+LOAD, LEFT = "an adapter file does not load", "a stack entry left its folder to one "
+WF_CLOSED = "workflow limits changed and could not be compared"
+
+
 def editing(repo, mb, head, adapter_paths=()):
     """The editing rules: [one needs-human entry] when mb..head loosens a limit, changes a target OS or changes an
     adapter file's [mutation.tool] (#19: R3 then runs another tool, or none), else []. Read
@@ -766,30 +772,33 @@ def editing(repo, mb, head, adapter_paths=()):
     file or a renamed stack is still compared; a file missing on one side reads the defaults), each adapter file's [limits] (one that does not load at head is named),
     adapter_paths (compared as is), and the max-mutants and mutation-budget inputs of every workflow that calls
     mech-review.yml. Without tomllib (python < 3.11) a changed plan or adapter file is the entry: never passed silently."""
-    items, files = [], []
+    items, files, why = [], [], []
 
-    def add(new, path):
+    def add(new, path, reason="an editing rule fired"):
         items.extend(new)
         if new:
             files.append(path)
+            why.append(reason)
 
     if importlib.util.find_spec("tomllib") is None:  # the plan and adapter files are TOML
         changed = [p for p in [PLAN, *adapter_paths] if _blob(repo, mb, p) != _blob(repo, head, p)]
-        add([f"{p} changed and cannot be read here (needs python 3.11+ for TOML)" for p in changed], PLAN)
+        add([f"{p} changed and cannot be read here (needs python 3.11+ for TOML)" for p in changed], PLAN,
+            "a plan or adapter file changed and cannot be read here")
     else:
         plans = {side: _toml(_blob(repo, sha, PLAN)) for side, sha in (("base", mb), ("head", head))}
         if plans["base"] is not None and plans["head"] is not None:
             b_ign = [_norm(x) for x in plans["base"].get("ignore") or [] if isinstance(x, str)]
             add([f"`ignore` gains `{g}` in {PLAN}" for g in dict.fromkeys(
-                _norm(x) for x in plans["head"].get("ignore") or [] if isinstance(x, str)) if g not in b_ign], PLAN)
+                _norm(x) for x in plans["head"].get("ignore") or [] if isinstance(x, str)) if g not in b_ign], PLAN,
+                "the plan ignores a new path")
         # a side with no plan reads its adapter files at the other side's plan paths: a deleted plan hides nothing
         entries = {side: [st for st in (plans[side] or plans[other] or {}).get("stack") or [] if isinstance(st, dict)]
                    for side, other in (("base", "head"), ("head", "base"))}
         bf, hf = _by_folder(repo, mb, entries["base"]), _by_folder(repo, head, entries["head"])
         seen = set()  # one item once: a head entry compared with several base entries may give the same one twice
 
-        def once(new, path):
-            add([x for x in new if not (x in seen or seen.add(x))], path)
+        def once(new, path, reason):
+            add([x for x in new if not (x in seen or seen.add(x))], path, reason)
 
         for folder in sorted(hf):
             # a folder with one entry on each side keeps the plain wording; with more, each finding names its entry
@@ -798,16 +807,18 @@ def editing(repo, mb, head, adapter_paths=()):
                 stack = f"stack `{hst.get('name')}`" if several else "stack"
                 shown = h_path or hst.get("adapter")  # a built-in has no file: its name
                 if h_err:
-                    once([f"the adapter file of the {stack} in folder `{folder}` does not load: {h_err}"], h_path)
+                    once([f"the adapter file of the {stack} in folder `{folder}` does not load: {h_err}"], h_path,
+                         LOAD)
                 for bst, (b_os, b_lim, _, _, b_tool) in _twins(hst, bf.get(folder, [])):
                     bo, ho = bst.get("target-os") or b_os, hst.get("target-os") or h_os
                     if bo != ho:
                         where = PLAN if bst.get("target-os") != hst.get("target-os") or not h_path else h_path
-                        once([f"{stack} in folder `{folder}` target-os {bo} -> {ho} in {where}"], where)
+                        once([f"{stack} in folder `{folder}` target-os {bo} -> {ho} in {where}"], where, OS)
                     once(_looser(b_lim, h_lim, "limits.", f"for the {stack} in folder `{folder}` ({shown})"),
-                         h_path or PLAN)
+                         h_path or PLAN, LIMIT)
                     if b_tool != h_tool and not h_err:  # R3's tool: added, removed or changed, a person's call (#19)
-                        once([f"[mutation.tool] of the {stack} in folder `{folder}` changed ({shown})"], h_path or PLAN)
+                        once([f"[mutation.tool] of the {stack} in folder `{folder}` changed ({shown})"], h_path or PLAN,
+                             TOOL)
         # a removal is judged like an edit: a base entry that leaves a folder where head entries stay is compared with
         # each of them, so dropping the entry that ran never moves the runner, loosens a limit or swaps the tool
         for folder in sorted(bf):
@@ -818,31 +829,39 @@ def editing(repo, mb, head, adapter_paths=()):
                     bo, ho = bst.get("target-os") or b_os, hst.get("target-os") or h_os
                     if bo != ho:
                         once([f"stack `{gone}` leaves folder `{folder}`: {stack} target-os {bo} -> {ho} in {PLAN}"],
-                             PLAN)
+                             PLAN, LEFT + "on another target OS")
                     once(_looser(b_lim, h_lim, "limits.", f"for the {stack} in folder `{folder}` in place of `{gone}` "
-                                                          f"({shown})"), h_path or PLAN)
+                                                          f"({shown})"), h_path or PLAN, LEFT + "with a looser limit")
                     if b_tool != h_tool and not h_err:
                         once([f"[mutation.tool] of the {stack} in folder `{folder}`, in place of `{gone}`, changed "
-                              f"({shown})"], h_path or PLAN)
+                              f"({shown})"], h_path or PLAN, LEFT + "with another mutation tool")
         for p in adapter_paths:
             b, h = _adapter_side(repo, mb, p), _adapter_side(repo, head, p)
             if h[3]:
-                add([f"adapter file {p} does not load: {h[3]}"], p)
+                add([f"adapter file {p} does not load: {h[3]}"], p, LOAD)
             if b[0] != h[0]:
-                add([f"adapter file {p} target-os {b[0]} -> {h[0]}"], p)
-            add(_looser(b[1], h[1], "limits.", f"in {p}"), p)
+                add([f"adapter file {p} target-os {b[0]} -> {h[0]}"], p, OS)
+            add(_looser(b[1], h[1], "limits.", f"in {p}"), p, LIMIT)
             if b[4] != h[4] and not h[3]:
-                add([f"adapter file {p}: [mutation.tool] changed"], p)
+                add([f"adapter file {p}: [mutation.tool] changed"], p, TOOL)
     for path, wf in _workflow_items(repo, mb, head):
-        add(wf, path)
-    add(_accepted_items(repo, mb, head), ACCEPTED)
+        add(wf, path, "a caller workflow's limits changed and could not be compared"
+            if wf[0].startswith(WF_CLOSED) else "a caller workflow's limit loosened")
+    add(_accepted_items(repo, mb, head), ACCEPTED, "an assert-less test accepted")
     if not items:
         return []
-    return [entry("R0", files[0] if files else PLAN, 0, "loosened:" + "\0".join(items), "needs-human", "fail",
+    return [dict(entry("R0", files[0] if files else PLAN, 0, "loosened:" + "\0".join(items), "needs-human", "fail",
                   "a person decides: " + "; ".join(items),
                   "a looser limit, a new target OS, a changed mutation tool or an accepted assert-less test is a "
                   "person's call: move it to a PR of its own for them to approve "
-                  "(a tighter limit needs no one)", "loosening a check's limit or moving its runner to pass the gate")]
+                  "(a tighter limit needs no one)", "loosening a check's limit or moving its runner to pass the gate"),
+                 _why=list(dict.fromkeys(why)))]
+
+
+def reasons(entry_):
+    """the reasons an editing-rules entry (editing) fired, each once in the order found, taken off the entry (they
+    are the R0 check's note, #139, not part of the entry)."""
+    return entry_.pop("_why", [])
 
 
 ORDER = ("fail", "n/a", "unproven", "pass", "skipped")  # the worst status first: what a combined R0 reads

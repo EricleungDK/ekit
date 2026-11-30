@@ -68,6 +68,8 @@ Status, one item per check, stack or feature, one line each and a blank line bet
 
 - R0's editing rules compare every plan entry with its twin (the base entry with the same folder and adapter), not the first one per folder, and judge a base entry that leaves a folder with entries left in it like an edit of them (#24); see [CI doc](mech-review-ci.md#r0-adapter-proof).
 
+- Messages that say what fired (#139): R0's editing-rules note names each reason that fired; `doctor` in a repo with no project points at ci-doctor's setup mode for a planned stack; R4's `did not run at head` names why a test does not run, not flakiness; a failing R0 runner control carries its command and the tail of its output, capped, in its case and on stderr (the CI job log).
+
 ## Contents
 
 1. [Good test](#1-good-test)
