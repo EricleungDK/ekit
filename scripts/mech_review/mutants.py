@@ -1616,7 +1616,11 @@ def _strs(x):
 
 
 def _seconds(x):
-    return _secs(x) is not None
+    """a duration mutmut can compute with: a JSON integer is a python int, which may be too large for a float."""
+    try:
+        return _secs(x) is not None
+    except OverflowError:
+        return False
 
 
 # the keys mutmut 3.8.1's stats.load_stats pops, each with the shape it then uses: the first three it requires; any
@@ -1643,7 +1647,7 @@ def mutmut_loads(doc):
     one function's tests can add up to, stays finite in its formula). A file it would crash on is never handed over."""
     return isinstance(doc, dict) and all(k in doc for k in STATS_REQUIRED) and \
         all(k in STATS_SHAPE and STATS_SHAPE[k](v) for k, v in doc.items()) and \
-        math.isfinite((sum(doc["duration_by_test"].values()) + MUTMUT_TIMEOUT_CONSTANT) * MUTMUT_TIMEOUT_MULTIPLIER * 2)
+        math.isfinite((sum(float(v) for v in doc["duration_by_test"].values()) + MUTMUT_TIMEOUT_CONSTANT) * MUTMUT_TIMEOUT_MULTIPLIER * 2)
 
 
 def stats_note(why):

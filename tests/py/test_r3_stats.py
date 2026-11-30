@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -301,6 +302,11 @@ class TestShardFallsBack(Handoff):
                 # finite, but mutmut's CPU limit ceil((tests' seconds + 1.0) * 15.0 * 2) overflows
                 json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": 1e308})).encode(),
                 json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": 1e307})).encode(),  # 15x fits, 30x not
+                # a JSON integer is a python int: one too large for a float, as a duration or as stats_time
+                good.replace('{"tests/test_calc.py::test_sub": 1.0}', '{"tests/test_calc.py::test_sub": 1' + '0' * 400 + '}').encode(),
+                good.replace('"stats_time": 0.5', '"stats_time": 1' + '0' * 400).encode(),
+                # integers each fit a float, their sum does not
+                json.dumps(dict(mutmut_stats("baseline"), duration_by_test={f"t{i}": 10 ** 307 for i in range(30)})).encode(),
                 json.dumps(dict(mutmut_stats("baseline"), duration_by_test={f"t{i}": 1e307 for i in range(20)})).encode()]
         for raw in raws:
             with self.subTest(raw=raw[:40]):
@@ -317,6 +323,17 @@ class TestShardFallsBack(Handoff):
                 with open(os.path.join(self.stats, mutants.STATS_FILE), "w") as f:
                     json.dump(doc, f)
                 self.fallback("unreadable")
+
+    def test_a_duration_too_large_for_a_float_is_unreadable_not_a_crash(self):
+        key = {"format": 1, "head": "h"}
+        src, crate = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(lambda: [shutil.rmtree(d) for d in (src, crate)])
+        with open(os.path.join(src, mutants.STATS_KEY), "w") as f:
+            json.dump(key, f)
+        with open(os.path.join(src, mutants.STATS_FILE), "w") as f:
+            json.dump(dict(mutmut_stats("baseline"), duration_by_test={"t": int("1" + "0" * 400)}), f)
+        self.assertEqual(mutants.load_stats(src, crate, key), "unreadable")
+        self.assertFalse(os.path.exists(os.path.join(crate, "mutants", mutants.STATS_FILE)))
 
     def test_long_but_ordinary_durations_are_used(self):
         self.baseline()
