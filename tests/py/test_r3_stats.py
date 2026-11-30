@@ -196,7 +196,8 @@ class TestFlags(Handoff):
         for argv, said in ((["baseline", "--stats-out", ""], "--stats-out: want a directory path"),
                            (["baseline", "--stats-out", dangling], "--stats-out: want a directory path"),
                            (["baseline", "--stats-out", afile], "--stats-out: want a directory path"),
-                           (["mutants", "--stats-in", ""], "--stats-in: want a directory path")):
+                           (["mutants", "--stats-in", ""], "--stats-in: want a directory path"),
+                           (["mutants", "--stats-in", afile], "--stats-in: want a directory path")):
             r = _kit.run_cli(argv + ["--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python"])
             self.assertEqual((r.returncode, r.stdout), (2, ""), argv)
             self.assertIn(said, r.stderr)
@@ -436,10 +437,22 @@ class TestShardFallsBack(Handoff):
         os.mkdir(os.path.join(self.stats, mutants.STATS_KEY))
         self.fallback("unreadable")
 
-    def test_a_stats_path_that_is_a_file_is_missing(self):
+    def test_a_stats_path_that_is_a_file_is_a_usage_error_not_missing(self):
+        # taste T1 (#130): a file there is the caller's mistake, not a missing artifact; the shard does not run
         os.makedirs(os.path.dirname(self.stats), exist_ok=True)
         with open(self.stats, "w") as f:
             f.write("not a dir")
+        fake = StatsMutmut(STATUSES)
+        with mock.patch.object(mutants, "default_runner", lambda: fake):
+            r = _kit.run_cli(["mutants", "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
+                              "--shard", "0/1", "--stats-in", self.stats])
+        self.assertEqual((r.returncode, r.stdout, fake.runs), (2, "", []))
+        self.assertIn("--stats-in: want a directory path", r.stderr)
+
+    def test_a_stats_dir_that_is_a_dangling_symlink_is_missing(self):
+        # download-artifact never makes one; it reads as the artifact that is not there, not as a usage error
+        os.makedirs(os.path.dirname(self.stats), exist_ok=True)
+        os.symlink(os.path.join(os.path.dirname(self.stats), "nowhere"), self.stats)
         self.fallback("missing")
 
     def test_a_stats_dir_without_the_stats_file_is_missing(self):
