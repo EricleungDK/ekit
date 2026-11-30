@@ -120,6 +120,11 @@ drift (`drift --base B --head H [--repo .] [--format json|text]`): the stack pla
   only with a plan (.ekit/stack-plan.toml): one adapter-fix entry for the manifests no stack covers, and messages for
   planned, retiring and vanished stacks. Exit 0 clean or messages only, 1 the adapter-fix entry, 2 bad plan, usage or git.
 
+sweep (`sweep --paths G [--repo .] [--head H] [--test-paths G] [--record-in F] [--record-out F] [--open-issues F]
+  [--max-mutants N] [--mutation-budget MIN] [--mutant NAME]`): the scheduled R3 sweep on main (#132, python): a batch of
+  the mutants no run has tested yet, riskiest first; prints {status, note, head, verdicts, unconfirmed, issues, by_risk,
+  record, summary}. Exit 0 a result, 1 nothing tested (n/a or fail), 2 usage or git (`sweep --help`).
+
 parser-install (`parser-install --base B --stack S [--repo .] [--project-dir D] [--home DIR]`): the workflow's install
   step for a parser-backed adapter file (#27): the install argvs of the [parser] the base's adapter file for the stack
   declares (the file r2 reads; never the head's), as JSON {stack, adapter, steps, program}; steps [] for a built-in or a
