@@ -10,7 +10,7 @@ import signal
 import sys
 import tempfile
 
-from . import (adapter_file, detect, doctor, engine, gitio, merge, mutation_tool, parser_cmd, parser_install, r0, r0_runtime, red,
+from . import (adapter_file, detect, doctor, dormant, engine, gitio, merge, mutation_tool, parser_cmd, parser_install, r0, r0_runtime, red,
                report, resolve, stack_plan, sweep)
 from .stack import ADAPTERS
 
@@ -100,8 +100,9 @@ doctor (`doctor [--repo .] [--stack S] [--project-dir D] [--no-trial]`, no base 
   target_os, target_os_why}], own_ci: [the team's CI workflows: run on push, pull_request, pull_request_target or
   merge_group, with a job that calls no ekit workflow; what it cannot parse counts]}. target_os: windows for a WPF app (UseWPF, the WPF project
   type, PresentationFramework), macos for an Xcode project or a Package.swift naming .iOS, else linux. --stack takes a
-  built-in or such a project's build (maven, gradle, dotnet, swiftpm, xcode, go): every ask has an answer.
-  Exit 0 no problems, 1 any problem, 2 usage or git error. Writes nothing.
+  built-in, a stack the repo's adapter files or stack plan declare, or such a project's build (maven, gradle, dotnet,
+  swiftpm, xcode, go): every ask has an answer. Exit 0 no fail entry (confirm entries alone: `ok <sha> (N to
+  confirm)`, #137), 1 any fail entry, 2 usage or git error. Writes nothing.
 
 resolve (`resolve --base B --head H [--repo .] [--stack auto|S] [--project-dir D] [--adapter FILE]`): the workflow's
   `stack` job. An explicit --stack is printed as given; auto takes the stacks from the base branch's stack plan, else finds
@@ -109,7 +110,10 @@ resolve (`resolve --base B --head H [--repo .] [--stack auto|S] [--project-dir D
   tracked files, git only). Prints {stack, project_dir, error, target_os}, and with several stacks from the plan stack null
   and `stacks` [{name, stack, project_dir, adapter, target_os}]: target_os (linux, macos or windows) is the base stack
   plan's entry's target-os, else the adapter's (--adapter or the repo's file: its target-os), else linux; null with no
-  stack. Exit 0, 1 when no single project or no planned stack to run (error names them), 2 usage or git.
+  stack. Exit 0, 1 when no single project or no planned stack to run (error names them), 2 usage or git. A PR with no
+  stack to check yet (#137: a plan of planned stacks only, none with its manifest; or the setup PR, whose base has no
+  stack plan and no mech-review caller and whose own plan reads) settles on the stack `dormant`, exit 0: r2, r0, red, all, baseline and
+  mutants on it give their checks n/a with the reason, plan answers no run (docs/mech-review-ci.md#stack-resolution).
   r2 and r0 --stack NAME with no --adapter use the repo's adapter file for NAME at --base, when there is one.
 
 r0 (`r0 --base B --head H --stack S [--adapter FILE] [--fixtures DIR] [--repo .] [--test-paths G] [--project-dir D]`): R0's static half
@@ -427,11 +431,21 @@ def _merge(parser, args):
 def _doctor(argv):
     p = argparse.ArgumentParser(prog="mech-review.py doctor", description="find a repo's mech-review setup; see the main --help")
     p.add_argument("--repo", default=".", help="git repo (default .)")
-    p.add_argument("--stack", choices=sorted({*ADAPTERS, *detect.BUILDS}),
-                   help="settles several candidate projects: a built-in, or the build of a project no adapter covers")
+    p.add_argument("--stack", metavar="STACK",
+                   help="settles several candidate projects: a built-in (" + ", ".join(sorted(ADAPTERS)) + "), a stack "
+                        "the repo's adapter files or stack plan declare, or the build of a project no adapter covers ("
+                        + ", ".join(sorted(detect.BUILDS)) + ")")
     p.add_argument("--project-dir", type=project_dir_arg, metavar="DIR", help="settles several candidate projects")
     p.add_argument("--no-trial", action="store_true", help="read the tree only; run nothing")
     args = p.parse_args(argv)
+    if args.stack is not None:  # #137: the repo's own stacks too, read at HEAD as doctor reads them
+        try:
+            names = sorted({*ADAPTERS, *detect.BUILDS, *doctor.declared_stacks(args.repo)})
+        except gitio.Die:
+            names = None  # not a git repo, no commit: doctor names that below
+        if names is not None and args.stack not in names:
+            p.error(f"argument --stack: invalid choice: {args.stack!r} (choose from "
+                    + ", ".join(repr(s) for s in names) + ")")
 
     def stop(*_):  # unwinds through the trial worktree's cleanup, like Ctrl-C
         raise SystemExit(143)
@@ -445,7 +459,29 @@ def _doctor(argv):
     except KeyboardInterrupt:
         return 130
     print(json.dumps(env, indent=2))
-    return 1 if env["entries"] else 0
+    return 1 if any(e["severity"] == "fail" for e in env["entries"]) else 0  # #137: confirm entries alone exit 0
+
+
+def _dormant(args):
+    """a step on the dormant leg (#137): plan answers no R3 run; every other check prints a result whose checks are
+    n/a with the reason (exit 0). None when the PR is not one with no stack to check yet: --stack dormant is then the
+    usage error any unknown stack is. Exit 2 on a git error."""
+    try:
+        note = dormant.why(args.repo, args.base, args.head)
+        if note is None:
+            return None
+        base, head, _ = gitio.merge_base(args.repo, args.base, args.head)
+    except gitio.Die as e:
+        print(f"mech-review: {e}", file=sys.stderr)
+        return 2
+    if args.check == "plan":
+        print(json.dumps({"run": False}))
+        return 0
+    env = dormant.envelope(base, head, note, args.check)
+    if args.check == "baseline":
+        env.update({"run": False, "count": 0, "mutants": 0, "timeout": None})
+    print(json.dumps(env, indent=2) if args.format == "json" else render_text(env))
+    return 0
 
 
 def _tracked(repo, ref):
@@ -583,11 +619,19 @@ def _resolve(argv):
             got, repo = _named(args)
         else:
             got = resolve.pick_pr([], [], args.stack, args.project_dir)
+        # #137: the setup PR and a PR on a planned-only plan have no stack to check yet: the dormant leg, whose steps
+        # give a named result, in place of an error that leaves the report with none
+        quiet = args.stack == resolve.AUTO and got["error"] and dormant.why(args.repo, args.base, args.head)
+        if quiet:
+            got = {"stack": dormant.STACK, "project_dir": ".", "error": None}
         entry = stack_plan.entry_for(plan, got["stack"], got["project_dir"])  # none for no stack
     except gitio.Die as e:
         print(f"mech-review: {e}", file=sys.stderr)
         return 2
-    got["target_os"] = entry.target_os if entry else resolve.target_os(got, adapter or repo.get(got["stack"]))
+    if quiet:
+        got["target_os"] = "linux"
+    else:
+        got["target_os"] = entry.target_os if entry else resolve.target_os(got, adapter or repo.get(got["stack"]))
     if bad is not None and got["stack"] is not None:  # named, so a bad plan never moves the runner silently
         print(f"mech-review: {bad}", file=sys.stderr)
         print("mech-review: the base branch's stack plan does not read: " + (
@@ -741,6 +785,11 @@ def _r0(argv):
             return 2
         if found is not None:
             return _r0_repo(args, found, path)
+        if args.stack == dormant.STACK:
+            args.check = "r0"
+            got = _dormant(args)
+            if got is not None:
+                return got
         if args.stack not in ADAPTERS:
             p.error(f"argument --stack: invalid choice: {args.stack!r} (choose from "
                     + ", ".join(repr(s) for s in sorted(ADAPTERS)) + ")")
@@ -781,6 +830,10 @@ def main(argv):
         except (gitio.Die, adapter_file.AdapterFileError) as e:
             print(f"mech-review: {e}", file=sys.stderr)
             return 2
+    if adapter is None and args.adapter is None and args.stack == dormant.STACK and args.check != "merge":
+        got = _dormant(args)
+        if got is not None:
+            return got
     # merge reads no tree (the report job has no checkout) and R3 comes from the results it merges: any stack name
     if adapter is None and args.adapter is None and args.stack not in ADAPTERS and not (
             args.check == "merge" and stack_plan.valid_name(args.stack)):
