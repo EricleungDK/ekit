@@ -1048,8 +1048,8 @@ WHY_NOTE = {BEFORE_SUITE: " before the whole-suite retry", BEFORE_TARGETED: " be
 WHY_HINT = {BEFORE_SUITE: "the budget ended before the whole suite could try it",
             BEFORE_TARGETED: "the budget ended before its targeted retry"}
 
-# an import statement (#131): a `from x import (...)` over several lines, or one line (backslash continuations are
-# joined first); a docstring line that reads like one counts too
+# an import statement (#131): a `from x import (...)` over several lines, or one line (CRLF line ends, `#` comments
+# and backslash continuations are dealt with first); a docstring line that reads like one counts too
 IMPORT_STMT = re.compile(r"^[ \t]*(?:from[ \t]+[\w.]+[ \t]+import[ \t]*\([^)]*\)|(?:from|import)[ \t][^\n]*)", re.M)
 
 
@@ -1060,7 +1060,8 @@ def names_module(text, stem):
     if not stem:
         return False
     word = re.compile(r"\b" + re.escape(stem) + r"\b")
-    return any(word.search(m.group(0)) for m in IMPORT_STMT.finditer(text.replace("\\\n", " ")))
+    text = re.sub(r"#[^\n]*", "", text.replace("\r\n", "\n")).replace("\\\n", " ")  # comments, continuations
+    return any(word.search(m.group(0)) for m in IMPORT_STMT.finditer(text))
 
 
 def module_stem(path):
@@ -1108,7 +1109,10 @@ def suite_seconds(crate):
         got = [_secs(v) for v in durations.values()]
     except (OSError, ValueError, AttributeError, OverflowError):
         return None
-    return sum(got) if got and None not in got and all(math.isfinite(x) for x in got) else None
+    if not got or None in got:
+        return None
+    total = sum(got)  # floats: finite durations can still sum past the largest one (#131 review R1)
+    return total if math.isfinite(total) else None
 
 
 def _clean_run(runner, cmd, crate, spare, n, hang=None):
@@ -1209,7 +1213,8 @@ def retry_survivors(runner, base, crate, project_dir, found, left, targets=None,
             if status != "ok":
                 continue
             got = _retry_one(runner, base, crate, project_dir, item, SUITE + list(tests), limit, spare, next(turns))
-            tried.add(item[0])
+            if got == "passed":
+                tried.add(item[0])  # a targeted run on it finished and passed: the hint may say so
             if got in ("caught", "cut", "unapplied"):
                 break
         if got == "caught":
@@ -1271,6 +1276,8 @@ def why_note(state):
     for item in state["unreached"]:
         why = state["why"].get(item[0], (BEFORE_SUITE,))[0]
         counts[why] = counts.get(why, 0) + 1
+    rank = [BEFORE_SUITE, BEFORE_TARGETED, BOUND]  # a fixed order (#131 review N4); a skip's reason comes last
+    counts = dict(sorted(counts.items(), key=lambda kv: (rank.index(kv[0]) if kv[0] in rank else len(rank), kv[0])))
     return "".join(f"; {_plural(n, 'unconfirmed survivor')} ({BUDGET_MARK}"
                    f"{WHY_NOTE.get(why, ': ' + why.split(': ', 1)[-1])}): untested" for why, n in counts.items())
 

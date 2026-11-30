@@ -194,6 +194,12 @@ class TestCleanRunFits(Retry):
         env, rc = self.mutants_cli(fake, 20)
         self.assertEqual((rc, len(fake.suite_runs), env["entries"]), (0, 2, []))
 
+    def test_durations_that_sum_past_a_float_leave_the_clean_run_as_before(self):
+        # #131 review R1: no expected time, so no skip (and no crash on it)
+        fake = self.stats_fake({"a": 1e308, "b": 1e308}, suite_fails_on=["c = a + b"])
+        env, rc = self.mutants_cli(fake, 10)
+        self.assertEqual((rc, len(fake.suite_runs), env["entries"]), (0, 2, []))
+
     def test_a_clean_run_and_one_retry_that_just_fit_run(self):
         # 578 s left after the targeted retry: exactly twice the expected 289 s
         fake = self.stats_fake({"tests/test_calc.py::test_sub": 289.0}, suite_fails_on=["c = a + b"])
@@ -226,6 +232,9 @@ class TestSuiteSeconds(unittest.TestCase):
     def test_the_sum_of_the_test_durations(self):
         self.assertEqual(self.stats('{"duration_by_test": {"a": 1.5, "b": 2}}'), 3.5)
 
+    def test_none_when_finite_durations_sum_past_a_float(self):
+        self.assertIsNone(self.stats('{"duration_by_test": {"a": 1e308, "b": 1e308}}'))  # #131 review R1
+
     def test_none_without_usable_durations(self):
         self.assertIsNone(mutants.suite_seconds(os.path.join(self.crate, "nowhere")))
         for text in ("{", "[]", '{"duration_by_test": {}}', '{"duration_by_test": []}', '{"x": 1}',
@@ -250,6 +259,12 @@ class TestNamesModule(unittest.TestCase):
                      "    import calc as c\n", "from pkg import (\n    other,\n    calc,\n)\n",
                      "from pkg import other, \\\n    calc\n", "import os, \\\n    calc\n"):
             self.assertTrue(mutants.names_module(text, "calc"), text)
+
+    def test_a_comment_in_parentheses_and_crlf_lines(self):
+        # #131 review N3
+        self.assertTrue(mutants.names_module("from pkg import (other,  # see f(x)\n    calc,\n)\n", "calc"))
+        self.assertTrue(mutants.names_module("from pkg import other, \\\r\n    calc\r\n", "calc"))
+        self.assertFalse(mutants.names_module("import os  # calc\n", "calc"))
 
     def test_other_names_and_other_lines_do_not(self):
         for text in ("import calc_util\n", "from pkg import calculate\n", "x = calc\n", "# calc\n",
@@ -367,6 +382,29 @@ class TestOrder(Retry):
                       env["checks"]["R3"]["note"])
         self.assertNotIn("targeted tests,", u["hint"])  # they never ran on it
         self.assertIn("the budget ended before its targeted retry", u["hint"])
+
+    def test_the_note_names_its_reasons_in_one_order_and_the_hint_only_finished_targeted_runs(self):
+        # #131 review N1, N4: 60 s; 50 for mutmut, 1 targeted clean run, SUB1's targeted run (1 s) passes, SUB2's
+        # needs 100 s and is cut at the budget's end: SUB2 never finished a targeted run, SUB1 never reached the suite
+        class Slow(Timed):
+            def cost(self, argv, cwd):
+                if argv[0] == "python3" and argv[len(mutants.SUITE):]:
+                    with open(os.path.join(cwd, "calc.py")) as f:
+                        return 100 if "return None" in f.read() else 1
+                return super().cost(argv, cwd)
+        notes = set()
+        for order in ([SUB1, SUB2], [SUB2, SUB1]):
+            fake = Slow({n: "survived" for n in order}, Clock(), {"list": 25, "run": 25, "suite": 1, "targeted": 1})
+            env, _ = self.mutants_cli(fake, 1)
+            notes.add(env["checks"]["R3"]["note"])
+            hints = {mutation(e)[1]: e["hint"] for e in self.unconfirmed(env)}
+            self.assertTrue(hints[6].startswith("no test mutmut ran kills this mutant, nor do its targeted tests, and "
+                                                "the budget ended before the whole suite could try it"), hints[6])
+            self.assertTrue(hints[7].startswith("no test mutmut ran kills this mutant, and the budget ended before "
+                                                "its targeted retry"), hints[7])
+        (note,) = notes
+        self.assertIn("; 1 unconfirmed survivor (budget hit before the whole-suite retry): untested; 1 unconfirmed "
+                      "survivor (budget hit before the targeted retry): untested", note)
 
     def test_the_one_retry_the_bound_allows_goes_to_the_same_survivor_whatever_the_order(self):
         kw = dict(list_s=10, run_s=10, suite_s=15, suite_fails_on=["c = a + b", "return None"])
