@@ -93,7 +93,9 @@ r = runner("run")
 expect(r.returncode == 0 and lines(r) == ["PASS ok", "PASS: 1/1 scenarios"],
        f"unmarked green run: exit {r.returncode} {lines(r)}, want exit 0 exactly PASS ok / PASS: 1/1 scenarios")
 c = runner("check")
-expect(c.returncode == 0 and lines(c) == [], f"unmarked green check: exit {c.returncode} {lines(c)}, want exit 0 and no output")
+# a green check's one line names the full run behind it (#141); no features line
+expect(c.returncode == 0 and len(lines(c)) == 1 and lines(c)[0].startswith("fresh PASS: 1 scenarios, a full run by "),
+       f"unmarked green check: exit {c.returncode} {lines(c)}, want exit 0 and only its `fresh PASS: 1 scenarios, ...` line")
 
 # 3. seeded scenarios: greeting works, shouting does not yet; a child shares the feature (other case and spacing)
 scenario("greets", "greeting", greet("'bob'", "hello bob"))
@@ -130,8 +132,8 @@ r = runner("run")
 expect(r.returncode == 0, f"run after --shout: exit {r.returncode}, want 0")
 expect(lines(r)[-1:] == ["2 of 2 features working"], f"run after --shout: last line {lines(r)[-1:]}, want `2 of 2 features working`")
 c = runner("check")
-expect(c.returncode == 0 and lines(c) == ["2 of 2 features working"],
-       f"check after --shout: exit {c.returncode} {lines(c)}, want exit 0 ['2 of 2 features working']")
+expect(c.returncode == 0 and lines(c)[1:] == ["2 of 2 features working"] and lines(c)[0].startswith("fresh PASS: 4 scenarios"),
+       f"check after --shout: exit {c.returncode} {lines(c)}, want exit 0 `fresh PASS: 4 scenarios, ...`, '2 of 2 features working'")
 
 # 6. an edit makes the run stale: no count
 with open(APP / "greet.py", "a") as f:
