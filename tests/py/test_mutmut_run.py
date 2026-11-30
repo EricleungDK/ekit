@@ -36,13 +36,14 @@ class FakeMutmut:
 
     def __init__(self, mutants, fail_run=None, leave_unrun=(), timeout_run=None, fail_text="Failed to run clean test\n",
                  early_run=None, results_rc=None, show_rc=0, edits=None, suite_fails_on=(), suite_hangs_on=(),
-                 clean_rc=0, apply_rc=0, targeted_fails_on=(), targeted_clean_rc=0):
+                 clean_rc=0, apply_rc=0, targeted_fails_on=(), targeted_clean_rc=0, targeted_red_files=()):
         # the whole-suite step: `apply` makes the mutant's edit (old, new) in calc.py; the suite then fails when the
         # file holds a text in suite_fails_on, hangs on one in suite_hangs_on, and ends with clean_rc on the file as it is
         self.edits, self.suite_fails_on, self.suite_hangs_on = edits or {}, suite_fails_on, suite_hangs_on
         # a targeted run (#131: the suite's command with test files named) fails when one of its files is paired here
         # with a text calc.py holds: [(test file, text)]; it ends with targeted_clean_rc on the file as it is
         self.targeted_fails_on, self.targeted_clean_rc, self.targeted_runs = targeted_fails_on, targeted_clean_rc, []
+        self.targeted_red_files = targeted_red_files  # a targeted run naming one of these fails, mutant or not
         self.clean_rc, self.apply_rc, self.applied, self.suite_runs = clean_rc, apply_rc, [], []
         self.suite_mtimes, self.apply_mtimes = [], []
         self.mutants, self.ran, self.runs, self.shown, self.budgets = dict(mutants), set(), [], [], []
@@ -63,6 +64,8 @@ class FakeMutmut:
                 source = f.read()
             if files:
                 self.targeted_runs.append((files, timeout, source))
+                if any(f in files for f in self.targeted_red_files):
+                    return 1, "1 failed"
                 if any(f in files and text in source for f, text in self.targeted_fails_on):
                     return 1, "1 failed"
                 return (self.targeted_clean_rc, "") if source == self.unmutated else (0, "1 passed")

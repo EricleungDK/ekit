@@ -453,14 +453,15 @@ def missed_key(file, desc):
     return f"missed:{file}|{desc}"
 
 
-def unconfirmed_entry(file, line, desc):
-    """One mutant mutmut reports surviving whose whole-suite retry the budget did not reach or cut short (#79): a
-    confirm (a slow runner must not turn the gate red), named as a MISSED one is, with the id a MISSED one of the same
-    mutation has (missed_key), and the field UNCONFIRMED_FIELD."""
+def unconfirmed_entry(file, line, desc, why=None, targeted=False):
+    """One mutant mutmut reports surviving that no retry confirmed (#79): a confirm (a slow runner must not turn the
+    gate red), named as a MISSED one is, with the id a MISSED one of the same mutation has (missed_key), and the field
+    UNCONFIRMED_FIELD. why: the hint's words for the reason (#131; default: the budget ended before the whole suite
+    could try it); targeted: its targeted tests ran on it and passed."""
     e = entry("R3", file, line, missed_key(file, desc), "agent-fixable", "confirm",
               f"{UNCONFIRMED} {file}:{line}: {desc}",
-              "no test mutmut ran kills this mutant, nor do its targeted tests, and the budget ended before the whole "
-              "suite could try it: treat "
+              "no test mutmut ran kills this mutant" + (", nor do its targeted tests" if targeted else "") +
+              f", and {why or 'the budget ended before the whole suite could try it'}: treat "
               f"it as MISSED. Add an assert that fails for this mutant: {desc}." + HOW,
               "treating an unconfirmed survivor as tested")
     e[UNCONFIRMED_FIELD] = True
@@ -1034,66 +1035,95 @@ SUITE_FACTOR, SUITE_FLOOR = 5, 30  # one suite run on a mutant may take 5x the c
 
 
 def suite_state():
-    """the retry's state before any run: {caught, targeted, hung, passed, unreached}: caught by the whole suite, caught
-    by the targeted tests (#131), hung a run, ran the whole suite and passed (names), not confirmed (items)"""
-    return {"caught": 0, "targeted": 0, "hung": 0, "passed": set(), "unreached": []}
+    """the retry's state before any run: {caught, targeted, hung, passed, unreached, why}: caught by the whole suite,
+    caught by the targeted tests (#131), hung the whole suite, ran the whole suite and passed (names), not confirmed
+    (items), and for each of those {name: (reason, its words for the hint, whether a targeted retry ran on it)}"""
+    return {"caught": 0, "targeted": 0, "hung": 0, "passed": set(), "unreached": [], "why": {}}
 
 
-# a test file's import statement that names the module (#131): `import calc`, `from pkg import calc`, `from pkg.calc
-# import x`, `from . import calc`; the stem as a whole word (`calc_util` and `calculate` do not name `calc`)
-TEST_IMPORT = r"^[ \t]*(?:from|import)[ \t][^\n]*\b{}\b"
+# why a survivor is unconfirmed (#131): what the note says after BUDGET_MARK, and the hint's words
+BEFORE_SUITE, BEFORE_TARGETED, BOUND, SKIPPED = "suite", "targeted", "bound", "skipped"
+WHY_NOTE = {BEFORE_SUITE: " before the whole-suite retry", BEFORE_TARGETED: " before the targeted retry",
+            BOUND: ": less than one whole-suite retry left"}
+WHY_HINT = {BEFORE_SUITE: "the budget ended before the whole suite could try it",
+            BEFORE_TARGETED: "the budget ended before its targeted retry"}
+
+# an import statement (#131): a `from x import (...)` over several lines, or one line (backslash continuations are
+# joined first); a docstring line that reads like one counts too
+IMPORT_STMT = re.compile(r"^[ \t]*(?:from[ \t]+[\w.]+[ \t]+import[ \t]*\([^)]*\)|(?:from|import)[ \t][^\n]*)", re.M)
+
+
+def names_module(text, stem):
+    """an import statement in text names the module by its stem as a whole word: `import calc`, `from pkg import
+    calc`, `from pkg.calc import x`, `from . import calc` (`calc_util` and `calculator` do not name `calc`). No stem
+    (a root __init__.py) names nothing."""
+    if not stem:
+        return False
+    word = re.compile(r"\b" + re.escape(stem) + r"\b")
+    return any(word.search(m.group(0)) for m in IMPORT_STMT.finditer(text.replace("\\\n", " ")))
 
 
 def module_stem(path):
-    """the name a test imports the module by: the file's stem, a package's dir name for its __init__.py"""
+    """the name a test imports the module by: the file's stem, a package's dir name for its __init__.py ("" at the
+    root)"""
     stem = posixpath.basename(path)[:-len(".py")]
     return posixpath.basename(posixpath.dirname(path)) if stem == "__init__" else stem
 
 
 def targeted_tests(rv, wt, files):
-    """{changed production file: its targeted test files, sorted, relative to the crate dir} (#131). The test files are
-    the files at head under the project dir that the test paths hold and pytest collects by name (test_*.py, *_test.py,
-    tests.py). Of those, a file targets a module when its name holds the module's stem as a word between underscores
-    (test_calc.py, test_calc_more.py for calc.py) or an import statement in it names the stem (TEST_IMPORT); and every
-    test file the PR adds or changes targets every module. wt: the worktree at head, where the files are read."""
+    """{changed production file: its targeted test sets, each a sorted tuple of paths relative to the crate dir} (#131).
+    The test files are the files at head under the project dir that the test paths hold and pytest collects by name
+    (test_*.py, *_test.py, tests.py). A module's sets, in this order: its own tests, the files whose name holds its
+    stem as a word between underscores (test_calc.py, test_calc_cli.py for calc.py) or with an import statement that
+    names it (names_module); then the test files the PR adds or changes that are not among them. A set that holds more
+    than half the test files is left out: its run costs about what the whole suite's does. wt: the worktree at head,
+    where the files are read."""
     repo, mb, head, adapter, test_globs, project_dir = rv
     tests = [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
              if p and _under(p, project_dir) and adapter.classify(p, test_globs) == "test"
              and PY_TEST_FILE.fullmatch(posixpath.basename(p))]
     changed = {ch.new for ch in red.changes(repo, mb, head)} & set(tests)
     texts = {}
+
+    def text(p):
+        if p not in texts:
+            texts[p] = _read(os.path.join(wt, p)) or ""
+        return texts[p]
     out = {}
     for f in files:
         stem = module_stem(f)
-        named = re.compile(TEST_IMPORT.format(re.escape(stem)), re.M)
-        mine = set(changed)
-        for p in tests:
-            if f"_{stem}_" in "_" + posixpath.basename(p)[:-len(".py")] + "_":
-                mine.add(p)
-                continue
-            if p not in texts:
-                texts[p] = _read(os.path.join(wt, p)) or ""
-            if named.search(texts[p]):
-                mine.add(p)
-        out[f] = sorted(_crate_path(project_dir, p) for p in mine)
+        own = {p for p in tests if stem and (f"_{stem}_" in "_" + posixpath.basename(p)[:-len(".py")] + "_"
+                                             or names_module(text(p), stem))}
+        sets = (own, changed - own)
+        out[f] = [tuple(sorted(_crate_path(project_dir, p) for p in g)) for g in sets if g and 2 * len(g) <= len(tests)]
     return out
 
 
-def _clean_run(runner, cmd, crate, left, n):
-    """the run on the unmutated tree a retry is judged against: (status, its seconds). status: "ok", "cut" (the budget
-    ended it, or none was left: no retry is reached) or "red" (not runnable here, or failing without any mutant: it
-    can say nothing about one)."""
-    spare = left()
-    if spare is not None and spare <= 0:
-        return "cut", 0.0
+def suite_seconds(crate):
+    """the whole suite's expected seconds: the sum of the test durations in mutmut's stats in the crate (its listing
+    step loads or writes them), or None when there are none or they do not read."""
+    try:
+        with open(os.path.join(crate, "mutants", STATS_FILE), encoding="utf-8") as f:
+            durations = json.load(f).get("duration_by_test")
+        got = [_secs(v) for v in durations.values()]
+    except (OSError, ValueError, AttributeError, OverflowError):
+        return None
+    return sum(got) if got and None not in got and all(math.isfinite(x) for x in got) else None
+
+
+def _clean_run(runner, cmd, crate, spare, n, hang=None):
+    """the run on the unmutated tree a retry is judged against, given spare seconds of budget (None: no limit) and at
+    most hang seconds: (status, its seconds). status: "ok", "cut" (the budget ended it: no retry is reached) or "red"
+    (not runnable here, failing without any mutant, or past hang: it can say nothing about one)."""
+    cut = hang is None or (spare is not None and spare <= hang)
     t0 = time.monotonic()
-    rc, _ = runner(cmd, crate, spare)
+    rc, _ = runner(cmd, crate, spare if cut else hang)
     took = time.monotonic() - t0
     if rc == 0:
         return "ok", took
     print(f"mech-review: R3: {'whole suite' if cmd == SUITE else 'targeted tests'} not used for {n} missed mutant(s): "
           f"`{' '.join(cmd)}` ends with {rc} on the unmutated tree", file=sys.stderr)
-    return ("cut" if rc == "timeout" else "red"), took
+    return ("cut" if rc == "timeout" and cut else "red"), took
 
 
 def _retry_one(runner, base, crate, project_dir, item, cmd, limit, spare, turn):
@@ -1119,7 +1149,7 @@ def _retry_one(runner, base, crate, project_dir, item, cmd, limit, spare, turn):
             f.write(original)
         os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     if rc == "timeout":
-        return "cut" if cut else "hung"  # a hang: as mutmut and cargo-mutants treat a timeout, neither caught nor missed
+        return "cut" if cut else "hung"
     return "caught" if isinstance(rc, int) and rc != 0 else "passed"
 
 
@@ -1127,90 +1157,122 @@ def _spent(spare):
     return spare is not None and spare <= 0
 
 
-def retry_survivors(runner, base, crate, project_dir, found, left, targets=None, order=None):
+def retry_survivors(runner, base, crate, project_dir, found, left, targets=None, order=None, suite_s=None):
     """mutmut credits a test with a mutant only when the test calls the function inside mutmut's own process, under
     the module name mutmut derives from the file path. A test that reaches the code another way (it starts the program,
     or imports the file under another name) is a real test all the same, and cargo-mutants and Stryker's command
     runner count it. So each mutant still missed on a changed line gets more tries, each on the mutant written into the
-    worktree by `mutmut apply` (the file is put back after each):
-    1. the targeted tests (#131): its module's test files and the PR's changed ones (targets: {repo file: crate-relative
-       test files}), one run per mutant after one clean run per set; a failing run has caught it.
-    2. the whole suite, for every mutant step 1 did not catch, after one clean run: a failing suite has caught it.
-       Bounded per shard (#131): a passing retry costs about the clean run, so at most floor(budget left after the
-       clean run / its seconds) retries start; the rest are not tried. The slots go riskiest first (order: the names
-       in risk order; a name not in it goes last, by its place in found), so which survivors get one does not depend
-       on the order mutmut lists them in.
-    A run may take 5x its clean run (at least 30 s): one that takes longer is a hang, neither caught nor missed.
+    worktree by `mutmut apply` (the file is put back after each), the survivors taken in risk order (order: the names
+    in risk order; a name not in it goes last, by its place in found), so no verdict depends on the order mutmut
+    lists them in (#131):
+    1. its targeted tests (targets: {repo file: test sets, crate-relative}): per set, one clean run (shared by the
+       mutants that have that set; stopped at the suite's expected seconds, suite_s, when known), then one run per
+       mutant; a failing run has caught it. A run that passes or takes over 5x its clean run proves nothing: the next
+       set, then the whole suite, tries the mutant.
+    2. the whole suite, for every mutant step 1 did not catch, after one clean run, which is not started when
+       suite_s is known and twice it does not fit the budget left (the clean run and one retry); a failing suite has
+       caught it. A retry starts only while the budget left holds one clean run's seconds (a passing retry costs
+       about that); a run over 5x the clean run (at least 30 s) is a hang, neither caught nor missed.
     found: [(name, repo file, line, desc, status)]; left(): seconds of budget left, or None.
     Returns (still missed, state): state["passed"] holds the names the whole suite ran against and passed;
-    state["unreached"] the items no retry confirmed (the budget or the bound left no run, or the budget cut one short):
-    untested (#26), each an unconfirmed survivor (#79). Both lists keep found's order."""
+    state["unreached"] the items no retry confirmed, untested (#26), each an unconfirmed survivor (#79), with
+    state["why"] saying why. Both lists keep found's order."""
     state = suite_state()
     turns = itertools.count(1)
     place = {item[0]: i for i, item in enumerate(found)}
-    rest, unapplied = [], set()
-    groups = {}
-    for item in found:
-        groups.setdefault(tuple((targets or {}).get(item[1], ())), []).append(item)
-    for tests, items in groups.items():
-        if not tests:
-            rest += items
-            continue
-        cmd = SUITE + list(tests)
-        status, took = _clean_run(runner, cmd, crate, left, len(items))
-        if status != "ok":
-            (state["unreached"] if status == "cut" else rest).extend(items)
-            continue
-        limit = max(SUITE_FLOOR, SUITE_FACTOR * took)
-        for item in items:
+    rank = {n: i for i, n in enumerate(order or ())}
+    ranked = sorted(found, key=lambda it: (rank.get(it[0], len(rank)), place[it[0]]))
+    hang = None if suite_s is None else max(SUITE_FLOOR, suite_s)
+    tried = set()
+
+    def unreached(item, why, words):
+        state["unreached"].append(item)
+        state["why"][item[0]] = (why, words, item[0] in tried)
+
+    clean, rest, missed = {}, [], []
+    for item in ranked:
+        got = None
+        for tests in (targets or {}).get(item[1], ()):
             spare = left()
             if _spent(spare):
-                state["unreached"].append(item)
+                got = "cut"
+                break
+            if tests not in clean:
+                n = sum(1 for it in ranked if tests in (targets or {}).get(it[1], ()))
+                status, took = _clean_run(runner, SUITE + list(tests), crate, spare, n, hang)
+                clean[tests] = (status, max(SUITE_FLOOR, SUITE_FACTOR * took))
+                spare = left()
+            status, limit = clean[tests]
+            if status == "cut" or (status == "ok" and _spent(spare)):
+                got = "cut"
+                break
+            if status != "ok":
                 continue
-            got = _retry_one(runner, base, crate, project_dir, item, cmd, limit, spare, next(turns))
+            got = _retry_one(runner, base, crate, project_dir, item, SUITE + list(tests), limit, spare, next(turns))
+            tried.add(item[0])
+            if got in ("caught", "cut", "unapplied"):
+                break
+        if got == "caught":
+            state["targeted"] += 1
+        elif got == "cut":
+            unreached(item, BEFORE_TARGETED, WHY_HINT[BEFORE_TARGETED])
+        elif got == "unapplied":
+            missed.append(item)  # no run can try a mutant mutmut cannot write
+        else:
+            rest.append(item)
+    if rest:
+        spare = left()
+        if _spent(spare):
+            for item in rest:
+                unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+            rest = []
+        elif suite_s is not None and spare is not None and 2 * suite_s > spare:
+            words = (f"whole suite's clean run skipped: expected {round(suite_s)} s, twice that does not fit the "
+                     f"{round(spare)} s left")
+            for item in rest:
+                unreached(item, SKIPPED + ": " + words, f"the {words.replace('clean run skipped', 'clean run was skipped')}")
+            rest = []
+        else:
+            status, took = _clean_run(runner, SUITE, crate, spare, len(rest))
+            if status == "cut":  # the budget ended the clean run: no retry was reached
+                for item in rest:
+                    unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+                rest = []
+            elif status == "red":
+                missed += rest
+                rest = []
+        limit = max(SUITE_FLOOR, SUITE_FACTOR * took) if rest else 0
+        for item in rest:
+            spare = left()
+            if _spent(spare):
+                unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+                continue
+            if spare is not None and spare < took:  # a passing retry costs about the clean run: it would not finish
+                unreached(item, BOUND, f"the budget left less than one whole-suite retry ({round(took)} s) for it")
+                continue
+            got = _retry_one(runner, base, crate, project_dir, item, SUITE, limit, spare, next(turns))
             if got == "caught":
-                state["targeted"] += 1
+                state["caught"] += 1
             elif got == "hung":
                 state["hung"] += 1
             elif got == "cut":
-                state["unreached"].append(item)
+                unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
             else:
-                rest.append(item)
-                if got == "unapplied":
-                    unapplied.add(item[0])
-    missed = [item for item in rest if item[0] in unapplied]  # no run can try a mutant mutmut cannot write
-    rest = [item for item in rest if item[0] not in unapplied]
-    if rest:
-        status, took = _clean_run(runner, SUITE, crate, left, len(rest))
-        if status == "cut":  # the budget ended the clean run: no retry was reached
-            state["unreached"] += rest
-        elif status == "red":
-            missed += rest
-        else:
-            limit = max(SUITE_FLOOR, SUITE_FACTOR * took)
-            rank = {n: i for i, n in enumerate(order or ())}
-            started, bound = 0, None
-            for turn, item in enumerate(sorted(rest, key=lambda it: (rank.get(it[0], len(rank)), place[it[0]]))):
-                spare = left()
-                if turn == 0 and spare is not None and took > 0:  # the bound: from the budget left after the clean run
-                    bound = math.floor(spare / took)
-                if _spent(spare) or (bound is not None and started >= bound):
-                    state["unreached"].append(item)  # no retry reached: the mutant is untested
-                    continue
-                started += 1
-                got = _retry_one(runner, base, crate, project_dir, item, SUITE, limit, spare, next(turns))
-                if got == "caught":
-                    state["caught"] += 1
-                elif got == "hung":
-                    state["hung"] += 1
-                elif got == "cut":
-                    state["unreached"].append(item)
-                else:
-                    missed.append(item)
-                    if got == "passed":
-                        state["passed"].add(item[0])
+                missed.append(item)
+                if got == "passed":
+                    state["passed"].add(item[0])
     state["unreached"].sort(key=lambda it: place[it[0]])
     return sorted(missed, key=lambda it: place[it[0]]), state
+
+
+def why_note(state):
+    """the note's words for the unconfirmed survivors (#79, #131): their count per reason, as many groups as reasons"""
+    counts = {}
+    for item in state["unreached"]:
+        why = state["why"].get(item[0], (BEFORE_SUITE,))[0]
+        counts[why] = counts.get(why, 0) + 1
+    return "".join(f"; {_plural(n, 'unconfirmed survivor')} ({BUDGET_MARK}"
+                   f"{WHY_NOTE.get(why, ': ' + why.split(': ', 1)[-1])}): untested" for why, n in counts.items())
 
 
 MUTANT_DEF = re.compile(r"\s*(?:async\s+)?def\s+(x[^\s(]*__mutmut_(?:orig|\d+))\s*\(")
@@ -1947,12 +2009,12 @@ class Mutmut:
             elif found:
                 found, suite = retry_survivors(runner, base, crate, project_dir, found,
                                                lambda: None if budget is None else budget - (time.monotonic() - t0),
-                                               targeted_tests(rv, wt, files), py_order([f[0] for f in found], ranks))
+                                               targeted_tests(rv, wt, files), py_order([f[0] for f in found], ranks),
+                                               suite_seconds(crate))
                 wall = time.monotonic() - t0
             unconfirmed = suite["unreached"]  # #79: named one by one, out of the tested count as before (#26)
             tested -= len(unconfirmed)
-            waiting = (f"; {_plural(len(unconfirmed), 'unconfirmed survivor')} ({BUDGET_MARK} before the whole-suite "
-                       "retry): untested" if unconfirmed else "")
+            waiting = why_note(suite)
             ents = finalize([
                 entry("R3", file, line, missed_key(file, desc), "agent-fixable", "fail", f"MISSED mutant {file}:{line}: {desc}",
                       (f"add an assert that fails for this mutant: {desc}." if status == "survived" else
@@ -1961,7 +2023,8 @@ class Mutmut:
                        "no test reaches this line: add a test that calls it and asserts the result.") + HOW,
                       f"MISSED mutant `{desc}` in `{file}`")
                 for name, file, line, desc, status in found]
-                + [unconfirmed_entry(file, line, desc) for _, file, line, desc, _ in unconfirmed])
+                + [unconfirmed_entry(file, line, desc, *suite["why"].get(name, (None, None, False))[1:])
+                   for name, file, line, desc, _ in unconfirmed])
             if unlocated:
                 ents += finalize([entry("R3", "", 0, "unlocated", "agent-fixable", "confirm",
                                         f"R3 unlocated: {unlocated} missed mutant(s) could not be mapped to a line: not blocking",
