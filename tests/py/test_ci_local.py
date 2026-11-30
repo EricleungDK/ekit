@@ -260,6 +260,22 @@ class Failed(Tmp):
         self.assertEqual(self.verdicts(r)[1],
                          "suite: failed: Ran 4 tests, FAIL in mech-modules.test.sh and scenarios.test.sh (Python 3.14)")
 
+    def test_an_unindented_line_inside_a_test_files_output_is_not_a_test_file(self):
+        # run.sh prints each file's name unindented; a file's own unindented output (`error: boom`) stays that file's
+        out = "mech-x.test.sh\nerror: boom\n  FAIL y\nFAILURES\n"
+        r = self.main(Fake(suite=(1, out, "")))
+        self.assertEqual(self.verdicts(r)[1], "suite: failed: no `Ran` line, FAIL in mech-x.test.sh (Python 3.14)")
+
+    def test_an_indented_line_ending_in_test_sh_is_not_a_test_file(self):
+        out = "a.test.sh\n  ok   reads b.test.sh\n  FAIL c\nFAILURES\n"
+        r = self.main(Fake(suite=(1, out, "")))
+        self.assertEqual(self.verdicts(r)[1], "suite: failed: no `Ran` line, FAIL in a.test.sh (Python 3.14)")
+
+    def test_a_failing_suite_with_no_output_names_its_exit_code(self):
+        r = self.main(Fake(suite=(2, "", "")))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.verdicts(r)[1], "suite: failed: no `Ran` line, exit 2 (Python 3.14)")
+
     def test_a_lock_file_or_env_dir_left_in_the_repo_fails_the_suite_step(self):
         r = self.main(Fake(leave=("uv.lock", ".venv")))
         self.assertEqual(r.returncode, 1)
