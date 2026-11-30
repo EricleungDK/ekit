@@ -129,8 +129,8 @@ PASSES = "passes"  # <passes dir>/<tree>.json: the full passes, one record per t
 def passes_dir(repo):
     """Where the full passes sit, shared by the repo's worktrees (the same files are the same tree in any of them):
     <common git dir>/ekit/passes, or $EKIT_STATE/scenarios/passes/<common dir key>."""
-    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-    common = os.path.realpath(common) if common else os.path.join(os.path.realpath(repo), ".git")
+    common = git(repo, "rev-parse", "--git-common-dir").strip()  # relative to repo, or absolute (join keeps it)
+    common = os.path.realpath(os.path.join(repo, common or ".git"))
     if env("STATE"):
         return os.path.join(env("STATE"), "scenarios", PASSES, hashlib.sha1(common.encode()).hexdigest()[:12])
     return os.path.join(common, "ekit", PASSES)
