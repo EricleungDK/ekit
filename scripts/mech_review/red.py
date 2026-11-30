@@ -340,6 +340,11 @@ def r1(rv, head_branch, agent_prefix, cmd, runner):
     return check("fail" if any(e["severity"] == "fail" for e in entries) else "pass", note), entries
 
 
+NOT_RUN_HINT = ("find why the runner gave it no result: not collected (its file or name outside the runner's discovery "
+                "pattern), filtered out (a marker, a skip or the command's filter) or renamed (the name the change "
+                "gives it is not the one run)")
+
+
 def r4(rv, cmd, runner):
     """R4 determinism: each new or changed test runs TEST_RUNS times at head; any failing run is a fail. Returns (check, entries)."""
     repo, mb, head, adapter, test_globs, project_dir = rv
@@ -374,13 +379,14 @@ def r4(rv, cmd, runner):
             bad = [v for v in verdicts if v != "pass"]
             if not bad:
                 continue
-            if len(bad) == TEST_RUNS and all(v == "none" for v in bad):
-                problem = f"test `{name}` did not run at head"
+            if len(bad) == TEST_RUNS and all(v == "none" for v in bad):  # not flaky: it never ran (#139)
+                problem, hint, forbidden = f"test `{name}` did not run at head", NOT_RUN_HINT, "a check that did not run"
             else:
                 kinds = ", ".join(sorted(set(bad)))
                 problem = f"test `{name}` failed {len(bad)} of {TEST_RUNS} runs at head ({kinds})"
-            entries.append(entry("R4", path, line, f"flaky:{name}", "agent-fixable", "fail", problem,
-                                 "find the nondeterminism (time, order, shared state, sleep) and fix it; never retry to green",
-                                 "retrying a test until it passes"))
+                hint = "find the nondeterminism (time, order, shared state, sleep) and fix it; never retry to green"
+                forbidden = "retrying a test until it passes"
+            # the key stays `flaky:` for both: an entry's id is made from it, so a waiver given before keeps its id
+            entries.append(entry("R4", path, line, f"flaky:{name}", "agent-fixable", "fail", problem, hint, forbidden))
     status = "fail" if entries else "pass"
     return check(status, f"{len(tests)} new or changed test(s) run {TEST_RUNS}x at head"), entries

@@ -61,6 +61,7 @@ JDK_LINE = re.compile(r"(?:java version|(?:launcher |daemon )?jvm)\s*:", re.I)  
 DENSITY = r0.LIMITS["assert-density"][1]
 CENSUS = r0.LIMITS["census"][1]
 SHOWN = 10  # misses named in a note or an entry, the rest counted
+OUTPUT_LINES, OUTPUT_CHARS, CMD_CHARS = 20, 2000, 300  # a failing control's output tail and command, capped (#139)
 ENGINE = os.path.dirname(os.path.abspath(__file__))
 
 # the built-ins' toolchain programs, as ekit names them (fixed argv, ekit's own): the run part's and R3's
@@ -657,11 +658,30 @@ def _control(adapter, rt, runner, use, name, tmp, proj):
         cwd = os.path.join(tmp, "build")
         shutil.copytree(proj, cwd, symlinks=True)
         _write_tree(cwd, rt.build)
-    verdict, first = red.run_named(runner, adapter, use, cwd, path, test)
+    seen = {}
+
+    def kept(argv, at):  # the run's command and output, for a control that reads wrong (#139)
+        rc, out = runner(argv, at)
+        seen.update(argv=argv, out=out)
+        return rc, out
+
+    verdict, first = red.run_named(kept, adapter, use, cwd, path, test)
     if verdict == "env":
         return _case(case, "control", "n/a", want, f"env: {first}")
-    return _case(case, "control", "pass" if verdict == want else "fail", want,
-                 f"{verdict}: {first}" if verdict != want else verdict)
+    if verdict == want:
+        return _case(case, "control", "pass", want, verdict)
+    got = _case(case, "control", "fail", want, f"{verdict}: {first}")
+    if seen:
+        got.update(cmd=shlex.join(seen["argv"])[:CMD_CHARS], output=_tail(seen["out"]))
+        # stderr is what the CI job log shows: the cause is read there, not only in the result file
+        print(f"mech-review: R0 control `{name}` read {verdict} (want {want}): `{got['cmd']}`\n{got['output']}",
+              file=sys.stderr)
+    return got
+
+
+def _tail(out):
+    """the end of a control's output: its last OUTPUT_LINES non-blank lines, at most OUTPUT_CHARS characters."""
+    return "\n".join([ln.rstrip() for ln in (out or "").splitlines() if ln.strip()][-OUTPUT_LINES:])[-OUTPUT_CHARS:]
 
 
 def _skip_idiom(rt, scan):

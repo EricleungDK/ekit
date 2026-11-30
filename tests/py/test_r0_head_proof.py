@@ -109,6 +109,8 @@ class ProvenToUnproven(Pr):
         self.assertIn("`skip` stopped proving", got[0]["problem"])
         self.assertEqual(len(env["entries"]), 1, env["entries"])
         self.assertNotIn("blocks", env["checks"]["R0"])  # the base's copy proved: R2 still reads tests through it
+        self.assertTrue(env["checks"]["R0"]["note"].endswith(
+            "; a case the base branch's copy proves stopped proving at the PR's head"), env["checks"]["R0"]["note"])
 
     def test_a_deleted_fixture_names_the_case_now_unproven(self):
         rc, env = self.r0(self.base, self.repo.commit({".ekit/adapters/maven.r0/weaken-assert.java.r0": None}))
@@ -140,6 +142,7 @@ class FixtureEdits(Pr):
         self.assertEqual(people[0]["file"], ".ekit/adapters/mini.r0")
         self.assertIn("a person decides: the fixture edit makes R0 case `helper-asserts` easier to pass",
                       people[0]["problem"])
+        self.assertIn("; a person decides: a fixture edit made a case easier to pass", env["checks"]["R0"]["note"])
 
     def test_a_fixture_edit_that_keeps_the_case_as_strict_needs_no_one(self):
         self.stack = "maven"

@@ -89,7 +89,7 @@ def _head_proof(repo, mb, head, stack, test_globs, path, root, fixtures_dir, bas
     check, raw_entries = r0_mod.with_head(base, got, sole, path)
     if loose:
         check["status"] = "fail"
-        check["note"] += "; a person decides: a fixture edit makes a case easier to pass"
+        check["note"] += "; a person decides: " + r0_mod.FIXTURE
     return check, raw_entries + loose
 
 
@@ -109,7 +109,7 @@ def _edit_rules(repo, mb, head, check, adapter_paths):
     out = r0_mod.editing(repo, mb, head, [p for p in adapter_paths if not os.path.isabs(p)])
     if out:
         check["status"] = "fail"
-        check["note"] += "; a person decides: a limit loosened or a target OS changed"
+        check["note"] += "; a person decides: " + "; ".join(r0_mod.reasons(out[0]))
     return out
 
 
