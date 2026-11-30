@@ -131,7 +131,8 @@ class TestLoadRecord(unittest.TestCase):
                         {"format": 1, "tested": {}, "reported": [{}]},
                         {"format": 1, "tested": {"k": None}},
                         {"format": 1, "tested": {"k": "unconfirmed"}},
-                        {"format": 1, "tested": {}, "retry": [1]}):
+                        {"format": 1, "tested": {}, "retry": [1]},
+                        {"format": True, "tested": {}}):
                 with open(path, "w") as f:
                     json.dump(doc, f)
                 record, why = sweep.load_record(path)
@@ -238,6 +239,60 @@ class TestOpenIssueNumbers(unittest.TestCase):
                     json.dump([{"number": number, "body": "x"}], f)
                 with self.assertRaises(ValueError, msg=number):
                     sweep.load_open_issues(path)
+
+
+class TimeoutSuite(SimMutmut):
+    """the whole suite's clean run hits the budget."""
+
+    def __call__(self, argv, cwd, timeout):
+        if argv == mutants.SUITE:
+            return "timeout", ""
+        return super().__call__(argv, cwd, timeout)
+
+
+class TestRound2(Review):
+    def test_n11_a_clean_suite_run_the_budget_ends_says_why_its_survivors_wait(self):
+        out = self.run_issues(TimeoutSuite({F2: "survived"}))
+        self.assertEqual([v["mutant"] for v in out["unconfirmed"]], [F2])
+        self.assertIn("the whole suite's clean run hit the budget: 1 survivor(s) unconfirmed", out["note"])
+
+    def test_n8_each_unconfirmed_survivor_says_why_in_the_summary(self):
+        out = self.run_issues(NoApply({F1: "survived"}))
+        self.assertIn("unconfirmed survivors (no issue; tried again next run):", out["summary"])
+        self.assertIn(f"- `src/calc.py:2`: `if a > b: -> if a >= b:` (mutant `{F1}`): mutmut apply failed or wrote nothing",
+                      out["summary"])
+        os.remove(self.record)  # each run below starts with no record
+        out = self.sweep(SimMutmut({F2: "survived"}, cut_run=True))
+        self.assertIn(f"(mutant `{F2}`): the budget ended mutmut's run before the whole suite could try it",
+                      out["summary"])
+        os.remove(self.record)
+        out = self.run_issues(RedSuite({F2: "survived"}))
+        self.assertIn(f"(mutant `{F2}`): the whole suite fails on the unmutated tree", out["summary"])
+
+
+class TestSummaryText(unittest.TestCase):
+    def test_n8_a_desc_with_backticks_or_a_comment_opener_cannot_break_the_summary(self):
+        res = {"head": "a" * 40, "status": "ok", "note": "", "verdicts": [], "issues": [], "by_risk": {},
+               "unconfirmed": [{"file": "s.py", "line": 2, "desc": "x = `a` <!-- -> x = ''", "mutant": "s.x_f__mutmut_1",
+                                "why": "w"}]}
+        text = sweep.summary(res)
+        self.assertIn("- `s.py:2`: `` x = `a` <!- - -> x = '' `` (mutant `s.x_f__mutmut_1`): w", text)
+        self.assertNotIn("<!--", text)
+
+
+class TestRound2Units(unittest.TestCase):
+    def test_n7_a_file_too_deep_for_ast_is_keyed_by_its_whole_text(self):
+        src = "def f():\n    return " + "+".join(["1"] * 10000) + "\n"
+        self.assertIsNotNone(key(src))
+        self.assertNotEqual(key(src), key(src + "\n\ndef g():\n    return 0\n"))
+
+    def test_n9_markers_tell_every_two_paths_apart(self):
+        self.assertNotEqual(sweep.file_marker("a<!--b"), sweep.file_marker("a<!- -b"))
+        self.assertNotEqual(sweep.mutant_marker("a-->b"), sweep.mutant_marker("a- ->b"))
+        self.assertEqual(sweep.file_marker("scripts/mech-review.py"), "<!-- mech-sweep file: scripts/mech-review.py -->")
+        for text in ("a-->b", "x<!--y", "p\nq"):
+            marker = sweep.file_marker(text)
+            self.assertEqual((marker.count("<!--"), marker.count("-->"), "\n" in marker), (1, 1, False), marker)
 
 
 if __name__ == "__main__":

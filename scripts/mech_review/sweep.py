@@ -14,6 +14,7 @@ import os
 import shlex
 import sys
 import time
+from urllib.parse import quote
 
 from . import gitio, mutants, red
 from .globs import any_glob
@@ -45,7 +46,8 @@ def load_record(path):
         return empty_record(), None
     except (OSError, ValueError) as e:
         return empty_record(), f"record {path} unreadable ({type(e).__name__}): starting over"
-    if not (isinstance(doc, dict) and doc.get("format") == FORMAT and isinstance(doc.get("tested"), dict)
+    if not (isinstance(doc, dict) and doc.get("format") == FORMAT and not isinstance(doc.get("format"), bool)
+            and isinstance(doc.get("tested"), dict)
             and all(isinstance(k, str) and v in VERDICTS for k, v in doc["tested"].items())
             and _strs(doc.get("reported", [])) and _strs(doc.get("retry", []))):
         return empty_record(), f"record {path} is not a format-{FORMAT} record: starting over"
@@ -72,13 +74,14 @@ def _defs(node, name, kinds):
 def function_text(src, name):
     """the text the record keys a mutant of mutmut's name by: every definition of its function (a method inside its
     class chain) in src, each from its first decorator to its last line (ast: a column-0 line inside the body, a string
-    or a comment, is the function's too), joined. The whole file when src does not parse here, the name is not a form
+    or a comment, is the function's too), joined. The whole file when src does not parse here (a syntax this python
+    lacks, an expression too deep for its parser), the name is not a form
     mutmut writes: an edit anywhere in the file then tests the mutant again (safe, never a stale key). None when the
     file parses and defines no such function: the mutant gets no key (mutmut named what is not there)."""
     scope = mutants.mutant_scope(name)
     try:
         tree = ast.parse(src)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # too deep for the parser: as a file that does not parse
         tree = None
     if scope is None or tree is None:
         return src
@@ -221,7 +224,9 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
                 result["note"] = why
         for v in verdicts:
             if v["verdict"] == "missed":
-                v["verdict"] = outcome.get(v["mutant"], "unconfirmed")
+                v["verdict"], why = outcome.get(v["mutant"], ("unconfirmed", CUT_RUN))
+                if why:
+                    v["why"] = why
         result["verdicts"] = [v for v in verdicts if v["verdict"] != "unconfirmed"]
         result["unconfirmed"] = [v for v in verdicts if v["verdict"] == "unconfirmed"]
         result["record"] = _next_record(record, keys, result["verdicts"], result["unconfirmed"])
@@ -232,7 +237,7 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
 
 
 def _confirm(runner, base, crate, project_dir, found, left):
-    """({survivor name: verdict}, why or None) from R3's whole-suite retry (mutants.whole_suite), read from what it
+    """({survivor name: (verdict, why unconfirmed or None)}, the run's note or None) from R3's whole-suite retry (mutants.whole_suite), read from what it
     returns and from the runs it makes (each `mutmut apply` and the suite run after it): missed only when the whole
     suite ran with the mutant in place and passed (its `passed`); caught when that run failed; other when it hung;
     unconfirmed for the rest: a retry the budget did not reach or cut short, an apply that failed or wrote nothing, a
@@ -252,20 +257,40 @@ def _confirm(runner, base, crate, project_dir, found, left):
         return rc, text
     _, state = mutants.whole_suite(watch, base, crate, project_dir, found, left)
     unreached = {f[0] for f in state["unreached"]}
+    red = bool(clean) and clean[0] not in (0, "timeout")
     out = {}
     for name, *_ in found:
         rc = after.get(name)
-        out[name] = ("missed" if name in state["passed"] else "unconfirmed" if name in unreached else
-                     "other" if rc == "timeout" else
-                     "caught" if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0 else "unconfirmed")
-    waiting = sum(1 for v in out.values() if v == "unconfirmed")
+        if name in state["passed"]:
+            out[name] = ("missed", None)
+        elif red:
+            out[name] = ("unconfirmed", RED_SUITE)
+        elif name in unreached:
+            out[name] = ("unconfirmed", CLEAN_CUT if clean == ["timeout"] else RETRY_CUT)
+        elif rc == "timeout":
+            out[name] = ("other", None)
+        elif isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
+            out[name] = ("caught", None)
+        else:
+            out[name] = ("unconfirmed", NOT_APPLIED)
+    waiting = sum(1 for v, _ in out.values() if v == "unconfirmed")
     why = None
-    if clean and clean[0] not in (0, "timeout"):
+    if red:
         why = f"the whole suite fails on the unmutated tree (exit {clean[0]}): {waiting} survivor(s) unconfirmed"
+    elif clean == ["timeout"]:
+        why = f"the whole suite's clean run hit the budget: {waiting} survivor(s) unconfirmed"
     elif waiting > len(unreached):
         why = (f"{waiting - len(unreached)} survivor(s) unconfirmed: the whole suite did not run with them in place "
                "(mutmut apply failed or wrote nothing)")
     return out, why
+
+
+# why a survivor is unconfirmed, as the summary lists it
+CUT_RUN = "the budget ended mutmut's run before the whole suite could try it"
+RED_SUITE = "the whole suite fails on the unmutated tree"
+CLEAN_CUT = "the whole suite's clean run hit the budget"
+RETRY_CUT = "the budget did not reach its whole-suite retry, or cut it short"
+NOT_APPLIED = "mutmut apply failed or wrote nothing"
 
 
 def _next_record(record, keys, verdicts, unconfirmed):
@@ -309,14 +334,20 @@ def code(text):
     return f"{fence} {text} {fence}"
 
 
+def _marker_text(text):
+    """text as a marker holds it: percent-encoded (UTF-8) but for letters, digits and `/-_.~:`, so every two texts
+    give two markers, and none holds `<!--`, `-->`, a space or a line break."""
+    return quote(str(text).encode("utf-8", "surrogateescape"), safe="/-_.~:")
+
+
 def file_marker(file):
     """the marker line opening the body of the issue of one file: a later run finds that issue by it."""
-    return f"<!-- mech-sweep file: {_plain(file)} -->"
+    return f"<!-- mech-sweep file: {_marker_text(file)} -->"
 
 
 def mutant_marker(key):
     """the marker line of one reported mutant (its record key), in the issue body or comment that names it."""
-    return f"<!-- mech-sweep mutant: {_plain(key)} -->"
+    return f"<!-- mech-sweep mutant: {_marker_text(key)} -->"
 
 
 def _lines(text):
@@ -396,8 +427,9 @@ def summary(result):
     acts = [a["action"] for a in result["issues"]]
     lines.append(f"issues: {acts.count('create')} to open, {acts.count('comment')} comment(s) on open ones")
     if result["unconfirmed"]:
-        lines += ["", "unconfirmed survivors (the budget ended before the whole suite tried them):"]
-        lines += [f"- `{x['file']}:{x['line']}`: `{x['desc']}` (mutant `{x['mutant']}`)" for x in result["unconfirmed"]]
+        lines += ["", "unconfirmed survivors (no issue; tried again next run):"]
+        lines += [f"- {code(str(x['file']) + ':' + str(x['line']))}: {code(x['desc'])} (mutant {code(x['mutant'])}): "
+                  f"{_plain(x.get('why', ''))}" for x in result["unconfirmed"]]
     return "\n".join(lines) + "\n"
 
 
