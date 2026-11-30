@@ -74,6 +74,8 @@ class TestConfirm(Review):
         self.assertNotIn(F1, self.picked(out))
         self.assertEqual(out["issues"], [])
         self.assertNotIn(F1, self.record_tested())
+        self.assertIn("1 survivor(s) unconfirmed: the whole suite did not run with them in place (mutmut apply failed "
+                      "or wrote nothing)", out["note"])
 
     def test_k2_a_red_clean_suite_confirms_no_survivor_and_says_why(self):
         out = self.run_issues(RedSuite({F1: "survived", F2: "survived"}))
@@ -217,6 +219,14 @@ class TestMarkers(unittest.TestCase):
         got = act([missed("src/c.py", 3, "a -> b", "src/c.py::k::1"),
                    missed("src/c.py", 4, "c -> d", "src/c.py::k::2", mutant="m.x_f__mutmut_2")])
         self.assertEqual(got[0]["keys"], ["src/c.py::k::1", "src/c.py::k::2"])
+
+    def test_k7_a_comment_carries_the_issue_to_open_in_its_place(self):
+        (c,) = act([missed("src/c.py", 3, "a -> b", "src/c.py::k::1")], [(4, ["<!-- mech-sweep file: src/c.py -->"])])
+        self.assertEqual((c["action"], c["issue"], c["keys"]), ("comment", 4, ["src/c.py::k::1"]))
+        fb = c["fallback"]
+        self.assertEqual((fb["title"], fb["labels"]), ("mech-sweep: mutants no test kills in src/c.py", ["mech-sweep"]))
+        self.assertTrue(fb["body"].startswith("<!-- mech-sweep file: src/c.py -->\n"), fb["body"])
+        self.assertIn("<!-- mech-sweep mutant: src/c.py::k::1 -->", fb["body"])
 
 
 class TestOpenIssueNumbers(unittest.TestCase):
