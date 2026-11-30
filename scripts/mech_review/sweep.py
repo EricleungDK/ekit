@@ -7,6 +7,7 @@ an edited function gets new keys and is tested again; an edit elsewhere in the f
 previous record from a path and writes the new one to a path; the workflow keeps the file between runs.
 """
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -16,18 +17,25 @@ import time
 
 from . import gitio, mutants, red
 from .globs import any_glob
+from .scan import PYTHON, source_lines
 from .stack import ADAPTERS
 
 FORMAT = 1  # the record's format
+VERDICTS = ("caught", "missed", "other")  # what the record holds for a tested mutant
 
 
 def empty_record():
     return {"format": FORMAT, "tested": {}, "reported": []}
 
 
+def _strs(x):
+    return isinstance(x, list) and all(isinstance(v, str) for v in x)
+
+
 def load_record(path):
     """(record, why not read): an empty record when there is no path or no file there (why None), or when the file is
-    not a record of this format (why says so: the run starts over, it does not stop)."""
+    not a record of this format: tested a {key: verdict} table, reported and retry lists of keys (why says so: the run
+    starts over, it does not stop)."""
     if not path:
         return empty_record(), None
     try:
@@ -38,27 +46,79 @@ def load_record(path):
     except (OSError, ValueError) as e:
         return empty_record(), f"record {path} unreadable ({type(e).__name__}): starting over"
     if not (isinstance(doc, dict) and doc.get("format") == FORMAT and isinstance(doc.get("tested"), dict)
-            and isinstance(doc.get("reported", []), list)):
+            and all(isinstance(k, str) and v in VERDICTS for k, v in doc["tested"].items())
+            and _strs(doc.get("reported", [])) and _strs(doc.get("retry", []))):
         return empty_record(), f"record {path} is not a format-{FORMAT} record: starting over"
-    return {"format": FORMAT, "tested": dict(doc["tested"]), "reported": list(doc.get("reported", []))}, None
+    record = {"format": FORMAT, "tested": dict(doc["tested"]), "reported": list(doc.get("reported", []))}
+    if doc.get("retry"):  # absent: no survivor waits for a retry
+        record["retry"] = list(doc["retry"])
+    return record, None
+
+
+DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _defs(node, name, kinds):
+    """the definitions named name of kinds in node's own scope: inside if/try/with/match blocks, never inside another
+    function or class."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, DEFS):
+            if isinstance(child, kinds) and child.name == name:
+                yield child
+        else:
+            yield from _defs(child, name, kinds)
+
+
+def function_text(src, name):
+    """the text the record keys a mutant of mutmut's name by: every definition of its function (a method inside its
+    class chain) in src, each from its first decorator to its last line (ast: a column-0 line inside the body, a string
+    or a comment, is the function's too), joined. The whole file when src does not parse here, the name is not a form
+    mutmut writes: an edit anywhere in the file then tests the mutant again (safe, never a stale key). None when the
+    file parses and defines no such function: the mutant gets no key (mutmut named what is not there)."""
+    scope = mutants.mutant_scope(name)
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        tree = None
+    if scope is None or tree is None:
+        return src
+    chain, fn = scope
+    owners = [tree]
+    for cls in chain:
+        owners = [c for o in owners for c in _defs(o, cls, ast.ClassDef)]
+    found = [f for o in owners for f in _defs(o, fn, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if not found:
+        return None
+    lines = source_lines(src, PYTHON)
+    spans = [(min([f.lineno] + [d.lineno for d in f.decorator_list]), f.end_lineno) for f in found]
+    return "\n\n".join("\n".join(lines[a - 1:b]) for a, b in spans)
 
 
 def function_key(file, name, src):
     """the record's key of a mutant: its repo file, its mutmut name and a hash of its function's text in src (the
-    file at the swept commit). None when the name maps to no function in src."""
-    span = mutants.scope_span(src, name)
-    if span is None:
+    file at the swept commit; function_text). None when the file defines no such function."""
+    text = function_text(src, name)
+    if text is None:
         return None
-    text = "\n".join(src.split("\n")[span[0] - 1:span[1]])
     return f"{file}::{name}::{hashlib.sha256(text.encode('utf-8', 'surrogateescape')).hexdigest()[:16]}"
 
 
-def pick(ordered, keys, record, max_mutants, only=None):
-    """the batch: the first max_mutants of ordered (riskiest first) whose key the record holds no verdict for; with
-    only (a mutant name, the issue's reproduce command), that mutant alone, whatever the record holds."""
+def key_file(key):
+    return key.split("::", 1)[0]
+
+
+def pick(ordered, keys, record, max_mutants, only=None, classes=None):
+    """the batch: the first max_mutants of ordered (riskiest first) whose key the record holds no verdict for. A
+    survivor an earlier run left unconfirmed (the record's retry) goes after the untested mutants of its own risk class
+    (classes: name -> class; none: the order as it is), so survivors whose retry the budget keeps cutting cannot hold
+    the batch. With only (a mutant name, the issue's reproduce command), that mutant alone, whatever the record holds."""
     if only is not None:
         return [n for n in ordered if n == only]
-    return [n for n in ordered if keys[n] not in record["tested"]][:max_mutants]
+    retry = set(record.get("retry", ()))
+    left = [n for n in ordered if keys[n] not in record["tested"]]
+    if classes is not None:
+        left.sort(key=lambda n: (classes[n], keys[n] in retry))  # stable: the risk order within each part
+    return left[:max_mutants]
 
 
 def prod_files(repo, head, adapter, paths, test_globs, project_dir):
@@ -72,11 +132,12 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
         only=None):
     """one sweep at head. Returns the result: {status (ok, or n/a or fail: nothing tested, the record as it was), note,
     head, verdicts (each mutant tested: mutant, file, line (a missed one's), desc, verdict, key), unconfirmed (the
-    survivors whose whole-suite retry the budget did not reach: not recorded, so a later run tries them again),
-    issues (empty here: issue_actions), by_risk ({class: {tested, total}} over every mutant of the swept files, tested
-    from the new record), record (the new one)}. A verdict: caught (by mutmut's tests, or by the whole suite, which a
-    mutant that hangs it also counts as), missed (confirmed: the whole suite passes with it), other (mutmut's timeout,
-    suspicious, segfault)."""
+    survivors the whole suite did not confirm (_confirm), or every survivor of a run the budget cut: not recorded as
+    tested, so a later run tries them again), issues (empty here: issue_actions), by_risk ({class: {tested, total}}
+    over every placed mutant of the swept files, tested from the new record), record (the new one: _next_record)}.
+    A verdict: caught (by mutmut's tests, or by the whole suite), missed (confirmed: the whole suite ran with it in
+    place and passed), other (mutmut's timeout, suspicious, segfault, or a mutant that hangs the whole suite). On a
+    run the budget cut, an `other` from mutmut is not recorded either: a worker killed mid-test reads that way."""
     adapter = ADAPTERS["python"]()
     cmd = cmd or mutants.Mutmut.default_cmd
     runner = runner or mutants.default_runner()
@@ -112,16 +173,21 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
         if rrc != 0:
             return dict(result, status="n/a", note=f"mutmut results failed: {mutants._first_line(rtext)}")
         ranks = mutants.MutantFiles(crate, crate_paths)
+        listed = [n for n, _ in mutants.parse_results(rtext)]
         keys = {}
-        for n, _ in mutants.parse_results(rtext):
-            got = ranks.change(n)
+        for n in listed:
+            got = ranks.change(n)  # None: mutmut's own files do not place it (no .meta, an unknown name form)
             if got:
                 file = mutants._repo_path(project_dir, got[0])
                 k = function_key(file, n, sources.get(file) or "")
                 if k:
                     keys[n] = k
+        if listed and not keys:
+            return dict(result, status="n/a", note=f"{len(listed)} mutants listed, none placed in a function (mutmut's "
+                                                   "files under mutants/ do not name them): nothing tested")
+        classes = {n: mutants.py_class(n, ranks) for n in keys}
         ordered = mutants.py_order(list(keys), ranks)
-        batch = pick(ordered, keys, record, max_mutants, only)
+        batch = pick(ordered, keys, record, max_mutants, only, classes)
         statuses, cut = {}, False
         if batch:
             left = None if budget is None else max(1.0, budget - (time.monotonic() - t0))
@@ -137,8 +203,8 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
         verdicts, found = [], []
         for n in batch:
             kind = statuses.get(n, "untested")
-            if kind == "untested":
-                continue
+            if kind == "untested" or (cut and kind == "other"):
+                continue  # a run the budget cut: a timeout or an interrupted worker says nothing yet; tried again
             path, offset, removed, added = ranks.change(n)
             v = {"mutant": n, "file": mutants._repo_path(project_dir, path), "line": None,
                  "desc": f"{removed} -> {added}", "verdict": kind, "key": keys[n]}
@@ -147,48 +213,119 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
                 src = sources.get(v["file"])
                 v["line"] = mutants.line_at(src, n, offset, removed) or mutants.locate(src, n, removed)
                 found.append((n, v["file"], v["line"], v["desc"], statuses[n]))
-        # a survivor gets the whole suite once (mutants.whole_suite): one it fails is caught; one whose retry the
-        # budget did not reach is an unconfirmed survivor, tried again by a later run
-        if found and cut:
-            missed, unreached = set(), {f[0] for f in found}
-        elif found:
-            missed, state = mutants.whole_suite(runner, base, crate, project_dir, found,
-                                                lambda: None if budget is None else budget - (time.monotonic() - t0))
-            missed, unreached = {f[0] for f in missed}, {f[0] for f in state["unreached"]}
-        else:
-            missed, unreached = set(), set()
+        outcome = {}  # a survivor's verdict after the whole suite; none on a cut run: each one unconfirmed
+        if found and not cut:
+            outcome, why = _confirm(runner, base, crate, project_dir, found,
+                                    lambda: None if budget is None else budget - (time.monotonic() - t0))
+            if why:
+                result["note"] = why
         for v in verdicts:
-            if v["verdict"] == "missed" and v["mutant"] not in missed:
-                v["verdict"] = "unconfirmed" if v["mutant"] in unreached else "caught"
-        current = set(keys.values())  # a key of a function that changed, or of a mutant gone, is dropped
-        tested = {k: v for k, v in record["tested"].items() if k in current}
-        tested.update((v["key"], v["verdict"]) for v in verdicts if v["verdict"] != "unconfirmed")
+            if v["verdict"] == "missed":
+                v["verdict"] = outcome.get(v["mutant"], "unconfirmed")
         result["verdicts"] = [v for v in verdicts if v["verdict"] != "unconfirmed"]
         result["unconfirmed"] = [v for v in verdicts if v["verdict"] == "unconfirmed"]
-        # how much of each risk class is tested so far (#122's classes): every mutant of the swept files counts
-        classes = {n: mutants.py_class(n, ranks) for n in keys}
+        result["record"] = _next_record(record, keys, result["verdicts"], result["unconfirmed"])
+        # how much of each risk class is tested so far (#122's classes): every placed mutant of the swept files counts
+        tested = result["record"]["tested"]
         result["by_risk"] = mutants.by_risk(list(classes.values()), [c for n, c in classes.items() if keys[n] in tested])
-        result["record"] = {"format": FORMAT, "tested": tested,
-                            "reported": sorted(k for k in record["reported"] if k in current)}
     return result
+
+
+def _confirm(runner, base, crate, project_dir, found, left):
+    """({survivor name: verdict}, why or None) from R3's whole-suite retry (mutants.whole_suite), read from what it
+    returns and from the runs it makes (each `mutmut apply` and the suite run after it): missed only when the whole
+    suite ran with the mutant in place and passed (its `passed`); caught when that run failed; other when it hung;
+    unconfirmed for the rest: a retry the budget did not reach or cut short, an apply that failed or wrote nothing, a
+    whole suite that fails on the unmutated tree. An unconfirmed survivor opens no issue and is tried again."""
+    after, clean, at = {}, [], [None]  # the suite's exit after each applied mutant; the clean run's; the one applied
+
+    def watch(argv, cwd, timeout):
+        rc, text = runner(argv, cwd, timeout)
+        if argv[:len(base) + 1] == base + ["apply"]:
+            at[0] = argv[len(base) + 1] if rc == 0 else None
+        elif argv == mutants.SUITE:
+            if at[0] is None and not clean and not after:
+                clean.append(rc)
+            elif at[0] is not None:
+                after[at[0]] = rc
+            at[0] = None
+        return rc, text
+    _, state = mutants.whole_suite(watch, base, crate, project_dir, found, left)
+    unreached = {f[0] for f in state["unreached"]}
+    out = {}
+    for name, *_ in found:
+        rc = after.get(name)
+        out[name] = ("missed" if name in state["passed"] else "unconfirmed" if name in unreached else
+                     "other" if rc == "timeout" else
+                     "caught" if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0 else "unconfirmed")
+    waiting = sum(1 for v in out.values() if v == "unconfirmed")
+    why = None
+    if clean and clean[0] not in (0, "timeout"):
+        why = f"the whole suite fails on the unmutated tree (exit {clean[0]}): {waiting} survivor(s) unconfirmed"
+    elif waiting > len(unreached):
+        why = (f"{waiting - len(unreached)} survivor(s) unconfirmed: the whole suite did not run with them in place "
+               "(mutmut apply failed or wrote nothing)")
+    return out, why
+
+
+def _next_record(record, keys, verdicts, unconfirmed):
+    """the record after a run: its verdicts added; the keys of a file whose mutants this run placed (keys: name -> key)
+    kept only when still listed (a changed function, a mutant gone); the keys of a file it placed none of kept as they
+    are (a listing that could not place them says nothing about them); retry: the unconfirmed survivors not tested
+    since, for pick's order."""
+    current, placed = set(keys.values()), {key_file(k) for k in keys.values()}
+
+    def keep(k):
+        return k in current or key_file(k) not in placed
+    tested = {k: v for k, v in record["tested"].items() if keep(k)}
+    tested.update((v["key"], v["verdict"]) for v in verdicts)
+    retry = {k for k in record.get("retry", ()) if keep(k) and k not in tested} | {v["key"] for v in unconfirmed}
+    out = {"format": FORMAT, "tested": tested, "reported": sorted(k for k in record["reported"] if keep(k))}
+    if retry:
+        out["retry"] = sorted(retry)
+    return out
 
 
 LABEL = "mech-sweep"  # the label of every issue the sweep opens; the workflow lists the open ones by it
 
 
+def _plain(text):
+    """a path, desc or key as it goes into an issue body: on one line, and with no HTML comment opener or closer, so it
+    can never read as a marker or hide the text after it."""
+    return " ".join(str(text).splitlines()).replace("<!--", "<!- -").replace("-->", "- ->")
+
+
+def code(text):
+    """text as a markdown code span: a fence one backtick longer than its longest run of backticks, padded when longer
+    than one."""
+    text = _plain(text)
+    longest, cur = 0, 0
+    for ch in text:
+        cur = cur + 1 if ch == "`" else 0
+        longest = max(longest, cur)
+    if not longest:
+        return f"`{text}`"
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
+
+
 def file_marker(file):
-    """the marker in the body of the issue of one file: a later run finds that issue by it."""
-    return f"<!-- mech-sweep file: {file} -->"
+    """the marker line opening the body of the issue of one file: a later run finds that issue by it."""
+    return f"<!-- mech-sweep file: {_plain(file)} -->"
 
 
 def mutant_marker(key):
-    """the marker of one reported mutant (its record key), in the issue body or comment that names it."""
-    return f"<!-- mech-sweep mutant: {key} -->"
+    """the marker line of one reported mutant (its record key), in the issue body or comment that names it."""
+    return f"<!-- mech-sweep mutant: {_plain(key)} -->"
+
+
+def _lines(text):
+    return {ln.strip() for ln in text.splitlines()}
 
 
 def load_open_issues(path):
     """[(number, texts)] of the open issues the workflow fetched: a JSON list of {number, body, comments: [body]}
-    (comments optional; GitHub's issue objects read as they are). No path: none."""
+    (comments optional; GitHub's issue objects read as they are). No path: none. A number must be a whole number >= 1."""
     if not path:
         return []
     with open(path, encoding="utf-8") as f:
@@ -197,43 +334,48 @@ def load_open_issues(path):
         raise ValueError(f"{path}: want a JSON list of issues")
     out = []
     for i in doc:
-        if not (isinstance(i, dict) and isinstance(i.get("number"), int)):
-            raise ValueError(f"{path}: an issue without a number")
+        number = i.get("number") if isinstance(i, dict) else None
+        if not (isinstance(number, int) and not isinstance(number, bool) and number >= 1):
+            raise ValueError(f"{path}: an issue without a number >= 1")
         comments = i.get("comments") if isinstance(i.get("comments"), list) else []  # GitHub's own: a count
         texts = [i.get("body")] + [c.get("body") if isinstance(c, dict) else c for c in comments]
-        out.append((i["number"], [t if isinstance(t, str) else "" for t in texts]))
+        out.append((number, [t if isinstance(t, str) else "" for t in texts]))
     return out
 
 
 def _item(v, head, repro):
-    return (f"- `{v['file']}:{v['line']}`: `{v['desc']}` (mutant `{v['mutant']}`)\n"
-            f"  reproduce: `{repro(v, head)}`\n  {mutant_marker(v['key'])}")
+    return (f"- {code(v['file'] + ':' + str(v['line']))}: {code(v['desc'])} (mutant {code(v['mutant'])})\n"
+            f"  reproduce: {code(repro(v, head))}\n  {mutant_marker(v['key'])}")
 
 
 def issue_actions(result, open_issues, repro):
-    """the issue actions of a run's confirmed MISSED mutants, one per file: a comment on the open issue whose body holds
-    the file's marker, else a new issue. A mutant the record has reported, or whose marker an open issue or comment
-    holds, is never named again. Adds the named ones to the record's reported keys. repro(verdict, head) -> the
-    command."""
-    seen = {t for _, texts in open_issues for t in texts}
+    """the issue actions of a run's confirmed MISSED mutants, one per file: a comment on the open issue whose body has
+    the file's marker as a line, else a new issue. A mutant the record has reported, or whose marker an open issue or
+    comment has as a line, is never named again. Each action lists the record keys it reports (keys: the workflow takes
+    them out of the record when the action cannot be posted); a comment carries the issue to open in its place
+    (fallback: title, labels, body). Adds the named ones to the record's reported keys.
+    repro(verdict, head) -> the command."""
+    seen = set().union(*(_lines(t) for _, texts in open_issues for t in texts))
     reported = set(result["record"]["reported"])
     new = [v for v in result["verdicts"] if v["verdict"] == "missed" and v["key"] not in reported
-           and not any(mutant_marker(v["key"]) in t for t in seen)]
+           and mutant_marker(v["key"]) not in seen]
     actions = []
     head = result["head"][:12]
     for file in sorted({v["file"] for v in new}):
-        items = "\n".join(_item(v, result["head"], repro) for v in new if v["file"] == file)
-        number = next((n for n, texts in open_issues if file_marker(file) in texts[0]), None)
-        if number is not None:
-            actions.append({"action": "comment", "issue": number, "file": file,
-                            "body": f"More mutants of `{file}` that no test kills, the whole suite included, at "
+        mine = [v for v in new if v["file"] == file]
+        items = "\n".join(_item(v, result["head"], repro) for v in mine)
+        number = next((n for n, texts in open_issues if file_marker(file) in _lines(texts[0])), None)
+        keys = [v["key"] for v in mine]
+        create = {"title": f"mech-sweep: mutants no test kills in {_plain(file)}", "labels": [LABEL],
+                  "body": f"{file_marker(file)}\nThe scheduled mutation sweep (#132) found mutants of {code(file)} that "
+                          f"no test kills, the whole suite included, at {head}.\n\n{items}\n\n"
+                          f"For each one, add an assert that fails for it.{mutants.HOW}\n"}
+        if number is not None:  # fallback: the new issue to open when the comment cannot be posted (a locked issue)
+            actions.append({"action": "comment", "issue": number, "file": file, "keys": keys, "fallback": create,
+                            "body": f"More mutants of {code(file)} that no test kills, the whole suite included, at "
                                     f"{head}:\n\n{items}\n"})
         else:
-            actions.append({"action": "create", "file": file, "labels": [LABEL],
-                            "title": f"mech-sweep: mutants no test kills in {file}",
-                            "body": f"{file_marker(file)}\nThe scheduled mutation sweep (#132) found mutants of `{file}` "
-                                    f"that no test kills, the whole suite included, at {head}.\n\n{items}\n\n"
-                                    f"For each one, add an assert that fails for it.{mutants.HOW}\n"})
+            actions.append(dict({"action": "create", "file": file, "keys": keys}, **create))
     result["record"]["reported"] = sorted(reported | {v["key"] for v in new})
     result["issues"] = actions
     return result
@@ -247,7 +389,7 @@ def summary(result):
     if result["status"] != "ok" or result["note"]:
         lines += [f"{result['status']}: {result['note']}", ""]
     lines.append(f"{len(v)} tested this run: {v.count('caught')} caught, {v.count('missed')} missed, "
-                 f"{len(v) - v.count('caught') - v.count('missed')} other (timeout, suspicious); "
+                 f"{len(v) - v.count('caught') - v.count('missed')} other (timeout, suspicious, hung the whole suite); "
                  f"{len(result['unconfirmed'])} unconfirmed survivor(s): untested, tried again next run")
     if result["by_risk"]:
         lines.append(f"tested so far by risk class, tested/total: {mutants.risk_text(result['by_risk'])}")
@@ -312,6 +454,8 @@ def main(argv, project_dir_arg, budget_arg, max_mutants_arg):
         print(f"mech-review: sweep: {why}", file=sys.stderr)
     result = run(args.repo, head, args.paths, args.test_paths, args.project_dir, record, args.max_mutants,
                  args.mutation_budget, args.mutants_cmd, only=args.mutant)
+    if why:
+        result["note"] = "; ".join(x for x in (why, result["note"]) if x)
     result = issue_actions(result, open_issues, repro_command(args.test_paths, args.project_dir))
     result["summary"] = summary(result)
     if args.record_out:
