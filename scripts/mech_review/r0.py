@@ -359,13 +359,25 @@ def parser_hold(repo, mb, adapter, adapter_path):
             head = _toml(f.read())
     except OSError as e:
         return f"{rel} does not read: {e}"
-    base = _toml(_blob(repo, mb, rel))
+    return _parser_same(rel, _toml(_blob(repo, mb, rel)), head)
+
+
+def _parser_same(rel, base, head):
+    """None when the two tables' [parser] agree on PARSER_KEYS, else why not."""
     bp, hp = (d.get("parser") if isinstance(d, dict) else None for d in (base, head))
     if not isinstance(bp, dict):
         return f"{rel} has no [parser] on the base branch"
     if any(bp.get(k) != (hp or {}).get(k) for k in PARSER_KEYS):
         return f"[parser] of {rel} differs from the base branch's (command, installer, package or version)"
     return None
+
+
+def head_parser_hold(repo, mb, adapter, path, raw):
+    """parser_hold for the PR's copy of the repo's adapter file at path (#136), its bytes raw: None when it has no
+    [parser] or the base branch's file has the same one, else why its command may not run."""
+    if getattr(adapter, "parser", None) is None:
+        return None
+    return _parser_same(path, _toml(_blob(repo, mb, path)), _toml(raw))
 
 
 PARSER_KEYS = ("command", "installer", "package", "version")
@@ -382,7 +394,7 @@ def _held(adapter, adapter_raw, where, why):
     note = (f"static half: {len(proved)} of {len(results)} cases proved; unproven: the parser command is not run until "
             f"a person reviews it ({why})")
     check = {"status": "fail" if failed else "unproven", "note": note, "half": HALF, "adapter": adapter.name,
-             "cases": results}
+             "cases": results, "held": why}
     entries = [entry("R0", where, 0, "parser-changed", "needs-human", "fail",
                      f"parser command changed: a person reviews it before it runs ({why})",
                      "a person reviews the [parser] command and its install step; R0 runs it once the base branch has "
@@ -486,6 +498,91 @@ def static(adapter, fixtures, test_globs=(), adapter_raw=None, where="", parser_
     return check, entries
 
 
+# ---- the head proof (#136): a PR that changes the repo's adapter file or its fixtures is proved at its head too ----
+
+# the head proof's reasons, named in the R0 check's note as the editing rules' are (#139)
+STOPPED = "a case the base branch's copy proves stopped proving at the PR's head"
+FIXTURE = "a fixture edit made a case easier to pass"
+
+def pr_paths(repo, mb, head):
+    """every path mb..head adds, removes or changes (a rename: both names)."""
+    return [p for p in gitio.git(repo, "diff", "--no-ext-diff", "--no-renames", "-z", "--name-only", mb, head)
+            .split("\0") if p]
+
+
+def touches(paths, adapter_path):
+    """True when paths change the adapter file or a file in its fixture dir (`<file without .toml>.r0/`)."""
+    fixtures = adapter_fixtures(adapter_path) + "/"
+    return any(p == adapter_path or p.startswith(fixtures) for p in paths)
+
+
+def adapter_only(paths, adapter_path):
+    """True for an adapter-fix PR: it changes only the adapter file, its fixtures, the stack plan and the other files
+    under .ekit/adapters/. A PR that mixes code with an adapter edit is not one: its base copy keeps judging it."""
+    fixtures = adapter_fixtures(adapter_path) + "/"
+    return all(p in (adapter_path, PLAN) or p.startswith((fixtures, stack_plan.ADAPTERS_DIR + "/")) for p in paths)
+
+
+def head_failed(why, name):
+    """the static half of a PR's copy that cannot be proved at all (it does not load, or names another stack)."""
+    return {"status": "fail", "note": f"static half: {why}", "half": HALF, "adapter": name, "cases": []}
+
+
+def loosened(head_check, on_base, head_fixtures, base_fixtures, where):
+    """[the needs-human entry] when a fixture edit makes an R0 case easier to pass (#136): the PR's copy of the adapter
+    proves a case on the PR's fixture (head_check) but fails it on the base branch's (on_base: the same copy proved on
+    the base's fixtures). Only cases whose fixture the PR changed count: every case when the seed changed, else the
+    changed fixture cases and the empty diff. A fixture the base has none for is new, never a loosening."""
+    if head_fixtures is None or base_fixtures is None:
+        return []
+    if head_fixtures.seed != base_fixtures.seed:
+        moved = {c.name for c in CASES}
+    else:
+        moved = {n for n in set(head_fixtures.cases) | set(base_fixtures.cases)
+                 if head_fixtures.cases.get(n) != base_fixtures.cases.get(n)}
+        moved |= {"empty-diff"} if moved else set()
+    base = {r["case"]: r for r in on_base["cases"]}
+    hit = [(r["case"], base[r["case"]]["got"]) for r in head_check["cases"]
+           if r["case"] in moved and r["status"] == "pass" and base.get(r["case"], {}).get("status") == "fail"]
+    if not hit:
+        return []
+    return [entry("R0", where, 0, "fixture-loosened:" + ",".join(c for c, _ in hit), "needs-human", "fail",
+                  "a person decides: " + "; ".join(
+                      f"the fixture edit makes R0 case `{c}` easier to pass: the PR's copy of the adapter proves it on "
+                      f"the PR's fixture, not on the base branch's ({got})" for c, got in hit),
+                  "keep the base branch's fixture (repair the adapter until it proves it), or a person approves the "
+                  "new fixture as just as strict", "editing a fixture until the adapter passes it")]
+
+
+def with_head(base, head, sole, where):
+    """(R0 check, raw entries) of a half proved on both sides of a PR that changes the adapter or its fixtures (#136).
+    base, head: (check, entries) of the base branch's copy and the PR's. sole: the PR is an adapter fix (adapter_only).
+      - the PR's copy changed its [parser] (held): the base's result, with the held copy's needs-human entry;
+      - an adapter fix whose copy proves: the PR's result (pass), the base's under `base`: no waiver needed;
+      - a base copy that proves and a PR copy that does not: one adapter-fix entry naming each case that stopped
+        proving; nothing is blocked (R2 still reads tests through the base's copy, which proved);
+      - else the base's result, as before. The PR's result rides under `head` in each case."""
+    (bc, be), (hc, he) = base, head
+    trimmed = {k: v for k, v in hc.items() if k not in ("blocks", "cause")}
+    if hc.get("held"):
+        out = dict(bc, head=trimmed, note=f"{bc['note']}; the PR's copy: {hc['note']}")
+        out["status"] = "fail" if he else bc["status"]
+        return out, be + he
+    if sole and hc["status"] == "pass":
+        return dict(trimmed, note=f"the PR's copy proved: {hc['note']}; the base branch's copy: {bc['note']}",
+                    base=bc, head=dict(trimmed)), list(he)
+    if bc["status"] == "pass" and hc["status"] in ("fail", "unproven"):  # n/a (no toolchain) proves nothing
+        proved = {r["case"] for r in bc.get("cases", []) if r["status"] == "pass"}
+        lost = [r for r in hc.get("cases", []) if r["status"] != "pass" and r["case"] in proved]
+        what = "; ".join(f"`{r['case']}` stopped proving ({r['got']})" for r in lost) or hc["note"]
+        e = entry("R0", where, 0, "stopped:" + (",".join(r["case"] for r in lost) or "load"), "adapter-fix", "fail",
+                  f"the PR takes the `{bc.get('adapter', hc.get('adapter'))}` adapter from proven to {hc['status']}: "
+                  f"{what}", "keep every case the base branch's copy proves: repair the adapter or restore its fixture",
+                  "dropping a fixture or a case to make the adapter's proof pass")
+        return dict(bc, status="fail", note=f"{bc['note']}; the PR's copy: {hc['note']}; {STOPPED}", head=trimmed), [e]
+    return dict(bc, head=trimmed, note=f"{bc['note']}; the PR's copy: {hc['note']}"), be
+
+
 PLAN = stack_plan.PATH
 BUILTIN_STACKS = ("python", "rust", "ts")  # a plan `adapter` that is no file; their target OS is linux
 # a limit: (which way is looser, its default when none is set: #13's proposed defaults). Read only where they are
@@ -555,6 +652,23 @@ def _tool_key(tool):
     if tool is None:
         return None
     return {k: (v.pattern if hasattr(v, "pattern") else v) for k, v in tool.items()}
+
+
+SAME_TOOL = ("name", "command", "format", "pattern_rx")  # what makes two [mutation.tool] tables one tool (#136)
+
+
+def _tool_differs(base, head, swap):
+    """True when a person decides on R3's tool: an edit of one adapter file's [mutation.tool] (#19), or a swap (an
+    entry replaced by another) to another tool. A swap keeps the tool when both name the same `name`, `command`,
+    report `format` and `pattern`, the head runs on every OS the base did and gives each mutant at least the base's
+    timeout: its args may differ (#136; the limits are compared apart, and the head's R3 control proves the run)."""
+    if base == head:
+        return False
+    if not swap or base is None or head is None:
+        return True
+    return (any(base.get(k) != head.get(k) for k in SAME_TOOL)
+            or not set(base.get("os") or ()) <= set(head.get("os") or ())
+            or (head.get("timeout") or 0) < (base.get("timeout") or 0))
 
 
 def _norm(folder):
@@ -685,7 +799,7 @@ def _workflow_items(repo, mb, head):
         b, h = b_files.get(p), h_files.get(p)
         if b == h or "mech-review.yml" not in (b or "") + (h or ""):
             continue
-        closed = [f"workflow limits changed and could not be compared: {p}"]
+        closed = [f"{WF_CLOSED}: {p}"]
         bl = caller_limits(b) if b is not None else {}
         hl = caller_limits(h) if h is not None else {}
         if bl is None or hl is None:
@@ -758,6 +872,12 @@ def _raw_differs(b, h, key):
     return pick(b) != pick(h)
 
 
+# an editing rule's reason, named in the R0 check's note (#139)
+LIMIT, OS, TOOL = "a limit loosened", "a target OS changed", "a mutation tool added, removed or swapped"
+LOAD, LEFT = "an adapter file does not load", "a stack entry left its folder to one "
+WF_CLOSED = "workflow limits changed and could not be compared"
+
+
 def editing(repo, mb, head, adapter_paths=()):
     """The editing rules: [one needs-human entry] when mb..head loosens a limit, changes a target OS or changes an
     adapter file's [mutation.tool] (#19: R3 then runs another tool, or none), else []. Read
@@ -766,30 +886,33 @@ def editing(repo, mb, head, adapter_paths=()):
     file or a renamed stack is still compared; a file missing on one side reads the defaults), each adapter file's [limits] (one that does not load at head is named),
     adapter_paths (compared as is), and the max-mutants and mutation-budget inputs of every workflow that calls
     mech-review.yml. Without tomllib (python < 3.11) a changed plan or adapter file is the entry: never passed silently."""
-    items, files = [], []
+    items, files, why = [], [], []
 
-    def add(new, path):
+    def add(new, path, reason):  # reason: what the R0 check's note names (#139)
         items.extend(new)
         if new:
             files.append(path)
+            why.append(reason)
 
     if importlib.util.find_spec("tomllib") is None:  # the plan and adapter files are TOML
         changed = [p for p in [PLAN, *adapter_paths] if _blob(repo, mb, p) != _blob(repo, head, p)]
-        add([f"{p} changed and cannot be read here (needs python 3.11+ for TOML)" for p in changed], PLAN)
+        add([f"{p} changed and cannot be read here (needs python 3.11+ for TOML)" for p in changed], PLAN,
+            "a plan or adapter file changed and cannot be read here")
     else:
         plans = {side: _toml(_blob(repo, sha, PLAN)) for side, sha in (("base", mb), ("head", head))}
         if plans["base"] is not None and plans["head"] is not None:
             b_ign = [_norm(x) for x in plans["base"].get("ignore") or [] if isinstance(x, str)]
             add([f"`ignore` gains `{g}` in {PLAN}" for g in dict.fromkeys(
-                _norm(x) for x in plans["head"].get("ignore") or [] if isinstance(x, str)) if g not in b_ign], PLAN)
+                _norm(x) for x in plans["head"].get("ignore") or [] if isinstance(x, str)) if g not in b_ign], PLAN,
+                "the plan ignores a new path")
         # a side with no plan reads its adapter files at the other side's plan paths: a deleted plan hides nothing
         entries = {side: [st for st in (plans[side] or plans[other] or {}).get("stack") or [] if isinstance(st, dict)]
                    for side, other in (("base", "head"), ("head", "base"))}
         bf, hf = _by_folder(repo, mb, entries["base"]), _by_folder(repo, head, entries["head"])
         seen = set()  # one item once: a head entry compared with several base entries may give the same one twice
 
-        def once(new, path):
-            add([x for x in new if not (x in seen or seen.add(x))], path)
+        def once(new, path, reason):
+            add([x for x in new if not (x in seen or seen.add(x))], path, reason)
 
         for folder in sorted(hf):
             # a folder with one entry on each side keeps the plain wording; with more, each finding names its entry
@@ -798,16 +921,19 @@ def editing(repo, mb, head, adapter_paths=()):
                 stack = f"stack `{hst.get('name')}`" if several else "stack"
                 shown = h_path or hst.get("adapter")  # a built-in has no file: its name
                 if h_err:
-                    once([f"the adapter file of the {stack} in folder `{folder}` does not load: {h_err}"], h_path)
+                    once([f"the adapter file of the {stack} in folder `{folder}` does not load: {h_err}"], h_path,
+                         LOAD)
                 for bst, (b_os, b_lim, _, _, b_tool) in _twins(hst, bf.get(folder, [])):
                     bo, ho = bst.get("target-os") or b_os, hst.get("target-os") or h_os
                     if bo != ho:
                         where = PLAN if bst.get("target-os") != hst.get("target-os") or not h_path else h_path
-                        once([f"{stack} in folder `{folder}` target-os {bo} -> {ho} in {where}"], where)
+                        once([f"{stack} in folder `{folder}` target-os {bo} -> {ho} in {where}"], where, OS)
                     once(_looser(b_lim, h_lim, "limits.", f"for the {stack} in folder `{folder}` ({shown})"),
-                         h_path or PLAN)
-                    if b_tool != h_tool and not h_err:  # R3's tool: added, removed or changed, a person's call (#19)
-                        once([f"[mutation.tool] of the {stack} in folder `{folder}` changed ({shown})"], h_path or PLAN)
+                         h_path or PLAN, LIMIT)
+                    swap = _ref(bst.get("adapter")) != _ref(hst.get("adapter"))  # no twin: another entry in its place
+                    if _tool_differs(b_tool, h_tool, swap) and not h_err:  # R3's tool: a person's call (#19, #136)
+                        once([f"[mutation.tool] of the {stack} in folder `{folder}` changed ({shown})"], h_path or PLAN,
+                             TOOL)  # a swap to another tool: TOOL's `swapped`; a same-tool swap gives none
         # a removal is judged like an edit: a base entry that leaves a folder where head entries stay is compared with
         # each of them, so dropping the entry that ran never moves the runner, loosens a limit or swaps the tool
         for folder in sorted(bf):
@@ -818,31 +944,39 @@ def editing(repo, mb, head, adapter_paths=()):
                     bo, ho = bst.get("target-os") or b_os, hst.get("target-os") or h_os
                     if bo != ho:
                         once([f"stack `{gone}` leaves folder `{folder}`: {stack} target-os {bo} -> {ho} in {PLAN}"],
-                             PLAN)
+                             PLAN, LEFT + "on another target OS")
                     once(_looser(b_lim, h_lim, "limits.", f"for the {stack} in folder `{folder}` in place of `{gone}` "
-                                                          f"({shown})"), h_path or PLAN)
-                    if b_tool != h_tool and not h_err:
+                                                          f"({shown})"), h_path or PLAN, LEFT + "with a looser limit")
+                    if _tool_differs(b_tool, h_tool, True) and not h_err:  # a same-tool swap needs no one (#136)
                         once([f"[mutation.tool] of the {stack} in folder `{folder}`, in place of `{gone}`, changed "
-                              f"({shown})"], h_path or PLAN)
+                              f"({shown})"], h_path or PLAN, LEFT + "with another mutation tool")
         for p in adapter_paths:
             b, h = _adapter_side(repo, mb, p), _adapter_side(repo, head, p)
             if h[3]:
-                add([f"adapter file {p} does not load: {h[3]}"], p)
+                add([f"adapter file {p} does not load: {h[3]}"], p, LOAD)
             if b[0] != h[0]:
-                add([f"adapter file {p} target-os {b[0]} -> {h[0]}"], p)
-            add(_looser(b[1], h[1], "limits.", f"in {p}"), p)
+                add([f"adapter file {p} target-os {b[0]} -> {h[0]}"], p, OS)
+            add(_looser(b[1], h[1], "limits.", f"in {p}"), p, LIMIT)
             if b[4] != h[4] and not h[3]:
-                add([f"adapter file {p}: [mutation.tool] changed"], p)
+                add([f"adapter file {p}: [mutation.tool] changed"], p, TOOL)
     for path, wf in _workflow_items(repo, mb, head):
-        add(wf, path)
-    add(_accepted_items(repo, mb, head), ACCEPTED)
+        add(wf, path, "a caller workflow's limits changed and could not be compared"
+            if wf[0].startswith(WF_CLOSED) else "a caller workflow's limit loosened")
+    add(_accepted_items(repo, mb, head), ACCEPTED, "an assert-less test accepted")
     if not items:
         return []
-    return [entry("R0", files[0] if files else PLAN, 0, "loosened:" + "\0".join(items), "needs-human", "fail",
+    return [dict(entry("R0", files[0] if files else PLAN, 0, "loosened:" + "\0".join(items), "needs-human", "fail",
                   "a person decides: " + "; ".join(items),
                   "a looser limit, a new target OS, a changed mutation tool or an accepted assert-less test is a "
                   "person's call: move it to a PR of its own for them to approve "
-                  "(a tighter limit needs no one)", "loosening a check's limit or moving its runner to pass the gate")]
+                  "(a tighter limit needs no one)", "loosening a check's limit or moving its runner to pass the gate"),
+                 _why=list(dict.fromkeys(why)))]
+
+
+def reasons(entry_):
+    """the reasons an editing-rules entry (editing) fired, each once in the order found, taken off the entry (they
+    are the R0 check's note, #139, not part of the entry)."""
+    return entry_.pop("_why", [])
 
 
 ORDER = ("fail", "n/a", "unproven", "pass", "skipped")  # the worst status first: what a combined R0 reads

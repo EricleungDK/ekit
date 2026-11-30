@@ -146,21 +146,26 @@ class Repair(unittest.TestCase):
         self.assertIn("judged by its own plan", s)
         self.assertIn("/mech-waive", s)
         self.assertIn("close and reopen", s)
-        self.assertIn("it needs the owner's `/mech-waive <id> <reason>` on that R0 entry", s)
-        self.assertIn("this deviates from #24's", s)
+        self.assertIn("the PR's copy too (the head proof, #136)", s)
+        self.assertIn("passes R0 with no waiver", s)
+        self.assertIn("the owner's `/mech-waive <id> <reason>` on the R0 entry, after reading the proof above, only when "
+                      "the PR's copy does not prove in CI", s)
 
 
 class SetupPrCheck(unittest.TestCase):
-    """the owner's setup-gap decision (#24 round 3): a setup PR for a repo with no built-in stack reads `no result`,
-    red with nothing to waive; the owner merges on the proof report and makes the check required after the merge"""
+    """a setup PR for a repo with no built-in stack runs on the `dormant` stack (#137; it read `no result` before):
+    green with no entry, its note naming the plan's stacks; the owner merges on the proof report and makes the check
+    required after the merge"""
 
-    def test_the_setup_pr_body_says_its_check_reads_no_result(self):
+    def test_the_setup_pr_body_says_its_check_runs_on_the_dormant_stack(self):
         s = flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR"))
-        self.assertIn("`no result`, red with nothing to waive", s)
-        self.assertIn("the owner merges on the proof report below, then makes the mech-review check required", s)
+        self.assertIn("the `dormant` stack, green with no entry; `D` runs on the plan this PR adds", s)
+        self.assertNotIn("`no result`", s)
+        self.assertIn("The owner merges on the proof report below, then makes the mech-review check required", s)
 
-    def test_the_required_check_waits_for_the_first_manifest_in_an_empty_repo(self):
-        self.assertIn("required (an empty repo: after the first manifest lands)",
+    def test_a_planned_only_plan_keeps_later_prs_green(self):
+        self.assertIn("while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is "
+                      "green the same way, its note naming the planned stacks",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
 
     def test_the_setup_checks_the_repos_own_build_runs_the_mutation_tool(self):
@@ -170,22 +175,24 @@ class SetupPrCheck(unittest.TestCase):
         self.assertIn("the mutation tool's wiring in the repo's build, or that `[mutation.tool]` is left out",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
 
-    def test_an_expected_no_result_is_no_reason_to_set_up_again(self):
+    def test_a_dormant_check_is_no_reason_to_set_up_again_and_no_result_is_a_failure(self):
         s = flat(section(read("ci-doctor"), "1. Diagnose"))
-        self.assertIn("A setup PR's own `no result` (its base resolves no stack), and that of a repo whose plan has "
-                      "only `planned` entries, are expected", s)
+        self.assertIn("says the PR adds the mech-review caller (a setup PR), or that the plan's stacks are all planned, "
+                      "not yet checked, is expected and green", s)
+        self.assertIn("A `no result` there is a real failure: diagnose it.", s)
 
     def test_skill_step_5_tells_the_two_checks_apart(self):
         s = flat(section(read("ci-doctor"), "5. Open the PR"))
         self.assertIn("A repo with a built-in stack: red `needs-human` by design", s)
-        self.assertIn("A setup PR (setup.md) whose base resolves no stack (no built-in project there): `no result`", s)
+        self.assertIn("A setup PR (setup.md) whose base resolves no stack (no built-in project there): the `dormant` "
+                      "stack, green with no entry", s)
         self.assertIn("One whose base resolves a built-in stack beside the new one: the check runs", s)
 
     def test_the_setup_pr_body_names_both_cases_and_the_new_stacks_entry(self):
         """review F5, F6: the check runs where the base resolves a built-in stack, and a folder new to the plan with
         a mutation tool or a non-linux target OS is a needs-human entry there"""
         s = flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR"))
-        self.assertIn("The base resolves no stack (no built-in project there): `no result`", s)
+        self.assertIn("The base resolves no stack (no built-in project there): the `dormant` stack", s)
         self.assertIn("The base resolves one (a built-in project beside the new one): the check runs and reads red "
                       "`needs-human` for `.github/**`, and also for the new stack when its adapter declares a "
                       "`[mutation.tool]` or its target OS is not linux", s)
@@ -196,7 +203,8 @@ class SetupPrCheck(unittest.TestCase):
             with open(os.path.join(_kit.ROOT, "evals", case, "graders", "criteria.md"), encoding="utf-8") as f:
                 text = f.read()
             self.assertNotIn("goes red `needs-human` by design", text, case)
-            self.assertIn("reads `no result`", text, case)
+            self.assertIn("runs on the `dormant` stack (green, no entry", text, case)
+            self.assertNotIn("`no result`", text, case)
 
 
 class SetupProof(unittest.TestCase):
@@ -275,8 +283,9 @@ class SetupProof(unittest.TestCase):
 
     def test_doctor_at_the_setup_head_reads_repair_and_that_is_expected(self):
         s = flat(section(self.text, "8. Open the setup PR"))
-        self.assertIn("`fail <sha> (1 problems)`, mode `repair`, its one entry the `adapter-file` `confirm`", s)
-        self.assertIn("its one entry is the `adapter-file` `confirm` of the repo's own adapter file",
+        self.assertIn("exit 0, `ok <sha> (1 to confirm)`, mode `repair`, its one entry the `adapter-file` `confirm`", s)
+        self.assertIn("its one entry is the `adapter-file` `confirm` of the repo's own adapter file (`ok <sha> (1 to "
+                      "confirm)`",
                       flat(section(read("ci-doctor"), "4. Iterate")))
 
     def test_scenarios_test_paths_base_ci_action_and_target_os_reason(self):
@@ -370,6 +379,13 @@ class RoundsHold(unittest.TestCase):
                       "agent tool, as a run you make yourself", s)
         self.assertIn("the Needs-you block holds that merge and any waiver, while the start stays yours", s)
 
+    def test_orchestrate_says_when_the_repair_pr_still_needs_a_waiver(self):
+        """#136: the repair PR's own R0 proves its edited copy; a waiver only when that copy does not prove"""
+        s = flat(read("orchestrate-agent"))
+        self.assertIn("changing only adapter files, their fixtures and the plan, it passes R0 with no waiver", s)
+        self.assertIn("its R0 entry needs a person's waiver only when that copy does not prove in CI or the PR changes "
+                      "anything else", s)
+
     def test_finish_counts_no_round_for_an_adapter_fix_entry(self):
         self.assertIn("an `adapter-fix` entry counts no fix round", flat(read("finish")))
 
@@ -379,17 +395,18 @@ class FailingEvalCases(unittest.TestCase):
     #134 while every mechanical grader passed. No trace of those runs is kept; read against their criteria, the skill
     was the wrong side of each."""
 
-    def test_an_empty_repos_check_is_made_required_after_the_first_manifest_in_both_places(self):
-        """SKILL.md step 5 said "required only after the merge" for every setup PR with no built-in stack, setup.md
-        step 8 "after the first manifest lands" for an empty repo, with no reason: the planned criterion grades the
-        empty repo's rule and its reason"""
-        step5 = flat(section(read("ci-doctor"), "5. Open the PR"))
-        self.assertNotIn("makes the check required only after the merge.", step5)
-        self.assertIn("required only once a stack runs: after the merge, or for an empty repo (a plan of `planned` "
-                      "entries alone) after the first manifest lands", step5)
-        self.assertIn("(an empty repo: after the first manifest lands). Say why for an empty repo: until that manifest "
-                      "lands, a plan of `planned` entries alone keeps every PR's check red.",
-                      flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
+    def test_the_planned_criterion_and_the_skill_tell_the_same_check(self):
+        """the planned case's criterion 4 graded an empty repo's check (made required after the first manifest) that
+        SKILL.md step 5 contradicted (after the merge); #137 made that check the green `dormant` stack in both"""
+        with open(os.path.join(_kit.ROOT, "evals", "ci-doctor-setup-planned", "graders", "criteria.md"),
+                  encoding="utf-8") as f:
+            criteria = flat(f.read())
+        self.assertIn("runs on the `dormant` stack", criteria)
+        self.assertIn("makes the check required after the merge", criteria)
+        self.assertIn("the `dormant` stack, green with no entry", flat(section(read("ci-doctor"), "5. Open the PR")))
+        self.assertIn("makes the check required after the merge", flat(section(read("ci-doctor"), "5. Open the PR")))
+        self.assertIn("while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is "
+                      "green the same way", flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
 
     def test_a_repair_round_is_a_revision_and_the_stop_names_the_waiver_line(self):
         """the budget case's last diagnosis: too few proof rounds (a run of the proof on the team's unedited adapter
