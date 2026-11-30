@@ -10,6 +10,7 @@ DiffOfSub's (its diff changes `sub` in calc.py: SUB1 `c = a - b -> c = a + b` on
 None` on line 7) with test files at the base: tests/test_calc.py imports calc, tests/test_other.py does not."""
 import os
 import unittest
+from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import mutants
@@ -77,9 +78,27 @@ class TestTargetedRetry(Retry):
     def test_targeted_tests_that_fail_on_the_unmutated_tree_leave_the_survivor_to_the_whole_suite(self):
         fake = self.fake({SUB1: "survived"}, targeted_clean_rc=1, targeted_fails_on=[(CALC_TESTS, "c = a + b")],
                          suite_fails_on=["c = a + b"])
-        env, rc = self.mutants_cli(fake, 10)
+        with mock.patch.object(_kit, "run_cli", self.keep_stderr(_kit.run_cli)):
+            env, rc = self.mutants_cli(fake, 10)
         self.assertEqual((rc, len(fake.targeted_runs), len(fake.suite_runs), env["entries"]), (0, 1, 2, []))
         self.assertIn("1 more caught only by the whole suite", env["checks"]["R3"]["note"])
+        self.assertEqual(self.stderr, "mech-review: R3: targeted tests not used for 1 missed mutant(s): `python3 -B -m "
+                                      "pytest -x -q -p no:cacheprovider --ignore=mutants tests/test_calc.py` ends with "
+                                      "1 on the unmutated tree\n")
+
+    def keep_stderr(self, run_cli):
+        def run(argv):
+            r = run_cli(argv)
+            self.stderr = r.stderr
+            return r
+        return run
+
+    def test_no_targeted_retry_starts_when_the_clean_run_leaves_exactly_no_budget(self):
+        # 60 s: 40 for mutmut, 20 for the targeted tests' clean run: nothing left for the retry itself
+        fake = self.fake({SUB1: "survived"}, list_s=20, run_s=20, targeted_s=20)
+        env, rc = self.mutants_cli(fake, 1)
+        self.assertEqual((rc, len(fake.targeted_runs), fake.applied, fake.suite_runs), (0, 1, [], []))
+        self.assertEqual([mutation(e) for e in self.unconfirmed(env)], [("calc.py", 6, M1)])
 
     def test_a_survivor_the_targeted_tests_pass_goes_to_the_whole_suite(self):
         fake = self.fake({SUB1: "survived"}, suite_fails_on=["c = a + b"])
