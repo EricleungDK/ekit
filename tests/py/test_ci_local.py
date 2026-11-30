@@ -20,7 +20,8 @@ ENGINE = os.path.join(_kit.ROOT, "scripts", "mech-review.py")
 R3_LOCAL = os.path.join(_kit.ROOT, "scripts", "r3-local.py")
 RUNNER = os.path.join(_kit.ROOT, "scripts", "scenarios.py")
 BASE, HEAD = "b" * 40, "a" * 40
-SUITE = ["uv", "run", "--no-project", "--python", "3.14", "python", "-m", "unittest", "discover", "-s", "tests/py"]
+SUITE = ["uv", "run", "--no-project", "--python", "3.14", "bash", "tests/run.sh"]  # CI's suite job, on CI's Python
+TESTS_YML = os.path.join(_kit.ROOT, ".github", "workflows", "tests.yml")
 
 
 def envelope(summary, checks=None, entries=()):
@@ -168,6 +169,17 @@ class Inputs(Tmp):
                                   "import sys; print('%d.%d' % sys.version_info[:2])"], self.tmp))
         self.assertEqual(run, (SUITE, self.tmp))
 
+    def test_the_suite_step_runs_the_command_of_the_tests_workflows_suite_job(self):
+        # PR #144: the shell suites (tests/*.test.sh) ran only in CI, so a function-level import failed there alone
+        with open(TESTS_YML, encoding="utf-8") as f:
+            job = f.read().split("\n  suite:\n", 1)[1].split("\n  hooks-macos:", 1)[0]
+        runs = [line.split("run:", 1)[1].strip() for line in job.splitlines() if line.strip().startswith("run:")]
+        self.assertEqual(runs, ["bash tests/run.sh"])
+        fake = Fake()
+        self.main(fake)
+        _, (argv, cwd) = fake.step("suite")
+        self.assertEqual((argv[5:], cwd), (runs[0].split(), self.tmp))
+
     def test_the_r3_step_is_r3_local_with_the_callers_inputs(self):
         fake = Fake()
         self.main(fake, "--r3-env-dir", "/x/env")
@@ -238,6 +250,15 @@ class Failed(Tmp):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(self.verdicts(r)[1], "suite: failed: Ran 4 tests in 0.1s, FAILED (failures=1) (Python 3.14)")
         self.assertIn("FAILED (failures=1)", r.stderr)
+
+    def test_a_failing_shell_test_fails_the_suite_step_and_names_its_file(self):
+        out = ("mech-modules.test.sh\n  ok   imports first\n  FAIL no function-level imports in mech_review\n"
+               "       want: \npy.test.sh\n  ok   tests/py: unittest discover\n  ok   tests/py: Ran 4 tests\n"
+               "scenarios.test.sh\n  FAIL a\n  FAIL b\nFAILURES\n")
+        r = self.main(Fake(suite=(1, out, "")))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.verdicts(r)[1],
+                         "suite: failed: Ran 4 tests, FAIL in mech-modules.test.sh and scenarios.test.sh (Python 3.14)")
 
     def test_a_lock_file_or_env_dir_left_in_the_repo_fails_the_suite_step(self):
         r = self.main(Fake(leave=("uv.lock", ".venv")))
