@@ -3,7 +3,8 @@
 Two PRs have no stack to check, through no fault of their own, and `resolve` (stack auto) settles them on the leg
 STACK instead of an error, which would leave the workflow's report with no result:
 
-- the setup PR: the base branch has no mech-review caller workflow (the PR adds it) and no stack resolves there, and
+- the setup PR: the base branch has no mech-review caller workflow (the PR adds it), no stack plan and no stack that
+  resolves there, and
   the PR's own stack plan reads (ci-doctor's setup mode writes one). Its stacks are checked from the next PR on, against
   the base this PR makes;
 - a PR on a stack plan whose stacks are all `planned`, none with its manifest in the base or the head tree: the base
@@ -37,11 +38,16 @@ def _plan(repo, sha):
 def why(repo, base_ref, head_ref):
     """The reason the PR has no stack to check yet (one line), or None when it should have one."""
     base, head, _ = gitio.merge_base(repo, base_ref, head_ref)
-    plan = _plan(repo, base)
-    if plan is not None and plan.entries and all(e.status == "planned" for e in plan.entries) and not \
-            stack_plan.to_run(plan, stack_plan.tracked(repo, base) + stack_plan.tracked(repo, head)):
-        return (f"no stack to check yet: the stack plan's stacks are all planned, not yet checked: "
-                f"{_listed(plan.entries)} (each starts with the PR that adds its manifest)")
+    try:
+        plan = stack_plan.at(repo, base)
+    except stack_plan.PlanError:  # a bad base plan is the drift check's to name (D fails), never a dormant leg
+        return None
+    if plan is not None:  # the base plan judges: dormant only when it holds planned stacks alone, none started
+        if plan.entries and all(e.status == "planned" for e in plan.entries) and not \
+                stack_plan.to_run(plan, stack_plan.tracked(repo, base) + stack_plan.tracked(repo, head)):
+            return (f"no stack to check yet: the stack plan's stacks are all planned, not yet checked: "
+                    f"{_listed(plan.entries)} (each starts with the PR that adds its manifest)")
+        return None
     if _has_caller(repo, base):
         return None
     own = _plan(repo, head)

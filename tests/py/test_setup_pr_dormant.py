@@ -104,6 +104,20 @@ class SetupPr(Steps, unittest.TestCase):
         rc, got = self.resolve()
         self.assertEqual((rc, got["stack"]), (1, None))
 
+    def test_a_base_with_a_plan_is_no_setup_pr(self):
+        # the base plan judges: a caller's project-dir that matches none of its stacks stays an error
+        for name, base_plan in (("good", PLAN_MAVEN), ("bad", "[[stack]]\nname = 1\n")):
+            with self.subTest(plan=name):
+                repo = Repo(self.repo.path + "-baseplan-" + name)
+                self.base = repo.commit(dict(JAVA, **{".ekit/adapters/maven.toml": maven_adapter(),
+                                                      ".ekit/stack-plan.toml": base_plan}), "plan, no caller")
+                self.head = repo.commit({".github/workflows/mech-review.yml": CALLER,
+                                         ".ekit/stack-plan.toml": PLAN_MAVEN}, "caller")
+                self.repo = repo
+                r = _kit.run_cli(["resolve", "--repo", repo.path, "--base", self.base, "--head", self.head,
+                                  "--project-dir", "lib"])
+                self.assertEqual((r.returncode, json.loads(r.stdout)["stack"]), (1, None))
+
     def test_a_head_plan_that_does_not_read_is_no_setup_pr(self):
         repo = Repo(self.repo.path + "-badplan")
         self.base = repo.commit(JAVA, "base")

@@ -112,7 +112,7 @@ resolve (`resolve --base B --head H [--repo .] [--stack auto|S] [--project-dir D
   plan's entry's target-os, else the adapter's (--adapter or the repo's file: its target-os), else linux; null with no
   stack. Exit 0, 1 when no single project or no planned stack to run (error names them), 2 usage or git. A PR with no
   stack to check yet (#137: a plan of planned stacks only, none with its manifest; or the setup PR, whose base has no
-  mech-review caller and whose own plan reads) settles on the stack `dormant`, exit 0: r2, r0, red, all, baseline and
+  stack plan and no mech-review caller and whose own plan reads) settles on the stack `dormant`, exit 0: r2, r0, red, all, baseline and
   mutants on it give their checks n/a with the reason, plan answers no run (docs/mech-review-ci.md#stack-resolution).
   r2 and r0 --stack NAME with no --adapter use the repo's adapter file for NAME at --base, when there is one.
 

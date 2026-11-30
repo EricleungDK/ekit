@@ -70,8 +70,16 @@ class FromThePlan(unittest.TestCase):
         r, got = resolve(self.repo, base, head)
         self.assertEqual((r.returncode, [s["name"] for s in got["stacks"]]), (0, ["api", "web"]), r.stderr)
 
-    def test_a_plan_with_no_stack_to_run_fails_naming_it_and_the_inputs(self):
+    def test_a_plan_of_planned_stacks_alone_settles_on_the_dormant_stack(self):
+        # #137 reverses the error this pinned: a plan with only planned stacks, none started, has no stack to check
+        # yet, so the PR runs on the dormant stack (its drift check still names the uncovered pyproject.toml)
         sha = self.repo.commit({"pyproject.toml": "", PLAN: plan(("web", "web", "ts", "planned"))})
+        r, got = resolve(self.repo, sha, sha)
+        self.assertEqual((r.returncode, got), (0, {
+            "stack": "dormant", "project_dir": ".", "target_os": "linux", "error": None}), r.stderr)
+
+    def test_a_plan_with_a_stack_but_none_to_run_fails_naming_it_and_the_inputs(self):
+        sha = self.repo.commit({"pyproject.toml": "", PLAN: plan(("web", "web", "ts", "current"))})
         r, got = resolve(self.repo, sha, sha)
         self.assertEqual((r.returncode, got), (1, {
             "stack": None, "project_dir": ".", "target_os": None,
