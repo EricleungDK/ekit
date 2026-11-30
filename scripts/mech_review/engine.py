@@ -3,7 +3,7 @@ import os
 
 import copy
 
-from . import cochange, mutants, mutation_tool, r0 as r0_mod, r0_runtime, red, report, stack_plan
+from . import adapter_file, cochange, mutants, mutation_tool, r0 as r0_mod, r0_runtime, red, report, stack_plan
 from . import gitio
 from .gitio import Review, merge_base
 from .r2 import r2
@@ -34,8 +34,10 @@ def prove(stack, test_globs, adapter=None, adapter_path=None, fixtures_dir=None,
                          adapter_raw=raw, where=adapter_path or "", parser_hold=parser_hold)
 
 
-def r0(repo, base_ref, head_ref, stack, test_globs, adapter=None, adapter_path=None, fixtures_dir=None):
-    """The `r0` subcommand: R0's static half as an envelope (the other checks skipped, `not run by r0`)."""
+def r0(repo, base_ref, head_ref, stack, test_globs, adapter=None, adapter_path=None, fixtures_dir=None, head_copy=None):
+    """The `r0` subcommand: R0's static half as an envelope (the other checks skipped, `not run by r0`). head_copy
+    (#136): a dir holding the PR's copy of the repo's adapter file and fixtures at adapter_path (the cwd holds the
+    base's): the PR changed them, so that copy is proved too (r0_mod.with_head)."""
     base, head, mb = merge_base(repo, base_ref, head_ref)
     # a parser-backed adapter's command runs only when it is the base branch's (#27): never one the PR wrote, and
     # never with a word inside the reviewed checkout, in R0's own throwaway repos too
@@ -43,10 +45,52 @@ def r0(repo, base_ref, head_ref, stack, test_globs, adapter=None, adapter_path=N
         adapter = adapter.in_checkout(repo)
     check, raw = prove(stack, test_globs, adapter, adapter_path, fixtures_dir,
                        r0_mod.parser_hold(repo, mb, adapter, adapter_path))
+    if head_copy is not None:
+        check, raw = _head_proof(repo, mb, head, stack, test_globs, adapter_path, head_copy, fixtures_dir, (check, raw))
     raw += _edit_rules(repo, mb, head, check, [adapter_path] if adapter_path else []) + _rule_proof(repo, head, check)
     checks = {c: {"status": "skipped", "note": "not run by r0"} for c in CHECKS}
     checks["R0"] = check
     return envelope(base, head, finalize(raw), checks)
+
+
+def _head_proof(repo, mb, head, stack, test_globs, path, root, fixtures_dir, base):
+    """(check, raw entries): R0's static half of the base's copy (base) and of the PR's copy of the repo's adapter file
+    (path, written under root with its fixtures), joined by r0_mod.with_head, plus the fixture-loosening entry
+    (r0_mod.loosened). A PR copy that does not load, names another stack or whose fixture dir does not read fails its
+    proof, never R0. --fixtures (fixtures_dir) proves the base copy only: the PR's copy is proved on its own fixtures."""
+    full = os.path.join(root, *path.split("/"))
+    base_fx = os.path.abspath(fixtures_dir or r0_mod.adapter_fixtures(path))
+    try:
+        with open(full, "rb") as f:
+            raw = f.read()
+        mine = adapter_file.loads(raw, path)
+        if mine.name != stack:
+            raise adapter_file.AdapterFileError(f"adapter file {path} describes stack `{mine.name}`, not `{stack}`")
+        fx = r0_mod.load_fixtures(r0_mod.adapter_fixtures(full))
+    except OSError:
+        got, loose = (r0_mod.head_failed(f"the PR deletes {path}", stack), []), []
+    except (adapter_file.AdapterFileError, r0_mod.FixtureError) as e:
+        got, loose = (r0_mod.head_failed(f"the PR's copy does not read: {e}", stack), []), []
+    else:
+        if hasattr(mine, "in_checkout"):
+            mine = mine.in_checkout(repo)
+        hold = r0_mod.head_parser_hold(repo, mb, mine, path, raw)
+        globs = test_paths(test_globs)
+        got = r0_mod.static(mine, fx, globs, adapter_raw=raw, where=path, parser_hold=hold)
+        loose = []
+        try:
+            base_fixtures = r0_mod.load_fixtures(base_fx)
+        except r0_mod.FixtureError:
+            base_fixtures = None
+        if hold is None and base_fixtures is not None and fx is not None and fx != base_fixtures._replace(where=fx.where):
+            on_base = r0_mod.static(mine, base_fixtures, globs, adapter_raw=raw, where=path)[0]
+            loose = r0_mod.loosened(got[0], on_base, fx, base_fixtures, r0_mod.adapter_fixtures(path))
+    sole = r0_mod.adapter_only(r0_mod.pr_paths(repo, mb, head), path)
+    check, raw_entries = r0_mod.with_head(base, got, sole, path)
+    if loose:
+        check["status"] = "fail"
+        check["note"] += "; a person decides: " + r0_mod.FIXTURE
+    return check, raw_entries + loose
 
 
 def _rule_proof(repo, head, check):
@@ -65,7 +109,7 @@ def _edit_rules(repo, mb, head, check, adapter_paths):
     out = r0_mod.editing(repo, mb, head, [p for p in adapter_paths if not os.path.isabs(p)])
     if out:
         check["status"] = "fail"
-        check["note"] += "; a person decides: a limit loosened or a target OS changed"
+        check["note"] += "; a person decides: " + "; ".join(r0_mod.reasons(out[0]))
     return out
 
 
@@ -123,12 +167,13 @@ def _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, ag
     base, head, mb = merge_base(repo, base_ref, head_ref)
     rv = Review(repo, mb, head, adapter or ADAPTERS[stack](), test_paths(test_globs), project_dir)
     want = WHICH[which]
-    rt_part = None
+    rt_part = head_rt = None
     if r0 is not None and (which in ("red", "all") or (which == "mutants" and mutants.shard_index(shard)[0] == 0)):
         # the part's cache hit is read here, before R1, R4 or R3 run any PR code (#21 review B1)
         rt_rv = rv._replace(adapter=_on_os(rv.adapter, r0["target_os"]))
         rt_part = "r3" if which == "mutants" else "run"
         prepared = r0_runtime.prepare(rt_rv, rt_part, cache, test_cmd, mutants_cmd, r0["fixtures"], r0["raw"])
+        head_rt = _head_prepare(rt_rv, rt_part, cache, test_cmd, mutants_cmd, r0)
     checks = {c: {"status": "skipped", "note": f"not run by {which}"} for c in CHECKS}
     raw = []
     if "R0" in want:
@@ -166,6 +211,8 @@ def _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, ag
         else:
             part, more = r0_runtime.run_part(rt_rv, runner or red.default_runner(), test_cmd, r0["fixtures"],
                                              r0["raw"], prepared, r0["path"])
+        part, more = _head_part(head_rt, (part, more), rt_part, runner or red.default_runner(), test_cmd, mutants_cmd,
+                                mutation_budget, r0["path"])
         checks["R0"] = r0_mod.combine([checks["R0"], part]) if "R0" in want else part
         raw += more
     entries = sorted(finalize(raw) + r3, key=lambda e: (e["file"], e["line"] == 0, e["line"], e["id"]))
@@ -190,17 +237,52 @@ def mutants_file(rv, mutants_cmd, budget, shard, mutant_timeout, r0=None):
         own = r0 is not None and mutants.shard_index(shard)[0] == 0
         rt_rv = rv._replace(adapter=_on_os(rv.adapter, r0["target_os"])) if own else None
         prepared = r0_runtime.prepare(rt_rv, "r3", cache, None, mutants_cmd, r0["fixtures"], r0["raw"]) if own else None
+        head_rt = _head_prepare(rt_rv, "r3", cache, None, mutants_cmd, r0) if own else None
         check, ents = mutation_tool.run(rv, mutants_cmd, budget, shard, mutant_timeout)
         checks = {"R3": check}
         if own:
             checks["R0"], more = r0_runtime.r3_part(rt_rv, mutants_cmd, budget, r0["fixtures"], r0["raw"], prepared,
                                                     r0["path"])
+            checks["R0"], more = _head_part(head_rt, (checks["R0"], more), "r3", None, None, mutants_cmd, budget,
+                                            r0["path"])
             stop = r0_mod.blocked(checks["R0"], checks)
             checks.update(stop)
             ents = r0_mod.mark(ents + finalize(more), stop)
         return checks, ents
     finally:
         cache.close()
+
+
+def _head_prepare(rt_rv, part, cache, test_cmd, mutants_cmd, r0):
+    """the head proof's runtime inputs (#136): (r0["head"], its Review or None, its prepared part or None), read before
+    any PR code runs as the base's part is; None when the PR changes neither the adapter file nor its fixtures. A PR
+    copy that does not read, or whose [parser] is not the base's, runs nothing."""
+    h = r0.get("head")
+    if h is None:
+        return None
+    if h.get("adapter") is None or h.get("held"):
+        return h, None, None
+    hrv = rt_rv._replace(adapter=_on_os(h["adapter"], r0["target_os"]))
+    return h, hrv, r0_runtime.prepare(hrv, part, cache, test_cmd, mutants_cmd, h["fixtures"], h["raw"])
+
+
+def _head_part(head_rt, base, part, runner, test_cmd, mutants_cmd, budget, path):
+    """(check, raw entries) of a runtime part proved on the base's copy (base) and, with head_rt, on the PR's copy,
+    joined by r0_mod.with_head as the static half's are."""
+    if head_rt is None:
+        return base
+    h, hrv, prepared = head_rt
+    if h.get("held"):
+        mine = ({"status": "unproven", "note": f"runtime half ({part}): not run: {h['held']}", "half": "runtime",
+                 "part": part, "cases": [], "held": h["held"]}, [])
+    elif hrv is None:
+        mine = ({"status": "fail", "note": f"runtime half ({part}): {h['error']}", "half": "runtime", "part": part,
+                 "cases": []}, [])
+    elif part == "r3":
+        mine = r0_runtime.r3_part(hrv, mutants_cmd, budget, h["fixtures"], h["raw"], prepared, path)
+    else:
+        mine = r0_runtime.run_part(hrv, runner, test_cmd, h["fixtures"], h["raw"], prepared, path)
+    return r0_mod.with_head(base, mine, h["sole"], path)
 
 
 def _on_os(adapter, target_os):

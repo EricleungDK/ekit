@@ -31,7 +31,8 @@ class ImportedBase(unittest.TestCase):
     def test_a_mixin_with_test_methods_on_an_imported_base_is_guarded(self):
         text = ("from checks import Mixin\n\n\nclass MoreChecks(Mixin):\n    def test_more(self):\n        pass\n\n\n"
                 "class Uses(MoreChecks):\n    def test_uses(self):\n        pass\n")
-        self.assertEqual(names(text), ["MoreChecks::test_more", "Uses::test_uses"])
+        # Uses runs the test_more it inherits too (#138)
+        self.assertEqual(names(text), ["MoreChecks::test_more", "Uses::test_uses", "Uses::test_more"])
 
     def test_a_plain_helper_class_with_no_test_methods_is_not_a_test_class(self):
         self.assertEqual(names("from _kit import Fixture\n\n\nclass Helper(Fixture):\n    def build(self):\n"
@@ -148,6 +149,59 @@ class HelperChains(unittest.TestCase):
         text = ("from base import BaseDB\n\n\nclass _Fake(BaseDB):\n    pass\n\n\nclass FakeDB(_Fake):\n"
                 "    def test_connection(self):\n        return True\n")
         self.assertEqual(names(text, "tests/conftest.py"), [])
+
+
+INHERITS = '''import unittest
+
+
+class Base(unittest.TestCase):
+    def test_a(self):
+        self.assertEqual(1, 1)
+
+
+class Sub(Base):
+    def setUp(self):
+        self.x = 2
+
+    def test_b(self):
+        self.assertEqual(self.x, 2)
+'''
+
+
+class Inherited(unittest.TestCase):
+    """#138: unittest and pytest run a test method a class inherits under that class too (`Sub::test_a`); the scanner
+    lists it there, so R0's census counts it, with its asserts (density) and its body (R1, R4)."""
+
+    def test_an_inherited_test_method_is_listed_under_the_class_that_runs_it(self):
+        self.assertEqual(sorted(names(INHERITS)), ["Base::test_a", "Sub::test_a", "Sub::test_b"])
+
+    def test_an_overridden_method_is_listed_once(self):
+        text = INHERITS + "\n    def test_a(self):\n        self.assertEqual(3, 3)\n"
+        self.assertEqual(sorted(names(text)), ["Base::test_a", "Sub::test_a", "Sub::test_b"])
+
+    def test_a_mixin_s_test_methods_run_in_the_test_class_that_mixes_it_in(self):
+        text = ("import unittest\n\n\nclass Checks:\n    def test_m(self):\n        self.assertTrue(self.ok)\n\n\n"
+                "class Uses(Checks, unittest.TestCase):\n    ok = True\n\n\nclass Deeper(Uses):\n    pass\n")
+        self.assertEqual(sorted(names(text)), ["Deeper::test_m", "Uses::test_m"])
+
+    def test_an_inherited_test_keeps_its_asserts_and_its_body(self):
+        asserts = [(a.fn, a.text) for a in PY.at("tests/test_x.py").assertions(INHERITS) if a.fn == "Sub::test_a"]
+        self.assertEqual(asserts, [("Sub::test_a", "self.assertEqual(1, 1)")])
+        bodies = PY.at("tests/test_x.py").test_bodies(INHERITS)
+        self.assertEqual(bodies["Sub::test_a"][1], bodies["Base::test_a"][1])
+
+    def test_a_skip_on_the_subclass_or_the_method_reaches_the_inherited_test(self):
+        for text in (INHERITS.replace("class Sub", "@unittest.skip('x')\nclass Sub"),
+                     INHERITS.replace("    def test_a", "    @unittest.skip('x')\n    def test_a")):
+            with self.subTest(text):
+                fns = {t.name: t.markers for t in PY.at("tests/test_x.py").test_fns(text)}
+                self.assertEqual(fns["Sub::test_a"], ["ignore"])
+
+    def test_removing_the_subclass_removes_the_test_it_ran(self):
+        got = OnlyInTestFiles.r2(self, {"tests/test_x.py": INHERITS},
+                                 {"tests/test_x.py": INHERITS.split("\n\nclass Sub")[0] + "\n"})
+        self.assertEqual(sorted((e["severity"], e["problem"]) for e in got),
+                         [("fail", "test fn `Sub::test_a` removed"), ("fail", "test fn `Sub::test_b` removed")])
 
 
 if __name__ == "__main__":

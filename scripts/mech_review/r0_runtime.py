@@ -61,6 +61,7 @@ JDK_LINE = re.compile(r"(?:java version|(?:launcher |daemon )?jvm)\s*:", re.I)  
 DENSITY = r0.LIMITS["assert-density"][1]
 CENSUS = r0.LIMITS["census"][1]
 SHOWN = 10  # misses named in a note or an entry, the rest counted
+OUTPUT_LINES, OUTPUT_CHARS, CMD_CHARS = 20, 2000, 300  # a failing control's output tail and command, capped (#139)
 ENGINE = os.path.dirname(os.path.abspath(__file__))
 
 # the built-ins' toolchain programs, as ekit names them (fixed argv, ekit's own): the run part's and R3's
@@ -657,11 +658,30 @@ def _control(adapter, rt, runner, use, name, tmp, proj):
         cwd = os.path.join(tmp, "build")
         shutil.copytree(proj, cwd, symlinks=True)
         _write_tree(cwd, rt.build)
-    verdict, first = red.run_named(runner, adapter, use, cwd, path, test)
+    seen = {}
+
+    def kept(argv, at):  # the run's command and output, for a control that reads wrong (#139)
+        rc, out = runner(argv, at)
+        seen.update(argv=argv, out=out)
+        return rc, out
+
+    verdict, first = red.run_named(kept, adapter, use, cwd, path, test)
     if verdict == "env":
         return _case(case, "control", "n/a", want, f"env: {first}")
-    return _case(case, "control", "pass" if verdict == want else "fail", want,
-                 f"{verdict}: {first}" if verdict != want else verdict)
+    if verdict == want:
+        return _case(case, "control", "pass", want, verdict)
+    got = _case(case, "control", "fail", want, f"{verdict}: {first}")
+    if seen:
+        got.update(cmd=shlex.join(seen["argv"])[:CMD_CHARS], output=_tail(seen["out"]))
+        # stderr is what the CI job log shows: the cause is read there, not only in the result file
+        print(f"mech-review: R0 control `{name}` read {verdict} (want {want}): `{got['cmd']}`\n{got['output']}",
+              file=sys.stderr)
+    return got
+
+
+def _tail(out):
+    """the end of a control's output: its last OUTPUT_LINES non-blank lines, at most OUTPUT_CHARS characters."""
+    return "\n".join([ln.rstrip() for ln in (out or "").splitlines() if ln.strip()][-OUTPUT_LINES:])[-OUTPUT_CHARS:]
 
 
 def _skip_idiom(rt, scan):
@@ -831,14 +851,45 @@ def sources(repo, base_ref, head_ref, stack, project_dir, adapter, adapter_path,
     adapter: the stack's adapter (a built-in's instance too); adapter_path: the file given with --adapter, else None
     (adapter.from_file: the repo's own adapter file; else a built-in, with ekit's fixtures). fixtures_dir: --fixtures."""
     fixtures = os.path.abspath(fixtures_dir) if fixtures_dir else None
+    head = None
     if adapter_path is not None:
         fixtures, raw, path = _file_sources(adapter_path, fixtures)
     elif getattr(adapter, "from_file", False):
         fixtures, raw, path = _repo_sources(repo, gitio.resolve(repo, base_ref), stack, project_dir, fixtures, keep)
+        if keep is not None and fixtures_dir is None:
+            head = _head_sources(repo, base_ref, head_ref, stack, path, keep)
     else:
         fixtures, raw, path = fixtures or r0.builtin_fixtures(stack), None, None
-    return {"fixtures": fixtures, "raw": raw, "path": path,
-            "target_os": plan_os(repo, base_ref, head_ref, stack, project_dir, adapter)}
+    out = {"fixtures": fixtures, "raw": raw, "path": path,
+           "target_os": plan_os(repo, base_ref, head_ref, stack, project_dir, adapter)}
+    if head is not None:
+        out["head"] = head
+    return out
+
+
+def _head_sources(repo, base_ref, head_ref, stack, path, keep):
+    """the PR's copy of the repo's adapter file for the head proof (#136), or None when the PR changes neither the file
+    nor its fixtures: {adapter, fixtures, raw, sole} (adapter None and `error` when it does not read or names another
+    stack; `held` when its [parser] is not the base's: its command never runs). sole: an adapter-fix PR."""
+    _, head, mb = gitio.merge_base(repo, base_ref, head_ref)
+    paths = r0.pr_paths(repo, mb, head)
+    if not r0.touches(paths, path):
+        return None
+    tmp = keep.enter_context(tempfile.TemporaryDirectory())
+    stack_plan.write_adapter(repo, head, path, tmp)
+    full = os.path.join(tmp, *path.split("/"))
+    out = {"adapter": None, "fixtures": r0.adapter_fixtures(full), "raw": r0._blob(repo, head, path),
+           "sole": r0.adapter_only(paths, path)}
+    if out["raw"] is None:
+        return dict(out, error=f"the PR deletes {path}")
+    try:
+        mine = adapter_file.loads(out["raw"], path)
+    except adapter_file.AdapterFileError as e:
+        return dict(out, error=f"the PR's copy does not read: {e}")
+    if mine.name != stack:
+        return dict(out, error=f"the PR's copy of {path} describes stack `{mine.name}`, not `{stack}`")
+    held = r0.head_parser_hold(repo, mb, mine, path, out["raw"])
+    return dict(out, adapter=mine, held=held) if held else dict(out, adapter=mine)
 
 
 def run_cmds(adapter, cmd, crate):
