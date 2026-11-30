@@ -1,5 +1,6 @@
 """R2 test-diff guard: path rules per change, then r2_file per source file (text in, entries out)."""
 import difflib
+import keyword
 import re
 from collections import Counter
 
@@ -216,7 +217,67 @@ def _renames(bfns, afns, bas, aas, before=None, after=None, breaks="lf"):
             renamed[nf.name] = rf
             changed.append((rf, nf))
         gone = [f for f in gone if f.name not in taken_old]
+    gone, near = _near_renames(gone, [f for f in afns if f.name not in by_name and f.name not in renamed], bas, aas)
+    for rf, nf in near:
+        renamed[nf.name] = rf
+        changed.append((rf, nf))
     return gone, renamed, changed
+
+
+RENAME_WORDS = 3  # words of the test's own name (its group left out) the two must share, at least (#138)
+GROUP_SEP = re.compile(r"::| > | / |\.")  # how the stacks join a test's group and its name (python, ts, adapter files)
+STRING = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`')
+NOT_A_SUBJECT = set(keyword.kwlist) | {"self", "this", "cls", "expect", "true", "false", "null", "undefined", "new",
+                                       "typeof", "await"}
+
+
+def _name_words(name):
+    """(group, Counter of the words of the test's own name): `RoundOne::test_no_case` -> ("RoundOne", test, no, case);
+    camelCase and digits split, lower-cased."""
+    parts = GROUP_SEP.split(name)
+    return "\0".join(parts[:-1]), Counter(w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", parts[-1]))
+
+
+def _subjects(asserts):
+    """the identifiers the asserts name, string literals, keywords and assert words (assert*, expect, toBe) left out"""
+    out = set()
+    for a in asserts:
+        for w in re.findall(r"[A-Za-z_$][\w$]*", STRING.sub("", a.text)):
+            if w not in NOT_A_SUBJECT and not w.lower().startswith("assert") and not re.match(r"to[A-Z]", w):
+                out.add(w)
+    return out
+
+
+def _near_renames(gone, new, bas, aas):
+    """(removed fns left, [(old fn, new fn)]): a short test renamed with its asserts changed (#138: #134's renames had
+    too few body lines for the body match). A removed fn with asserts and a new fn in the same group whose own names
+    share at least RENAME_WORDS words and two thirds of the longer name's words, with no fewer asserts, and whose asserts
+    name at least half the identifiers the old asserts named (one-to-one, most shared words first)."""
+    pairs = []
+    for rf in gone:
+        had = [a for a in bas if a.fn == rf.name]
+        subj = _subjects(had)
+        if not had or not subj:
+            continue
+        group, words = _name_words(rf.name)
+        for nf in new:
+            now = [a for a in aas if a.fn == nf.name]
+            ngroup, nwords = _name_words(nf.name)
+            shared = sum((words & nwords).values())
+            if ngroup != group or len(now) < len(had) or shared < RENAME_WORDS:
+                continue
+            if 3 * shared < 2 * max(sum(words.values()), sum(nwords.values())):
+                continue
+            if 2 * len(subj & _subjects(now)) >= len(subj):
+                pairs.append((-shared, rf.line, nf.line, rf, nf))
+    taken_old, taken_new, out = set(), set(), []
+    for _, _, _, rf, nf in sorted(pairs, key=lambda x: x[:3]):
+        if rf.name in taken_old or nf.name in taken_new:
+            continue
+        taken_old.add(rf.name)
+        taken_new.add(nf.name)
+        out.append((rf, nf))
+    return [f for f in gone if f.name not in taken_old], out
 
 
 def _renamed_changed(path, changed):
