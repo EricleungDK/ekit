@@ -82,7 +82,7 @@ def _timing_lines(env):
     if _num(t.get("wall_s")):
         parts.append(f"{_fmt(t['wall_s'])}s wall")
     if _num(t.get("listing_s")):  # #130: the shards' fixed cost (mutmut's listing and stats run), summed by merge
-        parts.append(f"{_fmt(t['listing_s'])}s in the shards' listing (stats run), summed")
+        parts.append(f"{_fmt(t['listing_s'])}s in the shards' listing, summed")
     detail = []
     if _num(t.get("mutant_build_s")):
         detail.append(f"build {_fmt(t['mutant_build_s'])}s")

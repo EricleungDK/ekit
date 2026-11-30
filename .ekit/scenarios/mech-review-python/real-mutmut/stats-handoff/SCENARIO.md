@@ -1,0 +1,12 @@
+# mech-review-python/real-mutmut/stats-handoff: a python shard given the baseline's mutmut stats skips its own stats run, its listing time at least halves, the verdicts stay the same, and the comment states the time
+
+- story: As a Python repo owner whose R3 shards each paid mutmut's full stats run, I pass the baseline's `--stats-out` dir to every shard as `--stats-in`: each shard's listing step gets at least twice as fast, its note says the stats came from the baseline, the findings are exactly what they were without the handoff, and the PR comment shows the shards' listing time.
+- covers: #130 130.1 (with `--stats-in` a shard runs no stats run: `checks.R3.timing.listing_s` at most half of the same shard's without it, per shard and summed by `merge`; the sticky comment's `R3 timing` line states that summed time); 130.2 (exit code, R3 status, tested count and entries the same with and without the handoff, per shard and merged, a MISSED verdict among them); the shards never write into the baseline's stats dir
+- steps:
+  1. Fresh venv in the temp dir with `pytest==9.2.0` and `mutmut==3.8.1` (the real-mutmut scenarios' wheel cache, no index), first on PATH.
+  2. Sample repo: `src/calc/core.py` (`add` well tested, `is_positive` tested with 5 only) and `src/calc/slow.py` whose test sleeps 4 s, so a stats run costs at least 4 s. Head changes `add` and `is_positive`.
+  3. `mech-review.py baseline --stack python --shards 4 --stats-out <dir>`: exit 0, `run` true; the dir holds `mutmut-stats.json` and `ekit-r3-stats-key.json` (head, project dir `.`, mutmut 3.8.1).
+  4. `mutants --shard k/2` for k = 0, 1, once with `--stats-in <dir>` and once without.
+  5. `merge --baseline --shards 2` over each set; `mech-comment.py` posts the with-handoff merge to the kit's fake GitHub.
+- expected: each shard's note with the handoff ends `; stats from the baseline (no stats run here)`, without it names no stats source; each shard's `listing_s` with the handoff is at most half of its value without (which is at least the 4 s test); exit codes, statuses, tested counts and entries equal with and without, the merge exit 1 on `is_positive`'s MISSED mutants either way; the merged `listing_s` is the shards' sum and at most half of the merged value without; the comment's `R3 timing` line reads `<merged listing_s>s in the shards' listing`; the stats dir and the checkout unchanged.
+- children: stale, r3-local, misuse

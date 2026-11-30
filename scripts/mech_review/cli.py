@@ -808,8 +808,10 @@ def main(argv):
     if args.stats_out is not None and (not args.stats_out or os.path.lexists(args.stats_out)
                                        and not os.path.isdir(args.stats_out)):
         parser.error(f"--stats-out: want a directory path (one that does not exist yet is made), not {args.stats_out!r}")
-    if args.stats_in is not None and not args.stats_in:
-        parser.error("--stats-in: want a directory path, not ''")
+    # a path that is not there (or a dangling link) is a missing artifact: the shard's note says so; a file is a mistake
+    if args.stats_in is not None and (not args.stats_in or os.path.exists(args.stats_in)
+                                      and not os.path.isdir(args.stats_in)):
+        parser.error(f"--stats-in: want a directory path (the baseline's --stats-out), not {args.stats_in!r}")
     if args.linked_issue and args.check not in ("r2", "all"):
         parser.error("--linked-issue applies to r2 and all (the subcommands that run R2)")
     if args.check == "merge":
