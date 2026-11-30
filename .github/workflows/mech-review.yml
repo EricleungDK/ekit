@@ -743,6 +743,7 @@ jobs:
           # estimate from the measured baseline (rust, python); ts: one per changed production file, at most 4 (#26, #64)
           args=(--repo "$GITHUB_WORKSPACE/caller" --base "$BASE_SHA" --head "$HEAD_SHA" --stack "$STACK"
                 --mutation-budget "$MUTATION_BUDGET" --max-mutants "$MAX_MUTANTS" --project-dir "$PROJECT_DIR" --shards 4)
+          if [ "$STACK" = "python" ]; then args+=(--stats-out "$GITHUB_WORKSPACE/ekit-r3-stats"); fi  # #130: mutmut's stats for the shards
           while IFS= read -r g; do
             if [ -n "$g" ]; then args+=(--test-paths "$g"); fi
           done <<< "$TEST_PATHS"
@@ -778,6 +779,14 @@ jobs:
         with:
           name: mech-review-baseline-json${{ matrix.key }}
           path: mech-review-baseline.json
+          if-no-files-found: ignore
+          overwrite: true
+      - name: upload R3 stats (python, #130)
+        if: always() && matrix.stack == 'python'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ekit-r3-stats${{ matrix.key }}
+          path: ekit-r3-stats
           if-no-files-found: ignore
           overwrite: true
 
@@ -974,6 +983,13 @@ jobs:
           path: ~/.cache/ekit-r0
           key: ${{ steps.r0fp.outputs.key }}
           restore-keys: ${{ steps.r0fp.outputs.key }}-pr
+      - name: fetch R3 stats (python, #130)
+        if: matrix.stack == 'python'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ekit-r3-stats${{ matrix.key }}
+          path: ekit-r3-stats
       - name: R3 mutation on the diff (shard)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -1001,6 +1017,7 @@ jobs:
           if [ -n "$MUTANT_TIMEOUT" ]; then args+=(--mutant-timeout "$MUTANT_TIMEOUT"); fi
           if [ "$STACK" = "ts" ]; then args+=(--mutants-cmd "$STRYKER_BIN"); fi
           if [ "$SHARD" = "0" ]; then args+=(--r0 "$HOME/.cache/ekit-r0"); fi  # R0's R3 control, shard 0 only (#21)
+          if [ "$STACK" = "python" ]; then args+=(--stats-in "$GITHUB_WORKSPACE/ekit-r3-stats"); fi  # #130: missing artifact -> own stats run, note says `missing`
           while IFS= read -r g; do
             if [ -n "$g" ]; then args+=(--test-paths "$g"); fi
           done <<< "$TEST_PATHS"
