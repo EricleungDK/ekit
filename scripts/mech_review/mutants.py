@@ -21,6 +21,7 @@ Verdict (per shard):
 """
 import ast
 import fnmatch
+import hashlib
 import itertools
 import json
 import math
@@ -39,7 +40,7 @@ from . import red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
-from .stack import ts_runner
+from .stack import PY_TEST_FILE, ts_runner
 
 DEFAULT_CMD = "cargo mutants"
 PROBE_TIMEOUT = 120  # seconds for `cargo mutants --version`
@@ -452,13 +453,15 @@ def missed_key(file, desc):
     return f"missed:{file}|{desc}"
 
 
-def unconfirmed_entry(file, line, desc):
-    """One mutant mutmut reports surviving whose whole-suite retry the budget did not reach or cut short (#79): a
-    confirm (a slow runner must not turn the gate red), named as a MISSED one is, with the id a MISSED one of the same
-    mutation has (missed_key), and the field UNCONFIRMED_FIELD."""
+def unconfirmed_entry(file, line, desc, why=None, targeted=False):
+    """One mutant mutmut reports surviving that no retry confirmed (#79): a confirm (a slow runner must not turn the
+    gate red), named as a MISSED one is, with the id a MISSED one of the same mutation has (missed_key), and the field
+    UNCONFIRMED_FIELD. why: the hint's words for the reason (#131; default: the budget ended before the whole suite
+    could try it); targeted: its targeted tests ran on it and passed."""
     e = entry("R3", file, line, missed_key(file, desc), "agent-fixable", "confirm",
               f"{UNCONFIRMED} {file}:{line}: {desc}",
-              "no test mutmut ran kills this mutant, and the budget ended before the whole suite could try it: treat "
+              "no test mutmut ran kills this mutant" + (", nor do its targeted tests" if targeted else "") +
+              f", and {why or 'the budget ended before the whole suite could try it'}: treat "
               f"it as MISSED. Add an assert that fails for this mutant: {desc}." + HOW,
               "treating an unconfirmed survivor as tested")
     e[UNCONFIRMED_FIELD] = True
@@ -1032,69 +1035,251 @@ SUITE_FACTOR, SUITE_FLOOR = 5, 30  # one suite run on a mutant may take 5x the c
 
 
 def suite_state():
-    """whole_suite's state before any retry: {caught, hung, passed, unreached}"""
-    return {"caught": 0, "hung": 0, "passed": set(), "unreached": []}
+    """the retry's state before any run: {caught, targeted, hung, passed, unreached, why}: caught by the whole suite,
+    caught by the targeted tests (#131), hung the whole suite, ran the whole suite and passed (names), not confirmed
+    (items), and for each of those {name: (reason, its words for the hint, whether a targeted retry ran on it)}"""
+    return {"caught": 0, "targeted": 0, "hung": 0, "passed": set(), "unreached": [], "why": {}}
 
 
-def whole_suite(runner, base, crate, project_dir, found, left):
+# why a survivor is unconfirmed (#131): what the note says after BUDGET_MARK, and the hint's words
+BEFORE_SUITE, BEFORE_TARGETED, BOUND, SKIPPED = "suite", "targeted", "bound", "skipped"
+WHY_NOTE = {BEFORE_SUITE: " before the whole-suite retry", BEFORE_TARGETED: " before the targeted retry",
+            BOUND: ": less than one whole-suite retry left"}
+WHY_HINT = {BEFORE_SUITE: "the budget ended before the whole suite could try it",
+            BEFORE_TARGETED: "the budget ended before its targeted retry"}
+
+# an import statement (#131): a `from x import (...)` over several lines, or one line (CRLF line ends, `#` comments
+# and backslash continuations are dealt with first); a docstring line that reads like one counts too
+IMPORT_STMT = re.compile(r"^[ \t]*(?:from[ \t]+[\w.]+[ \t]+import[ \t]*\([^)]*\)|(?:from|import)[ \t][^\n]*)", re.M)
+
+
+def names_module(text, stem):
+    """an import statement in text names the module by its stem as a whole word: `import calc`, `from pkg import
+    calc`, `from pkg.calc import x`, `from . import calc` (`calc_util` and `calculator` do not name `calc`). No stem
+    (a root __init__.py) names nothing."""
+    if not stem:
+        return False
+    word = re.compile(r"\b" + re.escape(stem) + r"\b")
+    text = re.sub(r"#[^\n]*", "", text.replace("\r\n", "\n")).replace("\\\n", " ")  # comments, continuations
+    return any(word.search(m.group(0)) for m in IMPORT_STMT.finditer(text))
+
+
+def module_stem(path):
+    """the name a test imports the module by: the file's stem, a package's dir name for its __init__.py ("" at the
+    root)"""
+    stem = posixpath.basename(path)[:-len(".py")]
+    return posixpath.basename(posixpath.dirname(path)) if stem == "__init__" else stem
+
+
+def targeted_tests(rv, wt, files):
+    """{changed production file: its targeted test sets, each a sorted tuple of paths relative to the crate dir} (#131).
+    The test files are the files at head under the project dir that the test paths hold and pytest collects by name
+    (test_*.py, *_test.py, tests.py). A module's sets, in this order: its own tests, the files whose name holds its
+    stem as a word between underscores (test_calc.py, test_calc_cli.py for calc.py) or with an import statement that
+    names it (names_module); then the test files the PR adds or changes that are not among them. A set that holds more
+    than half the test files is left out: its run costs about what the whole suite's does. wt: the worktree at head,
+    where the files are read."""
+    repo, mb, head, adapter, test_globs, project_dir = rv
+    tests = [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
+             if p and _under(p, project_dir) and adapter.classify(p, test_globs) == "test"
+             and PY_TEST_FILE.fullmatch(posixpath.basename(p))]
+    changed = {ch.new for ch in red.changes(repo, mb, head)} & set(tests)
+    texts = {}
+
+    def text(p):
+        if p not in texts:
+            texts[p] = _read(os.path.join(wt, p)) or ""
+        return texts[p]
+    out = {}
+    for f in files:
+        stem = module_stem(f)
+        own = {p for p in tests if stem and (f"_{stem}_" in "_" + posixpath.basename(p)[:-len(".py")] + "_"
+                                             or names_module(text(p), stem))}
+        sets = (own, changed - own)
+        out[f] = [tuple(sorted(_crate_path(project_dir, p) for p in g)) for g in sets if g and 2 * len(g) <= len(tests)]
+    return out
+
+
+def suite_seconds(crate):
+    """the whole suite's expected seconds: the sum of the test durations in mutmut's stats in the crate (its listing
+    step loads or writes them), or None when there are none or they do not read."""
+    try:
+        with open(os.path.join(crate, "mutants", STATS_FILE), encoding="utf-8") as f:
+            durations = json.load(f).get("duration_by_test")
+        got = [_secs(v) for v in durations.values()]
+    except (OSError, ValueError, AttributeError, OverflowError):
+        return None
+    if not got or None in got:
+        return None
+    total = sum(got)  # floats: finite durations can still sum past the largest one (#131 review R1)
+    return total if math.isfinite(total) else None
+
+
+def _clean_run(runner, cmd, crate, spare, n, hang=None):
+    """the run on the unmutated tree a retry is judged against, given spare seconds of budget (None: no limit) and at
+    most hang seconds: (status, its seconds). status: "ok", "cut" (the budget ended it: no retry is reached) or "red"
+    (not runnable here, failing without any mutant, or past hang: it can say nothing about one)."""
+    cut = hang is None or (spare is not None and spare <= hang)
+    t0 = time.monotonic()
+    rc, _ = runner(cmd, crate, spare if cut else hang)
+    took = time.monotonic() - t0
+    if rc == 0:
+        return "ok", took
+    print(f"mech-review: R3: {'whole suite' if cmd == SUITE else 'targeted tests'} not used for {n} missed mutant(s): "
+          f"`{' '.join(cmd)}` ends with {rc} on the unmutated tree", file=sys.stderr)
+    return ("cut" if rc == "timeout" and cut else "red"), took
+
+
+def _retry_one(runner, base, crate, project_dir, item, cmd, limit, spare, turn):
+    """`mutmut apply` writes the mutant into the worktree, cmd runs once (at most limit seconds, or what is left of the
+    budget), and the file is put back. Returns "unapplied", "caught", "passed", "hung" or "cut" (the budget cut it)."""
+    path = os.path.join(crate, _crate_path(project_dir, item[1]))
+    with open(path, "rb") as f:
+        original = f.read()
+    stamp = os.stat(path)
+    try:
+        arc, _ = runner(base + ["apply", item[0]], crate, PROBE_TIMEOUT)
+        with open(path, "rb") as f:
+            applied = arc == 0 and f.read() != original
+        if not applied:
+            return "unapplied"
+        # python trusts cached bytecode whose source time (whole seconds) and size match, and a test's child
+        # process writes that cache: each mutant's file gets a time of its own, so no run reads another's code
+        os.utime(path, (stamp.st_atime, int(stamp.st_mtime) + turn))
+        cut = spare is not None and spare < limit
+        rc = runner(cmd, crate, spare if cut else limit)[0]
+    finally:
+        with open(path, "wb") as f:
+            f.write(original)
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    if rc == "timeout":
+        return "cut" if cut else "hung"
+    return "caught" if isinstance(rc, int) and rc != 0 else "passed"
+
+
+def _spent(spare):
+    return spare is not None and spare <= 0
+
+
+def retry_survivors(runner, base, crate, project_dir, found, left, targets=None, order=None, suite_s=None):
     """mutmut credits a test with a mutant only when the test calls the function inside mutmut's own process, under
     the module name mutmut derives from the file path. A test that reaches the code another way (it starts the program,
     or imports the file under another name) is a real test all the same, and cargo-mutants and Stryker's command
-    runner count it. So each mutant still missed on a changed line gets one more try: `mutmut apply` writes it into
-    the worktree, the whole suite runs once, and a suite that fails has caught it. The file is put back each time.
+    runner count it. So each mutant still missed on a changed line gets more tries, each on the mutant written into the
+    worktree by `mutmut apply` (the file is put back after each), the survivors taken in risk order (order: the names
+    in risk order; a name not in it goes last, by its place in found), so no verdict depends on the order mutmut
+    lists them in (#131):
+    1. its targeted tests (targets: {repo file: test sets, crate-relative}): per set, one clean run (shared by the
+       mutants that have that set; stopped at the suite's expected seconds, suite_s, when known), then one run per
+       mutant; a failing run has caught it. A run that passes or takes over 5x its clean run proves nothing: the next
+       set, then the whole suite, tries the mutant.
+    2. the whole suite, for every mutant step 1 did not catch, after one clean run, which is not started when
+       suite_s is known and twice it does not fit the budget left (the clean run and one retry); a failing suite has
+       caught it. A retry starts only while the budget left holds one clean run's seconds (a passing retry costs
+       about that); a run over 5x the clean run (at least 30 s) is a hang, neither caught nor missed.
     found: [(name, repo file, line, desc, status)]; left(): seconds of budget left, or None.
-    Returns (still missed, {caught, hung, passed, unreached}): passed holds the names the whole suite ran against and
-    passed; unreached holds the items whose retry the budget did not reach or cut short: untested (#26), each an
-    unconfirmed survivor (#79)."""
+    Returns (still missed, state): state["passed"] holds the names the whole suite ran against and passed;
+    state["unreached"] the items no retry confirmed, untested (#26), each an unconfirmed survivor (#79), with
+    state["why"] saying why. Both lists keep found's order."""
     state = suite_state()
-    spare = left()
-    if spare is not None and spare <= 0:
-        state["unreached"] = list(found)
-        return [], state
-    t0 = time.monotonic()
-    rc, _ = runner(SUITE, crate, spare)
-    if rc != 0:  # not runnable here, or red without any mutant: it can say nothing about one
-        print(f"mech-review: R3: whole suite not used for {len(found)} missed mutant(s): `{' '.join(SUITE)}` "
-              f"ends with {rc} on the unmutated tree", file=sys.stderr)
-        if rc == "timeout":  # the budget ended the clean run: no retry was reached
-            state["unreached"] = list(found)
-            return [], state
-        return found, state
-    limit = max(SUITE_FLOOR, SUITE_FACTOR * (time.monotonic() - t0))
-    missed = []
-    for turn, item in enumerate(found, 1):
-        spare = left()
-        if spare is not None and spare <= 0:
-            state["unreached"].append(item)  # out of budget: the retry is not reached, so the mutant is untested
-            continue
-        path = os.path.join(crate, _crate_path(project_dir, item[1]))
-        with open(path, "rb") as f:
-            original = f.read()
-        stamp = os.stat(path)
-        try:
-            arc, _ = runner(base + ["apply", item[0]], crate, PROBE_TIMEOUT)
-            with open(path, "rb") as f:
-                applied = arc == 0 and f.read() != original
-            # python trusts cached bytecode whose source time (whole seconds) and size match, and a test's child
-            # process writes that cache: each mutant's file gets a time of its own, so no run reads another's code
-            os.utime(path, (stamp.st_atime, int(stamp.st_mtime) + turn))
-            cut = spare is not None and spare < limit
-            rc = runner(SUITE, crate, spare if cut else limit)[0] if applied else 0
-        finally:
-            with open(path, "wb") as f:
-                f.write(original)
-            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-        if rc == "timeout" and not cut:
-            state["hung"] += 1  # as mutmut and cargo-mutants treat a timeout: neither caught nor missed
-        elif rc == "timeout":
-            state["unreached"].append(item)  # the budget cut the retry short: untested
-        elif isinstance(rc, int) and rc != 0:
-            state["caught"] += 1
+    turns = itertools.count(1)
+    place = {item[0]: i for i, item in enumerate(found)}
+    rank = {n: i for i, n in enumerate(order or ())}
+    ranked = sorted(found, key=lambda it: (rank.get(it[0], len(rank)), place[it[0]]))
+    hang = None if suite_s is None else max(SUITE_FLOOR, suite_s)
+    tried = set()
+
+    def unreached(item, why, words):
+        state["unreached"].append(item)
+        state["why"][item[0]] = (why, words, item[0] in tried)
+
+    clean, rest, missed = {}, [], []
+    for item in ranked:
+        got = None
+        for tests in (targets or {}).get(item[1], ()):
+            spare = left()
+            if _spent(spare):
+                got = "cut"
+                break
+            if tests not in clean:
+                n = sum(1 for it in ranked if tests in (targets or {}).get(it[1], ()))
+                status, took = _clean_run(runner, SUITE + list(tests), crate, spare, n, hang)
+                clean[tests] = (status, max(SUITE_FLOOR, SUITE_FACTOR * took))
+                spare = left()
+            status, limit = clean[tests]
+            if status == "cut" or (status == "ok" and _spent(spare)):
+                got = "cut"
+                break
+            if status != "ok":
+                continue
+            got = _retry_one(runner, base, crate, project_dir, item, SUITE + list(tests), limit, spare, next(turns))
+            if got == "passed":
+                tried.add(item[0])  # a targeted run on it finished and passed: the hint may say so
+            if got in ("caught", "cut", "unapplied"):
+                break
+        if got == "caught":
+            state["targeted"] += 1
+        elif got == "cut":
+            unreached(item, BEFORE_TARGETED, WHY_HINT[BEFORE_TARGETED])
+        elif got == "unapplied":
+            missed.append(item)  # no run can try a mutant mutmut cannot write
         else:
-            missed.append(item)
-            if applied and rc == 0:
-                state["passed"].add(item[0])
-    return missed, state
+            rest.append(item)
+    if rest:
+        spare = left()
+        if _spent(spare):
+            for item in rest:
+                unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+            rest = []
+        elif suite_s is not None and spare is not None and 2 * suite_s > spare:
+            words = (f"whole suite's clean run skipped: expected {round(suite_s)} s, twice that does not fit the "
+                     f"{round(spare)} s left")
+            for item in rest:
+                unreached(item, SKIPPED + ": " + words, f"the {words.replace('clean run skipped', 'clean run was skipped')}")
+            rest = []
+        else:
+            status, took = _clean_run(runner, SUITE, crate, spare, len(rest))
+            if status == "cut":  # the budget ended the clean run: no retry was reached
+                for item in rest:
+                    unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+                rest = []
+            elif status == "red":
+                missed += rest
+                rest = []
+        limit = max(SUITE_FLOOR, SUITE_FACTOR * took) if rest else 0
+        for item in rest:
+            spare = left()
+            if _spent(spare):
+                unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+                continue
+            if spare is not None and spare < took:  # a passing retry costs about the clean run: it would not finish
+                unreached(item, BOUND, f"the budget left less than one whole-suite retry ({round(took)} s) for it")
+                continue
+            got = _retry_one(runner, base, crate, project_dir, item, SUITE, limit, spare, next(turns))
+            if got == "caught":
+                state["caught"] += 1
+            elif got == "hung":
+                state["hung"] += 1
+            elif got == "cut":
+                unreached(item, BEFORE_SUITE, WHY_HINT[BEFORE_SUITE])
+            else:
+                missed.append(item)
+                if got == "passed":
+                    state["passed"].add(item[0])
+    state["unreached"].sort(key=lambda it: place[it[0]])
+    return sorted(missed, key=lambda it: place[it[0]]), state
+
+
+def why_note(state):
+    """the note's words for the unconfirmed survivors (#79, #131): their count per reason, as many groups as reasons"""
+    counts = {}
+    for item in state["unreached"]:
+        why = state["why"].get(item[0], (BEFORE_SUITE,))[0]
+        counts[why] = counts.get(why, 0) + 1
+    rank = [BEFORE_SUITE, BEFORE_TARGETED, BOUND]  # a fixed order (#131 review N4); a skip's reason comes last
+    counts = dict(sorted(counts.items(), key=lambda kv: (rank.index(kv[0]) if kv[0] in rank else len(rank), kv[0])))
+    return "".join(f"; {_plural(n, 'unconfirmed survivor')} ({BUDGET_MARK}"
+                   f"{WHY_NOTE.get(why, ': ' + why.split(': ', 1)[-1])}): untested" for why, n in counts.items())
 
 
 MUTANT_DEF = re.compile(r"\s*(?:async\s+)?def\s+(x[^\s(]*__mutmut_(?:orig|\d+))\s*\(")
@@ -1447,9 +1632,10 @@ def _unmeasured(rv, shards, why):
     return p
 
 
-def _py_measure(rv, files, cmd, runner, wt, budget):
+def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     """(the suite's test seconds, mutants on changed lines) in the worktree wt at head, or why not (a str). files: the
-    changed production files under project-dir (repo-root paths)."""
+    changed production files under project-dir (repo-root paths). stats_out (#130): where the listing's stats go, with
+    their key, for the shards."""
     repo, mb, head, adapter, test_globs, project_dir = rv
     crate, bad = crate_check(rv, wt)
     if bad:
@@ -1459,8 +1645,8 @@ def _py_measure(rv, files, cmd, runner, wt, budget):
     # first the config: mutmut 3.8.1 reads it before any command, --version included
     if not _write_config(crate, paths, lambda sources: also_copy(repo, head, project_dir, sources)):
         return "the repo already configures mutmut ([tool.mutmut])"
-    rc, text = runner(base + ["--version"], crate, PROBE_TIMEOUT)
-    if rc != 0 or not text.startswith("mutmut, version"):
+    rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
+    if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
     test_s, why = _suite_seconds(runner, crate, budget)
     if why:
@@ -1470,6 +1656,8 @@ def _py_measure(rv, files, cmd, runner, wt, budget):
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
+    if stats_out is not None:
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out)
     rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
@@ -1480,6 +1668,178 @@ def _py_measure(rv, files, cmd, runner, wt, budget):
     return test_s, len(kept)
 
 
+# #130: mutmut 3.8.1 keeps its stats (which tests reach which function, each test's time) in mutants/mutmut-stats.json
+# and loads them there before its run (stats.py load_stats; __main__.py collect_or_load_stats): with the file there it
+# runs no stats run, only the tests the file does not know. The baseline step keeps its listing's file for the shards,
+# with a key of what it is valid for; a shard uses it only when the key is its own.
+STATS_FILE = "mutmut-stats.json"
+STATS_KEY = "ekit-r3-stats-key.json"
+STATS_FORMAT = 1
+STATS_STALE = (("head", "for another head"), ("project_dir", "for another project dir"),
+               ("mutmut", "for another mutmut version"), ("config", "for another mutmut config"),
+               ("python", "for another python environment"), ("environ", "for other test environment variables"))
+# what the python mutmut runs the tests in (in its own process: pytest.main) says about itself: its version and every
+# installed distribution, the test plugins included. The folder it runs in is dropped from its path first: an
+# egg-info the suite left there is the repo's, not the environment's
+PROBE_SCRIPT = ("import sys\nif sys.path and sys.path[0] in ('', '.'):\n    sys.path.pop(0)\n"
+                "from importlib import metadata\nprint(sys.version)\n"
+                "print('\\n'.join(sorted(f\"{d.metadata.get('Name')}=={d.version}\" for d in metadata.distributions())))")
+# the environment variables that change which tests run, or how, in that python
+ENV_VARS = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTHONHASHSEED", "PYTHONPATH")
+
+
+def env_probe(cmd):
+    """the probe's argv: the interpreter of the mutmut command when it is a script whose `#!` line names a python
+    (pip's entry-point scripts are), read as the kernel reads it (the first word, then the rest as at most one
+    argument; `env` with a bare python name too), else python3 on PATH: a command that does not split, is not found,
+    cannot be read, or whose `#!` names no python (a /bin/sh wrapper, `python -m mutmut`, uvx, pipx). Never raises."""
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        words = []
+    exe = shutil.which(words[0]) if words else None
+    line = ""
+    if exe:
+        try:
+            with open(exe, "rb") as f:
+                line = f.readline(512).decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            line = ""
+    parts = line[2:].strip().split(None, 1) if line.startswith("#!") else []
+    return (parts if _python_shebang(parts) else ["python3"]) + ["-c", PROBE_SCRIPT]
+
+
+def _python_shebang(parts):
+    """the `#!` words name a python: the interpreter itself, or `env` given one bare python name."""
+    if not parts:
+        return False
+    name = os.path.basename(parts[0])
+    if name == "env":
+        return len(parts) == 2 and os.path.basename(parts[1]).startswith("python") and len(parts[1].split()) == 1
+    return name.startswith("python")
+
+
+def stats_key(rv, crate, version, runner, cmd):
+    """what mutmut's stats in crate are valid for: the head commit, the project dir, mutmut's `--version` line, the
+    pyproject.toml the run reads (the [tool.mutmut] table R3 wrote, the repo's pytest options), mutmut's python
+    (env_probe's output, hashed; None when the probe fails, which no key matches) and ENV_VARS. Called once the table is
+    written, so the file is there."""
+    with open(os.path.join(crate, "pyproject.toml"), "rb") as f:
+        config = hashlib.sha256(f.read()).hexdigest()
+    rc, env = runner(env_probe(cmd), crate, PROBE_TIMEOUT)
+    python = hashlib.sha256(env.encode("utf-8", "surrogateescape")).hexdigest() if rc == 0 else None
+    return {"format": STATS_FORMAT, "head": rv.head, "project_dir": rv.project_dir, "mutmut": _first_line(version),
+            "config": config, "python": python, "environ": {v: os.environ.get(v) for v in ENV_VARS}}
+
+
+def clear_stats(out):
+    """an earlier run's stats in out are never handed on: the baseline removes them before it lists."""
+    for name in (STATS_FILE, STATS_KEY):
+        try:
+            os.remove(os.path.join(out, name))
+        except FileNotFoundError:
+            pass
+
+
+def save_stats(crate, key, out):
+    """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
+    early) or when the suite's python could not be probed."""
+    src = os.path.join(crate, "mutants", STATS_FILE)
+    if not os.path.isfile(src) or key["python"] is None:
+        return
+    os.makedirs(out, exist_ok=True)
+    shutil.copyfile(src, os.path.join(out, STATS_FILE))
+    with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
+        json.dump(key, f)
+
+
+def load_stats(src, crate, key):
+    """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate; else why not:
+    missing, unreadable, or for another head, project dir, mutmut version or config. Nothing is written then."""
+    try:
+        with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
+            theirs = json.load(f)
+        with open(os.path.join(src, STATS_FILE), "rb") as f:
+            data = f.read()
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
+    except (OSError, ValueError):
+        return "unreadable"
+    try:  # as mutmut reads it: UTF-8 text (no BOM, which its json.load refuses), and every number one it can use
+        doc = json.loads(data.decode("utf-8"), parse_constant=_no_constant, parse_float=_finite)
+    except ValueError:
+        return "unreadable"
+    if not isinstance(theirs, dict) or theirs.get("format") != STATS_FORMAT or not mutmut_loads(doc):
+        return "unreadable"
+    for field, why in STATS_STALE:
+        if key[field] is None or theirs.get(field) != key[field]:
+            return why
+    os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
+    with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
+        f.write(data)
+    return None
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} in mutmut's stats")
+
+
+def _finite(text):
+    x = float(text)
+    if not math.isfinite(x):  # 1e400 reads as Infinity
+        raise ValueError(f"{text} in mutmut's stats")
+    return x
+
+
+def _table(x, of):
+    return isinstance(x, dict) and all(isinstance(k, str) and of(v) for k, v in x.items())
+
+
+def _strs(x):
+    return isinstance(x, list) and all(isinstance(v, str) for v in x)
+
+
+def _seconds(x):
+    """a duration mutmut can compute with: a JSON integer is a python int, which may be too large for a float."""
+    try:
+        return _secs(x) is not None
+    except OverflowError:
+        return False
+
+
+# the keys mutmut 3.8.1's stats.load_stats pops, each with the shape it then uses: the first three it requires; any
+# key it does not pop fails its `assert not data`
+STATS_SHAPE = {"tests_by_mangled_function_name": lambda x: _table(x, _strs),
+               "duration_by_test": lambda x: _table(x, _seconds),
+               "stats_time": lambda x: x is None or _seconds(x),
+               "function_hashes": lambda x: _table(x, lambda v: isinstance(v, str)),
+               "function_dependencies": lambda x: _table(x, _strs),
+               "config_fingerprint": lambda x: _table(x, lambda v: isinstance(v, str)),
+               "watched_file_hashes": lambda x: _table(x, lambda v: isinstance(v, str)),
+               "git_commit": lambda x: x is None or isinstance(x, str)}
+STATS_REQUIRED = ("tests_by_mangled_function_name", "duration_by_test", "stats_time")
+
+
+# mutmut 3.8.1's defaults for its per-mutant CPU limit, ceil((the tests' seconds + constant) * multiplier * 2): R3's
+# [tool.mutmut] table sets neither, and a repo that configures mutmut gets no R3
+MUTMUT_TIMEOUT_CONSTANT, MUTMUT_TIMEOUT_MULTIPLIER = 1.0, 15.0
+
+
+def mutmut_loads(doc):
+    """True when mutmut 3.8.1's load_stats takes doc as it is: a table with its required keys, no key it does not
+    know, each of the shape it uses, and durations whose CPU limit it can compute (the sum of all of them, the most
+    one function's tests can add up to, stays finite in its formula). A file it would crash on is never handed over."""
+    return isinstance(doc, dict) and all(k in doc for k in STATS_REQUIRED) and \
+        all(k in STATS_SHAPE and STATS_SHAPE[k](v) for k, v in doc.items()) and \
+        math.isfinite((sum(float(v) for v in doc["duration_by_test"].values()) + MUTMUT_TIMEOUT_CONSTANT) * MUTMUT_TIMEOUT_MULTIPLIER * 2)
+
+
+def stats_note(why):
+    """the shard note's word on mutmut's stats (#130): handed over by the baseline, or its own run and why."""
+    return "; stats from the baseline (no stats run here)" if why is None else \
+        f"; own stats run: the baseline's stats are {why}"
+
+
 class Mutmut:
     """R3 for python: mutmut 3.8.1 on the changed production files, in the crate dir of a worktree at head. mutmut has no
     line filter and writes mutants for whole files, so it runs in two steps: list the mutants (LIST_ONLY), then run only
@@ -1488,7 +1848,7 @@ class Mutmut:
     in its output); the per-mutant timeout is mutmut's own (timeout_multiplier), so --mutant-timeout is not applied."""
     default_cmd = "mutmut"
 
-    def baseline(self, rv, cmd, budget_min, shards, runner=None, max_mutants=DEFAULT_MAX_MUTANTS):
+    def baseline(self, rv, cmd, budget_min, shards, runner=None, max_mutants=DEFAULT_MAX_MUTANTS, stats_out=None):
         """The baseline step (python, #64): the whole suite runs once at head (the session time in pytest's JUnit XML is
         the measured test time) and step 1 lists the mutants on changed lines; the shard count follows from their cost,
         as for rust, and no mutant on a changed line runs no shard. A baseline that measures nothing (no mutmut, a suite
@@ -1502,7 +1862,7 @@ class Mutmut:
         budget = None if budget_min is None else budget_min * 60
         t0 = time.monotonic()
         with red.worktree(repo, head) as wt:
-            got = _py_measure(rv, files, cmd, runner, wt, budget)
+            got = _py_measure(rv, files, cmd, runner, wt, budget, stats_out)
         if isinstance(got, str):
             return _unmeasured(rv, shards, got)
         test_s, mutants = got
@@ -1517,7 +1877,21 @@ class Mutmut:
         chk["timing"] = {"wall_s": round(time.monotonic() - t0, 2), "baseline_test_s": round(test_s, 2)}
         return _payload(True, count, mutants, None, chk, [])
 
-    def check(self, rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=DEFAULT_MAX_MUTANTS):
+    def check(self, rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=DEFAULT_MAX_MUTANTS, stats_in=None):
+        """stats_in (#130): the baseline's stats dir; used when its key is this run's, else mutmut runs its own stats
+        run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports the
+        seconds of its listing step (step 1, which holds mutmut's stats run when it has no stats handed over) as
+        timing.listing_s, on every result after that step ran. Step 2's own start (the clean run of the shard's
+        mutants' tests, mutmut's forced-fail check) is not in it."""
+        run = {}  # what step 1 said: the handoff's note, the listing's seconds
+        check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run)
+        if "note" in run:
+            check = dict(check, note=check["note"] + run["note"])
+        if "listing_s" in run:
+            check = dict(check, timing=dict(check.get("timing") or {}, listing_s=run["listing_s"]))
+        return check, ents
+
+    def _check(self, rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run):
         repo, mb, head, adapter, test_globs, project_dir = rv
         cmd = cmd or self.default_cmd
         # every shard lists the mutants of all changed files and runs its own share of the capped, risk-ordered list
@@ -1535,16 +1909,20 @@ class Mutmut:
                                  lambda sources: also_copy(repo, head, project_dir, sources)):
                 return _check("n/a", f"the repo already configures mutmut ([tool.mutmut]) in {project_dir} (env): "
                                      "R3 cannot set only_mutate; not overridden"), []
-            rc, text = runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT)
-            if rc != 0 or not text.startswith("mutmut, version"):
+            rc, version = runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT)
+            if rc != 0 or not version.startswith("mutmut, version"):
                 return _check("n/a", f"mutmut not installed (env): `{cmd}` not runnable; install mutmut 3.8.1 "
                                      "(python toolchain step) or set setup-command"), []
             t0 = time.monotonic()
+            if stats_in is not None:
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd)))
             base = shlex.split(cmd)
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
             rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
+            if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
+                run["listing_s"] = round(time.monotonic() - t0, 2)
             stop = _run_stopped(rc, text, (EARLY, NO_MATCH))
             if stop:
                 return stop
@@ -1636,13 +2014,14 @@ class Mutmut:
             if found and rc == "timeout":  # the budget ended mutmut's run: no whole-suite retry is reached
                 suite["unreached"], found = found, []
             elif found:
-                found, suite = whole_suite(runner, base, crate, project_dir, found,
-                                           lambda: None if budget is None else budget - (time.monotonic() - t0))
+                found, suite = retry_survivors(runner, base, crate, project_dir, found,
+                                               lambda: None if budget is None else budget - (time.monotonic() - t0),
+                                               targeted_tests(rv, wt, files), py_order([f[0] for f in found], ranks),
+                                               suite_seconds(crate))
                 wall = time.monotonic() - t0
             unconfirmed = suite["unreached"]  # #79: named one by one, out of the tested count as before (#26)
             tested -= len(unconfirmed)
-            waiting = (f"; {_plural(len(unconfirmed), 'unconfirmed survivor')} ({BUDGET_MARK} before the whole-suite "
-                       "retry): untested" if unconfirmed else "")
+            waiting = why_note(suite)
             ents = finalize([
                 entry("R3", file, line, missed_key(file, desc), "agent-fixable", "fail", f"MISSED mutant {file}:{line}: {desc}",
                       (f"add an assert that fails for this mutant: {desc}." if status == "survived" else
@@ -1651,7 +2030,8 @@ class Mutmut:
                        "no test reaches this line: add a test that calls it and asserts the result.") + HOW,
                       f"MISSED mutant `{desc}` in `{file}`")
                 for name, file, line, desc, status in found]
-                + [unconfirmed_entry(file, line, desc) for _, file, line, desc, _ in unconfirmed])
+                + [unconfirmed_entry(file, line, desc, *suite["why"].get(name, (None, None, False))[1:])
+                   for name, file, line, desc, _ in unconfirmed])
             if unlocated:
                 ents += finalize([entry("R3", "", 0, "unlocated", "agent-fixable", "confirm",
                                         f"R3 unlocated: {unlocated} missed mutant(s) could not be mapped to a line: not blocking",
@@ -1670,6 +2050,8 @@ class Mutmut:
             else:
                 note = (f"{shown} tested: {len(fails)} missed in the diff, {outside} missed outside the diff, "
                         f"{unlocated} unlocated, {caught} caught")
+                if suite["targeted"]:
+                    note += f"; {suite['targeted']} more caught by the targeted tests"
                 if suite["caught"]:
                     note += f"; {suite['caught']} more caught only by the whole suite"
                 if suite["hung"]:
@@ -2157,29 +2539,37 @@ def cannot_start(err):
         "names; the tool itself is installed", "a mutation check that did not run")])
 
 
-def baseline(rv, cmd=None, budget_min=None, shards=4, runner=None, max_mutants=DEFAULT_MAX_MUTANTS):
+def baseline(rv, cmd=None, budget_min=None, shards=4, runner=None, max_mutants=DEFAULT_MAX_MUTANTS, stats_out=None):
     """The baseline step for mb..head (#46): run the shards or not, how many, the per-mutant timeout derived from the
     measured baseline, and R3 when it ends the check (fail, n/a, or no mutant). Skipped without a production change.
-    Returns {run, count, mutants, timeout, check, entries}."""
+    stats_out (#130, python): the dir that gets mutmut's stats and their key for the shards (an earlier run's are
+    removed first). Returns {run, count, mutants, timeout, check, entries}."""
     tool = _built_in(rv)
+    if stats_out is not None:
+        os.makedirs(stats_out, exist_ok=True)
+        clear_stats(stats_out)
     if not red.prod_changes(rv):
         return _payload(False, 0, 0, None, _check("skipped", "no production file changed"), [])
     try:
-        return tool.baseline(rv, cmd, budget_min, shards, runner, max_mutants=max_mutants)
+        kw = {"stats_out": stats_out} if isinstance(tool, Mutmut) else {}  # the other tools keep no stats
+        return tool.baseline(rv, cmd, budget_min, shards, runner, max_mutants=max_mutants, **kw)
     except red.CannotStart as e:
         return _payload(False, 0, 0, None, *cannot_start(e))
 
 
-def run(rv, cmd=None, budget_min=None, shard=None, mutant_timeout=None, runner=None, max_mutants=DEFAULT_MAX_MUTANTS):
+def run(rv, cmd=None, budget_min=None, shard=None, mutant_timeout=None, runner=None, max_mutants=DEFAULT_MAX_MUTANTS,
+        stats_in=None):
     """R3 for mb..head. Returns (check, entries). Skipped without a production change; n/a without the tool.
     mutant_timeout None is auto (see CargoMutants). max_mutants: the cap per PR (#26). The stack's tool runs in the
-    crate dir of a worktree at head (the caller's checkout does not move)."""
+    crate dir of a worktree at head (the caller's checkout does not move). stats_in (#130, python): the baseline's
+    stats dir (Mutmut.check); the other tools run no stats step and ignore it."""
     runner = runner or default_runner()
     tool = _built_in(rv)
     if not red.prod_changes(rv):
         return _check("skipped", "no production file changed"), []
     try:
-        check, ents = tool.check(rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=max_mutants)
+        kw = {"stats_in": stats_in} if isinstance(tool, Mutmut) else {}
+        check, ents = tool.check(rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=max_mutants, **kw)
     except red.CannotStart as e:
         return cannot_start(e)
     if check["status"] == "partial":
