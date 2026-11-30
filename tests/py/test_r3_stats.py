@@ -579,7 +579,8 @@ class TestMergedListingTime(Handoff):
     def test_the_merge_sums_each_shards_listing_time(self):
         merged = self.merge(self.shards("--stats-in", self.stats))
         self.assertEqual(merged["checks"]["R3"]["timing"]["listing_s"], 2 * LIST_S)
-        self.assertIn(", 12s in the shards' listing (stats run), summed", self.timing_line(merged))
+        self.assertIn(", 12s in the shards' listing, summed", self.timing_line(merged))
+        self.assertNotIn("stats run", self.timing_line(merged))  # every shard used the baseline's stats
 
     def test_shards_without_the_handoff_sum_their_stats_runs(self):
         merged = self.merge(self.shards())
