@@ -10,8 +10,10 @@ of the wrong type, a key left over), and otherwise first runs the whole suite (S
 the file in the shape mutmut writes. The repo is DiffOfSub's (its diff changes `sub`: SUB1 and SUB2)."""
 import hashlib
 import json
+import math
 import os
 import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -42,6 +44,8 @@ def mutmut_loads(data):
     for k, v in data.pop("tests_by_mangled_function_name").items():
         set(v)
     durations, stats_time = data.pop("duration_by_test"), data.pop("stats_time")
+    for v in durations.values():
+        math.ceil(v)  # its per-mutant CPU limit: OverflowError on Infinity, ValueError on NaN
     for k in ("function_hashes", "config_fingerprint", "watched_file_hashes", "git_commit"):
         data.pop(k, None)
     for k, v in data.pop("function_dependencies", {}).items():
@@ -54,19 +58,21 @@ class StatsMutmut(Timed):
     """Timed, keeping mutmut's stats file: a `run` with no readable mutants/mutmut-stats.json first runs the stats
     (stats_runs counts them) and saves the file; the baseline's suite run writes its JUnit time."""
 
-    def __init__(self, statuses, version="mutmut, version 3.8.1", mark="shard", env=ENV, **kw):
+    def __init__(self, statuses, version="mutmut, version 3.8.1", mark="shard", env=ENV, env_rc=0, **kw):
         super().__init__(statuses, Clock(), {"list": LIST_S, "run": 1, "suite": 1}, **kw)
-        self.version, self.mark, self.env, self.stats_runs, self.loaded = version, mark, env, 0, []
+        self.version, self.mark, self.env, self.env_rc, self.stats_runs, self.loaded = version, mark, env, env_rc, 0, []
+        self.probes = []
 
     def stats_file(self, cwd):
         return os.path.join(cwd, "mutants", "mutmut-stats.json")
 
     def load(self, cwd):
-        """True: loaded; False: no file (or not JSON); an exception: mutmut's own crash on the file"""
+        """True: loaded; False: no file, or not JSON (a BOM too: mutmut reads it as UTF-8 text); an exception:
+        mutmut's own crash on the file (one that is not UTF-8 among them)"""
         try:
-            with open(self.stats_file(cwd)) as f:
+            with open(self.stats_file(cwd), encoding="utf-8") as f:
                 data = json.load(f)
-        except (OSError, ValueError):
+        except (OSError, json.JSONDecodeError):
             return False
         mark = data.get("git_commit") if isinstance(data, dict) else None
         mutmut_loads(data)
@@ -76,8 +82,9 @@ class StatsMutmut(Timed):
     def __call__(self, argv, cwd, timeout):
         if argv[1:] == ["--version"]:
             return 0, self.version
-        if argv[:2] == ["python3", "-c"]:  # the engine's probe of the suite's python
-            return 0, self.env
+        if "-c" in argv:  # the engine's probe of the python mutmut runs the tests in
+            self.probes.append(argv[:argv.index("-c")])
+            return self.env_rc, self.env
         if argv[0] == "python3" and argv[-1].startswith("--junit-xml="):  # the baseline's suite run
             with open(argv[-1].split("=", 1)[1], "w") as f:
                 f.write('<testsuites><testsuite time="1.0"/></testsuites>')
@@ -141,7 +148,8 @@ class TestShardUsesTheBaselinesStats(Handoff):
         head = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout
         config = key.pop("config")
         self.assertEqual(key, {"format": 1, "head": head.strip(), "project_dir": ".", "mutmut": "mutmut, version 3.8.1",
-                               "python": hashlib.sha256(ENV.encode()).hexdigest(), "pytest_addopts": ""})
+                               "python": hashlib.sha256(ENV.encode()).hexdigest(),
+                               "environ": {v: None for v in mutants.ENV_VARS}})
         self.assertRegex(config, r"^[0-9a-f]{64}$")  # sha256 of the worktree's pyproject.toml, the [tool.mutmut] table in it
         with open(os.path.join(self.stats, mutants.STATS_FILE)) as f:
             self.assertEqual(json.load(f), mutmut_stats("shard"))  # the file the baseline's mutmut wrote, as it wrote it
@@ -181,7 +189,10 @@ class TestFlags(Handoff):
         afile = os.path.join(os.path.dirname(self.stats), "a-file")
         with open(afile, "w") as f:
             f.write("x")
+        dangling = os.path.join(os.path.dirname(self.stats), "dangling")
+        os.symlink(os.path.join(os.path.dirname(self.stats), "nowhere"), dangling)
         for argv, said in ((["baseline", "--stats-out", ""], "--stats-out: want a directory path"),
+                           (["baseline", "--stats-out", dangling], "--stats-out: want a directory path"),
                            (["baseline", "--stats-out", afile], "--stats-out: want a directory path"),
                            (["mutants", "--stats-in", ""], "--stats-in: want a directory path")):
             r = _kit.run_cli(argv + ["--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python"])
@@ -270,10 +281,79 @@ class TestShardFallsBack(Handoff):
         self.baseline()
         self.fallback("for another python environment", StatsMutmut(STATUSES, env=ENV.replace("9.2.0", "9.1.1")))
 
-    def test_stats_under_other_pytest_addopts_are_stale(self):
+    def test_stats_under_other_test_environment_variables_are_stale(self):
         self.baseline()
-        with mock.patch.dict(os.environ, {"PYTEST_ADDOPTS": "-p no:xdist"}):
-            self.fallback("for other PYTEST_ADDOPTS")
+        for var, value in (("PYTEST_ADDOPTS", "-p no:xdist"), ("PYTEST_PLUGINS", "myplugin"),
+                           ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"), ("PYTHONHASHSEED", "0"), ("PYTHONPATH", "lib")):
+            with self.subTest(var=var), mock.patch.dict(os.environ, {var: value}):
+                self.fallback("for other test environment variables")
+
+    def test_stats_in_a_bad_encoding_or_with_non_finite_numbers_are_unreadable(self):
+        # mutmut 3.8.1 reads its file as UTF-8 text: UTF-16 crashes it, a BOM makes it run its own stats silently;
+        # Infinity or NaN in a duration passes json and crashes its per-mutant CPU limit (math.ceil)
+        good = json.dumps(mutmut_stats("baseline"))
+        raws = [good.encode("utf-16"), b"\xef\xbb\xbf" + good.encode(),
+                json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": float("inf")})).encode(),
+                json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": float("nan")})).encode(),
+                json.dumps(dict(mutmut_stats("baseline"), stats_time=float("-inf"))).encode(),
+                good.replace('"stats_time": 0.5', '"stats_time": 1e400').encode()]
+        for raw in raws:
+            with self.subTest(raw=raw[:40]):
+                self.baseline()
+                with open(os.path.join(self.stats, mutants.STATS_FILE), "wb") as f:
+                    f.write(raw)
+                self.fallback("unreadable")
+
+    def test_a_list_or_a_string_that_names_the_required_keys_is_unreadable(self):
+        names = ["tests_by_mangled_function_name", "duration_by_test", "stats_time"]
+        for doc in (names, " ".join(names)):
+            with self.subTest(doc=doc):
+                self.baseline()
+                with open(os.path.join(self.stats, mutants.STATS_FILE), "w") as f:
+                    json.dump(doc, f)
+                self.fallback("unreadable")
+
+    def test_a_null_git_commit_is_what_mutmut_writes_without_git(self):
+        self.baseline()
+        with open(os.path.join(self.stats, mutants.STATS_FILE), "w") as f:
+            json.dump(mutmut_stats(None), f)
+        fake = StatsMutmut(STATUSES)
+        self.shard(fake, "--stats-in", self.stats)
+        self.assertEqual(fake.stats_runs, 0)
+
+    def test_a_baseline_that_cannot_probe_its_python_hands_over_none(self):
+        self.baseline_cli(StatsMutmut(STATUSES, mark="baseline", env_rc=1))
+        self.assertEqual(sorted(os.listdir(self.stats)), [])
+
+    def test_a_shard_that_cannot_probe_its_python_runs_its_own_stats(self):
+        # the same failed probe on both sides: an unknown python matches nothing, not even another unknown one
+        self.baseline()
+        self.edit_key(python=None)
+        self.fallback("for another python environment", StatsMutmut(STATUSES, env_rc=1))
+
+    def test_the_probe_asks_the_python_of_the_mutmut_script(self):
+        side = os.path.dirname(self.stats)
+        script = os.path.join(side, "mutmut")
+        with open(script, "w") as f:
+            f.write("#!/opt/venv/bin/python3.12 -I\nimport mutmut\n")
+        os.chmod(script, 0o755)
+        base = StatsMutmut(STATUSES)
+        self.baseline_cli(base, "--mutants-cmd", script)
+        fake = StatsMutmut(STATUSES)
+        self.shard(fake, "--stats-in", self.stats, "--mutants-cmd", script)
+        self.assertEqual((base.probes, fake.probes), ([["/opt/venv/bin/python3.12", "-I"]],) * 2)
+        self.assertEqual(fake.stats_runs, 0)
+
+    def test_a_mutmut_that_is_no_python_script_is_probed_through_python3(self):
+        side = os.path.dirname(self.stats)
+        binary = os.path.join(side, "mutmut-bin")
+        with open(binary, "wb") as f:
+            f.write(b"\x7fELF\x02\x01")
+        for cmd in (binary, os.path.join(side, "not-there")):
+            with self.subTest(cmd=cmd):
+                base = StatsMutmut(STATUSES)
+                self.baseline_cli(base, "--mutants-cmd", cmd)
+                self.assertEqual(base.probes, [["python3"]])
 
     def test_a_baseline_whose_listing_kept_no_stats_hands_over_none(self):
         self.baseline_cli(StatsMutmut(STATUSES, mark="baseline", fail_run=1))  # the listing fails: no stats file
@@ -351,6 +431,27 @@ class TestShardFallsBack(Handoff):
         own = self.shard(StatsMutmut(STATUSES))
         stale = self.fallback("for another mutmut version", StatsMutmut(STATUSES, version="mutmut, version 3.9.0"))
         self.assertEqual([e["id"] for e in stale["entries"]], [e["id"] for e in own["entries"]])
+
+
+class TestEnvProbe(unittest.TestCase):
+    """the probe itself, run by this python: what it prints names the interpreter and its distributions, never the
+    folder it runs in (the baseline probes after its suite run, which may leave an egg-info there)"""
+
+    def probe(self, cwd):
+        argv = [sys.executable] + mutants.env_probe("no-such-mutmut-command")[1:]
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_an_egg_info_in_the_folder_does_not_change_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            before = self.probe(d)
+            os.mkdir(os.path.join(d, "calc.egg-info"))
+            with open(os.path.join(d, "calc.egg-info", "PKG-INFO"), "w") as f:
+                f.write("Metadata-Version: 2.1\nName: calc-under-test\nVersion: 9.9.9\n")
+            self.assertEqual(self.probe(d), before)
+            self.assertNotIn("calc-under-test", before)
+        self.assertTrue(before.startswith(sys.version + "\n"), before[:80])
 
 
 class TestMergedListingTime(Handoff):

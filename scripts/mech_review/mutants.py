@@ -1473,7 +1473,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, version, runner), stats_out)
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out)
     rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
@@ -1493,24 +1493,46 @@ STATS_KEY = "ekit-r3-stats-key.json"
 STATS_FORMAT = 1
 STATS_STALE = (("head", "for another head"), ("project_dir", "for another project dir"),
                ("mutmut", "for another mutmut version"), ("config", "for another mutmut config"),
-               ("python", "for another python environment"), ("pytest_addopts", "for other PYTEST_ADDOPTS"))
-# the suite's python (the python3 on PATH, the venv that holds mutmut in CI and r3-local): its version and every
-# installed distribution, the test plugins included
-ENV_PROBE = ["python3", "-c", "import sys\nfrom importlib import metadata\nprint(sys.version)\n"
-             "print('\\n'.join(sorted(f\"{d.metadata.get('Name')}=={d.version}\" for d in metadata.distributions())))"]
+               ("python", "for another python environment"), ("environ", "for other test environment variables"))
+# what the python mutmut runs the tests in (in its own process: pytest.main) says about itself: its version and every
+# installed distribution, the test plugins included. The folder it runs in is dropped from its path first: an
+# egg-info the suite left there is the repo's, not the environment's
+PROBE_SCRIPT = ("import sys\nif sys.path and sys.path[0] in ('', '.'):\n    sys.path.pop(0)\n"
+                "from importlib import metadata\nprint(sys.version)\n"
+                "print('\\n'.join(sorted(f\"{d.metadata.get('Name')}=={d.version}\" for d in metadata.distributions())))")
+# the environment variables that change which tests run, or how, in that python
+ENV_VARS = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTHONHASHSEED", "PYTHONPATH")
 
 
-def stats_key(rv, crate, version, runner):
+def env_probe(cmd):
+    """the probe's argv: the interpreter of the mutmut command when it is a script whose `#!` line names a python
+    (pip's entry-point scripts are), else python3 on PATH (in CI and r3-local the venv that holds mutmut)."""
+    words = shlex.split(cmd)
+    exe = shutil.which(words[0]) if words else None
+    line = ""
+    if exe:
+        try:
+            with open(exe, "rb") as f:
+                line = f.readline(512).decode("utf-8", "replace").strip()
+        except OSError:
+            pass
+    interp = shlex.split(line[2:]) if line.startswith("#!") else []
+    if not any("python" in os.path.basename(w) for w in interp):  # `#!/usr/bin/env python3` names it second
+        interp = ["python3"]
+    return interp + ["-c", PROBE_SCRIPT]
+
+
+def stats_key(rv, crate, version, runner, cmd):
     """what mutmut's stats in crate are valid for: the head commit, the project dir, mutmut's `--version` line, the
-    pyproject.toml the run reads (the [tool.mutmut] table R3 wrote, the repo's pytest options), the suite's python
-    (ENV_PROBE's output, hashed; None when the probe fails, which no key matches) and PYTEST_ADDOPTS. Called once the
-    table is written, so the file is there."""
+    pyproject.toml the run reads (the [tool.mutmut] table R3 wrote, the repo's pytest options), mutmut's python
+    (env_probe's output, hashed; None when the probe fails, which no key matches) and ENV_VARS. Called once the table is
+    written, so the file is there."""
     with open(os.path.join(crate, "pyproject.toml"), "rb") as f:
         config = hashlib.sha256(f.read()).hexdigest()
-    rc, env = runner(ENV_PROBE, crate, PROBE_TIMEOUT)
+    rc, env = runner(env_probe(cmd), crate, PROBE_TIMEOUT)
     python = hashlib.sha256(env.encode("utf-8", "surrogateescape")).hexdigest() if rc == 0 else None
     return {"format": STATS_FORMAT, "head": rv.head, "project_dir": rv.project_dir, "mutmut": _first_line(version),
-            "config": config, "python": python, "pytest_addopts": os.environ.get("PYTEST_ADDOPTS", "")}
+            "config": config, "python": python, "environ": {v: os.environ.get(v) for v in ENV_VARS}}
 
 
 def clear_stats(out):
@@ -1546,8 +1568,8 @@ def load_stats(src, crate, key):
         return "missing"
     except (OSError, ValueError):
         return "unreadable"
-    try:
-        doc = json.loads(data)
+    try:  # as mutmut reads it: UTF-8 text (no BOM, which its json.load refuses), and every number one it can use
+        doc = json.loads(data.decode("utf-8"), parse_constant=_no_constant, parse_float=_finite)
     except ValueError:
         return "unreadable"
     if not isinstance(theirs, dict) or theirs.get("format") != STATS_FORMAT or not mutmut_loads(doc):
@@ -1559,6 +1581,17 @@ def load_stats(src, crate, key):
     with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
         f.write(data)
     return None
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} in mutmut's stats")
+
+
+def _finite(text):
+    x = float(text)
+    if not math.isfinite(x):  # 1e400 reads as Infinity
+        raise ValueError(f"{text} in mutmut's stats")
+    return x
 
 
 def _table(x, of):
@@ -1674,7 +1707,7 @@ class Mutmut:
                                      "(python toolchain step) or set setup-command"), []
             t0 = time.monotonic()
             if stats_in is not None:
-                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner)))
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd)))
             base = shlex.split(cmd)
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
