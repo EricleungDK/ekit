@@ -320,6 +320,11 @@ def _markers(adapter, path, afns, bfns, renamed):
                              adapter.ignored_text(f.name),
                              "make it pass or fix the code it covers; do not mark it ignored",
                              "#[ignore] / skip / xfail / only on a test"))
+        if "platform" in f.markers and not (prev and {"platform", "ignore"} & set(prev.markers)):
+            out.append(entry("R2", path, f.line, f"platform:{f.name}", "agent-fixable", "confirm",
+                             f"test `{f.name}` skipped on some operating systems (a platform condition with a reason)",
+                             "confirm the test cannot run on the others, the reason says why, and CI runs it where it can",
+                             "skipping a test on an OS where it fails instead of fixing it"))
         if "only" in f.markers and not (prev and "only" in prev.markers):
             out.append(entry("R2", path, f.line, f"only:{f.name}", "agent-fixable", "fail",
                              f"test `{f.name}` marked only: the other tests do not run",

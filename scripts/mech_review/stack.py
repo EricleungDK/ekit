@@ -4,7 +4,8 @@ Adapter interface:
   classify(path, test_globs) -> "test" | "prod" | None (None: not a source file of this stack)
   holds_tests(path, test_globs) -> bool: a file at this path can hold tests. False: the checks read no test fn and no
       assertion in it (python: a file outside the test paths that is not named like a test file). Default True
-  test_fns(text) -> [TestFn(name, line, markers, body)]   markers: "ignore" (skip-like), "should_panic";
+  test_fns(text) -> [TestFn(name, line, markers, body)]   markers: "ignore" (skip-like), "should_panic", "platform"
+      (python: skipped only by a condition on the OS, with a reason, #138; never with "ignore");
       name: fn name qualified by its enclosing mods (`m1::works`); top-level fns are bare;
       body: (first, last) 1-based lines of the test's body, after its signature, or None (R2's rename match, #41)
   assertions(text) -> [Assertion(line, fn, scope, kind, left, right, text)]  fn: enclosing test fn name or None;
@@ -533,8 +534,65 @@ def _last(node):
     return None
 
 
-def _skip_decorated(decorators):
-    return any(_last(d.func if isinstance(d, ast.Call) else d) in PY_SKIP for d in decorators)
+PY_PLATFORM = {"os.name", "sys.platform", "platform.system()"}  # what a platform condition may read (#138)
+PY_STR_METHODS = {"startswith", "endswith", "lower", "upper", "casefold"}
+
+
+def _dotted(node):
+    """`a.b.c` of a dotted name, with `()` for a call with no arguments (`platform.system()`); None for anything else."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return head and head + "." + node.attr
+    if isinstance(node, ast.Call) and not node.args and not node.keywords:
+        head = _dotted(node.func)
+        return head and head + "()"
+    return None
+
+
+def _platform_only(node):
+    """the number of OS reads in a condition made only of them (PY_PLATFORM, a string method on one), string constants,
+    comparisons and not/and/or; None when it reads anything else (an env var, a version, True)."""
+    if isinstance(node, ast.Constant):
+        return 0 if isinstance(node.value, str) else None
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        parts = [_platform_only(e) for e in node.elts]
+    elif _dotted(node) in PY_PLATFORM:
+        return 1
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PY_STR_METHODS \
+            and not node.keywords:
+        parts = [_platform_only(node.func.value)] + [_platform_only(a) for a in node.args]
+        if not parts[0]:  # the method is called on an OS read, not on a constant
+            return None
+    elif isinstance(node, ast.Compare):
+        parts = [_platform_only(node.left)] + [_platform_only(c) for c in node.comparators]
+    elif isinstance(node, ast.BoolOp):
+        parts = [_platform_only(v) for v in node.values]
+    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        parts = [_platform_only(node.operand)]
+    else:
+        return None
+    return None if None in parts else sum(parts)
+
+
+def _platform_skip(d):
+    """a `skipIf` / `skipUnless` / `pytest.mark.skipif` whose condition reads only the OS and that gives a non-empty
+    reason: a platform-only test (#138), which R2 reads as a `confirm`, not as a skip's `fail`."""
+    if not isinstance(d, ast.Call) or _last(d.func) not in ("skipIf", "skipUnless", "skipif") or not d.args:
+        return False
+    reason = next((k.value for k in d.keywords if k.arg == "reason"), d.args[1] if len(d.args) > 1 else None)
+    if not (isinstance(reason, ast.Constant) and isinstance(reason.value, str) and reason.value.strip()):
+        return False
+    return len(d.args) <= 2 and bool(_platform_only(d.args[0]))
+
+
+def _skip_kind(decorators):
+    """"ignore" when a decorator skips the test (an unconditional or any other skip wins), "platform" when each skip
+    decorator is a platform condition with a reason, else None."""
+    kinds = {"platform" if _platform_skip(d) else "ignore" for d in decorators
+             if _last(d.func if isinstance(d, ast.Call) else d) in PY_SKIP}
+    return "ignore" if "ignore" in kinds else kinds.pop() if kinds else None
 
 
 def _body_skips(fn):
@@ -588,7 +646,7 @@ class _Scan(ast.NodeVisitor):
         if tc:
             self.known.add(node.name)
         self.defined.add(node.name)
-        self.scope.append(("class", node.name, tc or node.name.startswith("Test"), _skip_decorated(node.decorator_list), None))
+        self.scope.append(("class", node.name, tc or node.name.startswith("Test"), _skip_kind(node.decorator_list), None))
         for stmt in node.body:
             self.visit(stmt)
         self.scope.pop()
@@ -615,9 +673,9 @@ class _Scan(ast.NodeVisitor):
             is_test = node.name.startswith("test") and parent[2]
         else:
             is_test = False
-        skipped = any(e[0] == "class" and e[3] for e in self.scope) or _skip_decorated(node.decorator_list)
+        skips = {e[3] for e in self.scope if e[0] == "class" and e[3]} | {_skip_kind(node.decorator_list)} - {None}
         if is_test:
-            markers = ["ignore"] if skipped or _body_skips(node) else []
+            markers = ["ignore"] if "ignore" in skips or _body_skips(node) else ["platform"] if skips else []
             self.tests.append(TestFn(qname, node.lineno, markers, (node.body[0].lineno, node.end_lineno)))
             self.bodies[qname] = (node.lineno, _ws(ast.unparse(node)))
         self.scope.append(("fn", node.name, is_test, qname, None))
