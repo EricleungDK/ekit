@@ -774,7 +774,7 @@ def editing(repo, mb, head, adapter_paths=()):
     mech-review.yml. Without tomllib (python < 3.11) a changed plan or adapter file is the entry: never passed silently."""
     items, files, why = [], [], []
 
-    def add(new, path, reason="an editing rule fired"):
+    def add(new, path, reason):  # reason: what the R0 check's note names (#139)
         items.extend(new)
         if new:
             files.append(path)

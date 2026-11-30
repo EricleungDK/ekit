@@ -110,6 +110,30 @@ class EditingRuleNote(unittest.TestCase):
                          "a target OS changed; a limit loosened")
 
 
+class EditingRuleReasonsOfAnAdapterPath(unittest.TestCase):
+    """the adapter file `r0 --adapter` names, compared as is: each rule's reason, as the note gets it."""
+
+    def reasons(self, base, head):
+        from scripts.mech_review import r0 as r0_mod
+        repo = Repo(self)
+        mb, h = repo.commit({AD: base}), repo.commit({AD: head})
+        [e] = r0_mod.editing(repo.path, mb, h, [AD])
+        return r0_mod.reasons(e), e
+
+    def test_each_rule_names_its_reason(self):
+        mini = fixture("mini.toml")
+        windows = mini.replace('name = "mini"\n', 'name = "mini"\ntarget-os = "windows"\n')
+        for head, want in ((fixture("mini.toml", "max-mutants = 5\n"), ["a limit loosened"]),
+                           (windows, ["a target OS changed"]),
+                           (fixture("minirun.toml").replace('name = "minirun"', 'name = "mini"'),
+                            ["a mutation tool added, removed or swapped"]),
+                           ("format = 1\n", ["an adapter file does not load"])):
+            with self.subTest(want[0]):
+                got, e = self.reasons(mini, head)
+                self.assertEqual(got, want)
+                self.assertNotIn("_why", e)  # taken off: the entry is printed as it was
+
+
 class DoctorNoProject(unittest.TestCase):
     """an empty repo: no project, so `mode` is null and the entry says the next step is ci-doctor's setup mode for a
     stack to come, never that --stack and --project-dir would find one."""
