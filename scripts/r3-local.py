@@ -369,7 +369,9 @@ def r3(run, a, keep):
     if not _parse(text, "plan", ["run"])["run"]:
         print("R3 not run: no production file changed in scope (plan)")
         return 0
-    rc, text, err = _engine(run, env, "baseline", common + knobs + ["--shards", "4"] + tp)
+    # #130: the baseline keeps mutmut's stats for the shards (python), as CI hands its artifact to each shard job
+    stats = ["--stats-out", os.path.join(out, "r3-stats")] if a.stack == "python" else []
+    rc, text, err = _engine(run, env, "baseline", common + knobs + ["--shards", "4"] + stats + tp)
     if rc > 1:
         raise Stop(f"baseline exit {rc}: no result\n{err.rstrip()}")
     b = _parse(text, "baseline", ["run", "count", "timeout", "head", "checks.R3"])
@@ -380,6 +382,7 @@ def r3(run, a, keep):
     timeout = a.mutant_timeout or ("" if b["timeout"] is None else str(b["timeout"]))  # input || baseline, as CI
     extra = ["--mutant-timeout", timeout] if timeout else []
     extra += ["--mutants-cmd", shlex.quote(mutants_cmd)] if mutants_cmd else []
+    extra += ["--stats-in", stats[1]] if stats else []
 
     def shard(k):
         return _engine(run, env, "mutants", common + ["--shard", f"{k}/{n}"] + knobs + extra + tp)

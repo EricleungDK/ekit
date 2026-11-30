@@ -74,6 +74,7 @@ def load_envelope(path):
 
 MUT_SUMS = ("mutant_build_s", "mutant_test_s")  # summed over the shards
 BASE_KEYS = ("baseline_build_s", "baseline_test_s")  # measured once, by the baseline step (#46)
+FIXED = "listing_s"  # each shard's listing step, its stats run in it when it had none handed over (#130): summed
 
 
 def _num(x):
@@ -85,7 +86,8 @@ def combine_timing(items, tested, baseline_timing=None):
     Mutant build and test sums and the average are kept when every shard reported them. A shard that tested nothing
     counts as zero for the sums (it has no mutant time to report). A crashed shard (no timing, tested unknown) drops them,
     so a missing shard never shrinks a total silently. Baseline seconds come once, from the baseline step, never summed
-    over the shards. Wall is the slowest shard (they run in parallel); per-shard wall is kept; top five slowest."""
+    over the shards. The listing seconds (#130) are summed when every shard reported them. Wall is the
+    slowest shard (they run in parallel); per-shard wall is kept; top five slowest."""
     reported = [(lab, t, n) for lab, t, n in items if t or n == 0]
     out = {}
     if reported and len(reported) == len(items):
@@ -93,6 +95,9 @@ def combine_timing(items, tested, baseline_timing=None):
             vals = [(t or {}).get(key, 0.0 if n == 0 else None) for _, t, n in reported]
             if all(_num(v) for v in vals):
                 out[key] = round(sum(vals), 2)
+        fixed = [(t or {}).get(FIXED) for _, t, _ in reported]
+        if all(_num(v) for v in fixed):  # a shard that does not report it (an older engine, rust) leaves it out
+            out[FIXED] = round(sum(fixed), 2)
         walls = [(t or {}).get("wall_s") for _, t, _ in reported]
         if all(_num(w) for w in walls):
             out["wall_s"] = max(walls)

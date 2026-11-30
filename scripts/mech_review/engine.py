@@ -77,13 +77,13 @@ def plan(repo, base_ref, head_ref, stack, test_globs):
 
 
 def baseline(repo, base_ref, head_ref, stack, test_globs, mutants_cmd=None, mutation_budget=None, shards=4, project_dir=".",
-             max_mutants=mutants.DEFAULT_MAX_MUTANTS):
+             max_mutants=mutants.DEFAULT_MAX_MUTANTS, stats_out=None):
     """The baseline step (#46): the mutants job's plan and its one baseline run. Envelope with the R3 check and the
     run decision: run, count (shards), mutants, timeout (the derived per-mutant seconds). Git only for the file-sharded
     stacks; rust runs cargo-mutants' unmutated baseline once."""
     base, head, mb = merge_base(repo, base_ref, head_ref)
     p = mutants.baseline(Review(repo, mb, head, ADAPTERS[stack](), test_paths(test_globs), project_dir), mutants_cmd,
-                         mutation_budget, shards, max_mutants=max_mutants)
+                         mutation_budget, shards, max_mutants=max_mutants, stats_out=stats_out)
     checks = {c: {"status": "skipped", "note": "not run by baseline"} for c in CHECKS}
     checks["R3"] = p["check"]
     env = envelope(base, head, p["entries"], checks)
@@ -98,8 +98,9 @@ WHICH = {"r2": ("R2",), "red": ("R1", "R4"), "all": ("R0", "R1", "R2", "R4"), "m
 def run(repo, base_ref, head_ref, stack, test_globs, protected_globs=(), which="r2", agent_prefix=None,
         head_branch=None, test_cmd=None, runner=None, mutants_cmd=None, mutation_budget=None, shard=None,
         mutant_timeout=None, mutant_runner=None, project_dir=".", adapter=None,
-        max_mutants=mutants.DEFAULT_MAX_MUTANTS, fixtures_dir=None, r0=None, linked_issues=()):
-    """linked_issues: the issue numbers the PR closes, for R2's spec-reversed removal (#53).
+        max_mutants=mutants.DEFAULT_MAX_MUTANTS, fixtures_dir=None, r0=None, linked_issues=(), stats_in=None):
+    """stats_in (#130): mutants, python: the baseline's stats dir (mutants.run).
+    linked_issues: the issue numbers the PR closes, for R2's spec-reversed removal (#53).
     adapter: an Adapter instance (from an adapter file, --adapter) used in place of the built-in ADAPTERS[stack].
     `all` runs R0's static half first (#20); when it fails, the checks it blocks (r0.BLOCKS) that ran are n/a (their
     entries kept, marked `blocked`). r0 (#21, `--r0`): {dir, fixtures, raw, path, target_os}: red and all also run the
@@ -111,14 +112,14 @@ def run(repo, base_ref, head_ref, stack, test_globs, protected_globs=(), which="
     try:
         return _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, agent_prefix, head_branch,
                     test_cmd, runner, mutants_cmd, mutation_budget, shard, mutant_timeout, mutant_runner, project_dir,
-                    adapter, max_mutants, fixtures_dir, r0, cache, linked_issues)
+                    adapter, max_mutants, fixtures_dir, r0, cache, linked_issues, stats_in)
     finally:
         cache.close()  # only the verdicts this run decided stay in the cache dir (#21 review B1)
 
 
 def _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, agent_prefix, head_branch, test_cmd,
          runner, mutants_cmd, mutation_budget, shard, mutant_timeout, mutant_runner, project_dir, adapter, max_mutants,
-         fixtures_dir, r0, cache, linked_issues=()):
+         fixtures_dir, r0, cache, linked_issues=(), stats_in=None):
     base, head, mb = merge_base(repo, base_ref, head_ref)
     rv = Review(repo, mb, head, adapter or ADAPTERS[stack](), test_paths(test_globs), project_dir)
     want = WHICH[which]
@@ -155,8 +156,9 @@ def _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, ag
     r3 = []
     if "R3" in want:
         r3_of = mutation_tool if getattr(rv.adapter, "from_file", False) else mutants  # a file's own tool (#107)
+        kw = {} if r3_of is mutation_tool else {"stats_in": stats_in}  # a declared tool keeps no mutmut stats (#130)
         checks["R3"], r3 = r3_of.run(rv, mutants_cmd, mutation_budget, shard, mutant_timeout, mutant_runner,
-                                     max_mutants=max_mutants)
+                                     max_mutants=max_mutants, **kw)
     if rt_part is not None:
         if rt_part == "r3":
             part, more = r0_runtime.r3_part(rt_rv, mutants_cmd, mutation_budget, r0["fixtures"], r0["raw"], prepared,

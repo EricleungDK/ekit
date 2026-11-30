@@ -429,15 +429,16 @@ class Steps(Tmp):
         tp = ["--test-paths", "tests/**", "--test-paths", "e2e/**"]
         (plan,) = fake.engine("plan")
         self.assertEqual(plan[4:], common + tp)
+        out = os.path.join(self.envdir, "out")
+        stats = os.path.join(out, "r3-stats")  # #130: mutmut's stats, from the baseline to every shard
         (base,) = fake.engine("baseline")
         self.assertEqual(base[4:], common + ["--mutation-budget", "20", "--max-mutants", "7", "--project-dir", "app",
-                                             "--shards", "4"] + tp)
+                                             "--shards", "4", "--stats-out", stats] + tp)
         shards = sorted(fake.engine("mutants"), key=lambda a: a[a.index("--shard") + 1])
         self.assertEqual([a[4:] for a in shards], [
             common + ["--shard", f"{k}/3", "--mutation-budget", "20", "--max-mutants", "7", "--project-dir", "app",
-                      "--mutant-timeout", "42"] + tp for k in range(3)])
+                      "--mutant-timeout", "42", "--stats-in", stats] + tp for k in range(3)])
         (merge,) = fake.engine("merge")
-        out = os.path.join(self.envdir, "out")
         self.assertEqual(merge[4:], common + ["--shards", "3", "--baseline", os.path.join(out, "mech-review-baseline.json")]
                          + [x for k in range(3) for x in ("--envelope", f"{k}={os.path.join(out, f'mech-review-mutants-{k}.json')}")])
         self.assertTrue(os.path.isfile(os.path.join(out, "mech-review-mutants-2.json")))
