@@ -11,8 +11,10 @@ scenarios:
          file, never an installed copy: --stack python, test paths tests/** and .ekit/scenarios/**, protected paths
          .github/**, and R0's runtime half (--r0, as the red-first job passes it) in a fresh dir, as on a cache miss.
          R1 runs on every branch (--agent-prefix '*'): a local branch is often not named as the PR's.
-  suite  python -m unittest discover -s tests/py on CI's Python (3.14) through uv with no project
-         (uv run --no-project): no uv.lock and no .venv in the repo; one left there anyway is a failed step.
+  suite  bash tests/run.sh, the tests workflow's suite job: every tests/*.test.sh, tests/py's unittest suite among
+         them (py.test.sh), on CI's Python (3.14, first on PATH) through uv with no project (uv run --no-project): no
+         uv.lock and no .venv in the repo; one left there anyway is a failed step. A failing step names the test
+         files with a FAIL line.
   r3     scripts/r3-local.py with the same inputs, --mutation-budget 30 and --max-mutants 160: a fail entry or an
          unconfirmed survivor fails the step.
   scenarios  every .ekit/scenarios scenario (scenarios.py run, the one beside this file; #115), as the tests
@@ -56,6 +58,8 @@ MAX_MUTANTS = "160"
 CI_PYTHON = "3.14"
 UV = ["uv", "run", "--no-project", "--python", CI_PYTHON]
 LEFT_BEHIND = ("uv.lock", ".venv")  # what a uv run with a project writes into the repo
+SUITE = ["bash", "tests/run.sh"]  # the tests workflow's suite job (.github/workflows/tests.yml)
+RAN = re.compile(r"\bRan \d+ tests?\b.*")
 
 PASSED, FAILED, NOT_RUN = "passed", "failed", "not run here"
 # a scenario's own fail message when this machine lacks a tool it needs (lib.sh: fail "unrunnable here: <what>")
@@ -126,6 +130,17 @@ def mech(run, a):
     return PASSED, summary
 
 
+def _failed_files(out):
+    """the tests/*.test.sh files with a FAIL line, in run.sh's order (it prints each file's name before its lines)"""
+    files, current = [], None
+    for line in out.splitlines():
+        if line.endswith(".test.sh") and not line.startswith(" "):
+            current = line.strip()
+        elif line.lstrip().startswith("FAIL ") and current and current not in files:
+            files.append(current)
+    return files
+
+
 def suite(run, a):
     rc, out, err = run(UV + ["python", "-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], cwd=a.repo)
     if rc == 127:
@@ -135,14 +150,17 @@ def suite(run, a):
     if out.strip() != CI_PYTHON:
         return NOT_RUN, f"uv ran Python {out.strip() or '?'}, not {CI_PYTHON}"
     before = {n for n in LEFT_BEHIND if os.path.lexists(os.path.join(a.repo, n))}
-    rc, out, err = run(UV + ["python", "-m", "unittest", "discover", "-s", "tests/py"], cwd=a.repo)
+    rc, out, err = run(UV + SUITE, cwd=a.repo)
     _show(out, err)
-    ran = next((l.strip() for l in reversed((err + out).splitlines()) if l.startswith("Ran ")), "no `Ran` line")
+    ran = next((m.group(0).strip() for l in reversed((err + out).splitlines()) for m in [RAN.search(l)] if m),
+               "no `Ran` line")
     left = [n for n in LEFT_BEHIND if n not in before and os.path.lexists(os.path.join(a.repo, n))]
     if left:
         return FAILED, f"left {' and '.join(left)} in the repo (want uv run --no-project)"
     if rc != 0:
-        return FAILED, f"{ran}, {_last(err + out, f'exit {rc}')} (Python {CI_PYTHON})"
+        files = _failed_files(out)
+        why = f"FAIL in {' and '.join(files)}" if files else _last(err + out, f"exit {rc}")
+        return FAILED, f"{ran}, {why} (Python {CI_PYTHON})"
     return PASSED, f"{ran} (Python {CI_PYTHON})"
 
 
