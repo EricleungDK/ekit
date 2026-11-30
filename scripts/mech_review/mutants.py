@@ -1506,20 +1506,33 @@ ENV_VARS = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD"
 
 def env_probe(cmd):
     """the probe's argv: the interpreter of the mutmut command when it is a script whose `#!` line names a python
-    (pip's entry-point scripts are), else python3 on PATH (in CI and r3-local the venv that holds mutmut)."""
-    words = shlex.split(cmd)
+    (pip's entry-point scripts are), read as the kernel reads it (the first word, then the rest as at most one
+    argument; `env` with a bare python name too), else python3 on PATH: a command that does not split, is not found,
+    cannot be read, or whose `#!` names no python (a /bin/sh wrapper, `python -m mutmut`, uvx, pipx). Never raises."""
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        words = []
     exe = shutil.which(words[0]) if words else None
     line = ""
     if exe:
         try:
             with open(exe, "rb") as f:
-                line = f.readline(512).decode("utf-8", "replace").strip()
-        except OSError:
-            pass
-    interp = shlex.split(line[2:]) if line.startswith("#!") else []
-    if not any("python" in os.path.basename(w) for w in interp):  # `#!/usr/bin/env python3` names it second
-        interp = ["python3"]
-    return interp + ["-c", PROBE_SCRIPT]
+                line = f.readline(512).decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            line = ""
+    parts = line[2:].strip().split(None, 1) if line.startswith("#!") else []
+    return (parts if _python_shebang(parts) else ["python3"]) + ["-c", PROBE_SCRIPT]
+
+
+def _python_shebang(parts):
+    """the `#!` words name a python: the interpreter itself, or `env` given one bare python name."""
+    if not parts:
+        return False
+    name = os.path.basename(parts[0])
+    if name == "env":
+        return len(parts) == 2 and os.path.basename(parts[1]).startswith("python") and len(parts[1].split()) == 1
+    return name.startswith("python")
 
 
 def stats_key(rv, crate, version, runner, cmd):
@@ -1619,11 +1632,18 @@ STATS_SHAPE = {"tests_by_mangled_function_name": lambda x: _table(x, _strs),
 STATS_REQUIRED = ("tests_by_mangled_function_name", "duration_by_test", "stats_time")
 
 
+# mutmut 3.8.1's defaults for its per-mutant CPU limit, ceil((the tests' seconds + constant) * multiplier * 2): R3's
+# [tool.mutmut] table sets neither, and a repo that configures mutmut gets no R3
+MUTMUT_TIMEOUT_CONSTANT, MUTMUT_TIMEOUT_MULTIPLIER = 1.0, 15.0
+
+
 def mutmut_loads(doc):
     """True when mutmut 3.8.1's load_stats takes doc as it is: a table with its required keys, no key it does not
-    know, each of the shape it uses. A file it would crash on is never handed over."""
+    know, each of the shape it uses, and durations whose CPU limit it can compute (the sum of all of them, the most
+    one function's tests can add up to, stays finite in its formula). A file it would crash on is never handed over."""
     return isinstance(doc, dict) and all(k in doc for k in STATS_REQUIRED) and \
-        all(k in STATS_SHAPE and STATS_SHAPE[k](v) for k, v in doc.items())
+        all(k in STATS_SHAPE and STATS_SHAPE[k](v) for k, v in doc.items()) and \
+        math.isfinite((sum(doc["duration_by_test"].values()) + MUTMUT_TIMEOUT_CONSTANT) * MUTMUT_TIMEOUT_MULTIPLIER * 2)
 
 
 def stats_note(why):

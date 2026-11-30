@@ -46,6 +46,7 @@ def mutmut_loads(data):
     durations, stats_time = data.pop("duration_by_test"), data.pop("stats_time")
     for v in durations.values():
         math.ceil(v)  # its per-mutant CPU limit: OverflowError on Infinity, ValueError on NaN
+    math.ceil((sum(durations.values()) + 1.0) * 15.0 * 2)  # the limit of a function every test reaches
     for k in ("function_hashes", "config_fingerprint", "watched_file_hashes", "git_commit"):
         data.pop(k, None)
     for k, v in data.pop("function_dependencies", {}).items():
@@ -296,7 +297,11 @@ class TestShardFallsBack(Handoff):
                 json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": float("inf")})).encode(),
                 json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": float("nan")})).encode(),
                 json.dumps(dict(mutmut_stats("baseline"), stats_time=float("-inf"))).encode(),
-                good.replace('"stats_time": 0.5', '"stats_time": 1e400').encode()]
+                good.replace('"stats_time": 0.5', '"stats_time": 1e400').encode(),
+                # finite, but mutmut's CPU limit ceil((tests' seconds + 1.0) * 15.0 * 2) overflows
+                json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": 1e308})).encode(),
+                json.dumps(dict(mutmut_stats("baseline"), duration_by_test={"t": 1e307})).encode(),  # 15x fits, 30x not
+                json.dumps(dict(mutmut_stats("baseline"), duration_by_test={f"t{i}": 1e307 for i in range(20)})).encode()]
         for raw in raws:
             with self.subTest(raw=raw[:40]):
                 self.baseline()
@@ -312,6 +317,14 @@ class TestShardFallsBack(Handoff):
                 with open(os.path.join(self.stats, mutants.STATS_FILE), "w") as f:
                     json.dump(doc, f)
                 self.fallback("unreadable")
+
+    def test_long_but_ordinary_durations_are_used(self):
+        self.baseline()
+        with open(os.path.join(self.stats, mutants.STATS_FILE), "w") as f:
+            json.dump(dict(mutmut_stats("baseline"), duration_by_test={f"t{i}": 3600.5 for i in range(1000)}), f)
+        fake = StatsMutmut(STATUSES)
+        self.shard(fake, "--stats-in", self.stats)
+        self.assertEqual(fake.stats_runs, 0)
 
     def test_a_null_git_commit_is_what_mutmut_writes_without_git(self):
         self.baseline()
@@ -354,6 +367,18 @@ class TestShardFallsBack(Handoff):
                 base = StatsMutmut(STATUSES)
                 self.baseline_cli(base, "--mutants-cmd", cmd)
                 self.assertEqual(base.probes, [["python3"]])
+
+    def test_a_mutmut_found_on_path_is_probed_through_its_own_python(self):
+        # CI and r3-local name no --mutants-cmd: `mutmut` is found on PATH, in a venv whose python is not python3's
+        bindir = os.path.join(os.path.dirname(self.stats), "venv-bin")
+        os.mkdir(bindir)
+        with open(os.path.join(bindir, "mutmut"), "w") as f:
+            f.write("#!/opt/other/bin/python3.11\nimport mutmut\n")
+        os.chmod(os.path.join(bindir, "mutmut"), 0o755)
+        base = StatsMutmut(STATUSES)
+        with mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ.get("PATH", "")}):
+            self.baseline_cli(base)
+        self.assertEqual(base.probes, [["/opt/other/bin/python3.11"]])
 
     def test_a_baseline_whose_listing_kept_no_stats_hands_over_none(self):
         self.baseline_cli(StatsMutmut(STATUSES, mark="baseline", fail_run=1))  # the listing fails: no stats file
@@ -442,6 +467,49 @@ class TestEnvProbe(unittest.TestCase):
         r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
+
+    def script(self, d, first_line):
+        path = os.path.join(d, "mutmut")
+        with open(path, "w") as f:
+            f.write(first_line + "\nimport mutmut\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def interpreter(self, first_line):
+        with tempfile.TemporaryDirectory() as d:
+            argv = mutants.env_probe(self.script(d, first_line))
+        self.assertEqual(argv[-2:], ["-c", mutants.PROBE_SCRIPT])
+        return argv[:-2]
+
+    def test_the_interpreter_is_read_as_the_kernel_reads_a_shebang(self):
+        # the first word is the interpreter, the rest one argument; a quote is a character like any other
+        for line, want in (("#!/home/o'brien/venv/bin/python3", ["/home/o'brien/venv/bin/python3"]),
+                           ('#!/home/a"b/venv/bin/python', ['/home/a"b/venv/bin/python']),
+                           ("#!/opt/venv/bin/python3.12 -I -S", ["/opt/venv/bin/python3.12", "-I -S"]),
+                           ("#!/usr/bin/env python3.11", ["/usr/bin/env", "python3.11"]),
+                           ("#! /opt/venv/bin/python3", ["/opt/venv/bin/python3"])):
+            with self.subTest(line=line):
+                self.assertEqual(self.interpreter(line), want)
+
+    def test_a_script_whose_interpreter_is_no_python_is_probed_through_python3(self):
+        # distlib writes a /bin/sh wrapper for a venv path with a space; env with -S or no python is not read either
+        # env given "python3 -I" looks for a program of that name; "#/..." is a comment, not a `#!` line
+        for line in ("#!/bin/sh", "#!/bin/sh python3", "#!/usr/bin/env -S python3 -I", "#!/usr/bin/env perl",
+                     "#!/usr/bin/env python3 -I", "#!", "#!/usr/bin/env", "import mutmut", "#/opt/venv/bin/python3"):
+            with self.subTest(line=line):
+                self.assertEqual(self.interpreter(line), ["python3"])
+
+    def test_a_script_that_cannot_be_read_is_probed_through_python3(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.script(d, "#!/opt/venv/bin/python3")
+            with mock.patch.object(mutants, "open", side_effect=PermissionError(13, "denied"), create=True):
+                self.assertEqual(mutants.env_probe(path)[:-2], ["python3"])
+            with open(path, "wb") as f:
+                f.write(b"#!/opt/v\xffenv/bin/python3\n")  # not UTF-8
+            self.assertEqual(mutants.env_probe(path)[:-2], ["python3"])
+
+    def test_a_command_that_does_not_split_is_probed_through_python3(self):
+        self.assertEqual(mutants.env_probe("mutmut 'unclosed")[:-2], ["python3"])
 
     def test_an_egg_info_in_the_folder_does_not_change_it(self):
         with tempfile.TemporaryDirectory() as d:
