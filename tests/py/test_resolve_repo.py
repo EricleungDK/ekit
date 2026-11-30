@@ -498,8 +498,11 @@ class R0OnARepoAdapter(unittest.TestCase):
         r, env = self.r0(head)
         self.assertEqual(r.returncode, 1, r.stderr)
         r0 = env["checks"]["R0"]
+        # #136: the PR's copy is proved too, and rides under `head`; the base's copy fails, so its result stands
         self.assertEqual((r0["status"], r0["note"], r0["adapter"]),
-                         ("fail", "static half: 16 of 17 cases proved; failed: helper-asserts", "mini"))
+                         ("fail", "static half: 16 of 17 cases proved; failed: helper-asserts; the PR's copy: static half: "
+                                  "15 of 17 cases proved; unproven (no fixture): skip; failed: helper-asserts", "mini"))
+        self.assertEqual(r0["head"]["status"], "fail")
         self.assertEqual([c["case"] for c in r0["cases"] if c["status"] != "pass"], ["helper-asserts"])
         self.assertTrue(r0["cases"][-1]["got"].startswith("adapter file .ekit/adapters/mini.toml (unbalanced-brackets)"),
                         r0["cases"][-1]["got"])
