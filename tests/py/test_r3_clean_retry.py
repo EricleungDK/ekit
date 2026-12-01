@@ -23,6 +23,28 @@ from test_mutmut_run import SUB1, SUB2
 from test_r3_unconfirmed import Cli, Clock, Timed
 
 PREFIX = "baseline tests fail at head: mutants not run"
+CLEAN_PASSED = "Running clean tests\n    done\nRunning mutation testing\n"  # mutmut 3.8.1 once its clean run passed
+
+
+class Ends(Timed):
+    """Timed, with some `mutmut run`s ending as scripted: ends {run number: (rc, output)}; a scripted "timeout" with
+    output keeps FakeMutmut's own budget end (the first mutant ran) and prints that output."""
+
+    def __init__(self, statuses, ends, **kw):
+        super().__init__(statuses, Clock(), {"list": 1, "run": 1, "suite": 1}, **kw)
+        self.ends = ends
+
+    def __call__(self, argv, cwd, timeout):
+        end = self.ends.get(len(self.runs) + 1) if argv[1] == "run" else None
+        if end is None:
+            return super().__call__(argv, cwd, timeout)
+        if end[0] == "timeout":
+            self.timeout_run = len(self.runs) + 1
+            super().__call__(argv, cwd, timeout)
+            return end
+        self.runs.append(argv[2:])
+        self.budgets.append(timeout)
+        return end
 FAILED_TEST = "tests/test_calc.py::test_sub"  # FakeMutmut.FAILED's pytest line names it
 
 
@@ -150,6 +172,47 @@ class TestCleanRunRetry(Cli):
         self.assertEqual(len(fake.runs), 4)
         self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed" * 2), r3["note"])
         self.assertEqual(r3["status"], "pass")
+
+
+class TestRetryThatDidNotPass(Cli):
+    """#155 review: only a retry whose clean run is seen to pass goes on; any other end of the retry is the fail"""
+
+    def r3(self, fail_run, ends, shard="1/4"):
+        fake = Ends({SUB1: "killed", SUB2: "killed"}, ends, fail_run=fail_run, flaky=True)
+        with mock.patch.object(mutants, "default_runner", lambda: fake), \
+                mock.patch.object(mutants, "time", types.SimpleNamespace(monotonic=fake.clock.monotonic)):
+            r = _kit.run_cli(["mutants", "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
+                              "--test-paths", "tests/**", "--shard", shard])
+        env = json.loads(r.stdout)
+        return env["checks"]["R3"], env["entries"], r.stderr
+
+    def assert_fail(self, got, how):
+        r3, entries, err = got
+        self.assertEqual((r3["status"], r3["note"]), ("fail", PREFIX + how))
+        self.assertEqual([(e["severity"], e["problem"]) for e in entries],
+                         [("fail", PREFIX + f" (shard 1/4; failing test: {FAILED_TEST})")])
+        self.assertTrue(entries[0]["hint"].endswith("re-run all jobs, or push a commit"), entries[0]["hint"])
+        self.assertNotIn("retry passed", err)
+
+    def test_a_listing_retry_the_budget_cut_is_the_fail(self):
+        self.assert_fail(self.r3(1, {2: ("timeout", "")}), "; its retry was cut by the budget")
+
+    def test_a_listing_retry_that_ends_another_way_is_the_fail(self):
+        self.assert_fail(self.r3(1, {2: (2, "Traceback (most recent call last):\nOSError: x\n")}),
+                         "; its retry ended with exit 2")
+
+    def test_a_mutants_run_retry_the_budget_cut_before_its_clean_run_passed_is_the_fail(self):
+        self.assert_fail(self.r3(2, {3: ("timeout", "Running clean tests\n")}), "; its retry was cut by the budget")
+
+    def test_a_mutants_run_retry_that_ends_another_way_is_the_fail(self):
+        self.assert_fail(self.r3(2, {3: (1, "ModuleNotFoundError: No module named 'x'\n")}),
+                         "; its retry ended with exit 1")
+
+    def test_a_mutants_run_retry_whose_clean_run_passed_and_the_budget_then_ended_is_partial(self):
+        r3, entries, err = self.r3(2, {3: ("timeout", CLEAN_PASSED)})
+        self.assertEqual(r3["status"], "partial")
+        self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed"), r3["note"])
+        self.assertEqual([e for e in entries if e["severity"] == "fail"], [])
 
 
 class TestMergedRetry(Cli):

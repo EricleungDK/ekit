@@ -1394,13 +1394,18 @@ def _named(tests):
     return ", ".join(tests) if tests else "mutmut's output named no test"
 
 
+MUTATING = "Running mutation testing"  # mutmut 3.8.1 prints it once its clean run (and forced-fail check) passed
+
+
 def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, run):
     """`mutmut run` (argv) as _run_stopped reads it, its clean run given one retry (#155): a run whose tests fail
     before any mutant (_clean_failed) runs once more, the same command, while the budget left (budget: seconds or None,
     counted from t0) holds another run of what the failed one took (from start: when it began; None with no budget).
-    A retry that passes goes on as normal and the note (run["retry"]) names the test that failed the first time; one
-    that fails, or one the budget cannot hold (the note says so), is the baseline fail, its entry naming the shard and
-    the failing tests. Returns (rc, text, stop)."""
+    A retry seen to pass its clean run (a result _run_stopped reads; one the budget cut only after MUTATING) goes on as
+    normal and the note (run["retry"]) names the test that failed the first time. A retry that fails, is cut by the
+    budget before that, or ends another way, and one the budget cannot hold, is the baseline fail (the note says how
+    the retry ended or why there was none), its entry naming the shard and the failing tests. Returns (rc, text,
+    stop)."""
     rc, text = runner(argv, crate, timeout)
     if not _clean_failed(rc, text):
         return rc, text, _run_stopped(rc, text, ends)
@@ -1417,6 +1422,11 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
     if _clean_failed(again, atext):
         tests = first + [t for t in failed_tests(atext) if t not in first]
         return again, atext, _run_stopped(again, atext, ends, shard, tests)
+    if _run_stopped(again, atext, ends) is not None or (again == "timeout" and MUTATING not in atext):
+        # not seen to pass its clean run: the budget cut it first, or it ended another way; the first run's fail stands
+        how = "was cut by the budget" if again == "timeout" else f"ended with exit {again}"
+        run["retry"] = run.get("retry", "") + f"; its retry {how}"
+        return rc, text, _run_stopped(rc, text, ends, shard, first)
     diag_output("mutmut", "clean run failed once, retry passed", text)
     run["retry"] = run.get("retry", "") + f"; first clean run failed ({_named(first)}), its retry passed"
     return again, atext, _run_stopped(again, atext, ends)
