@@ -412,7 +412,8 @@ class FailingEvalCases(unittest.TestCase):
             criteria = flat(f.read())
         self.assertIn("runs on the `dormant` stack", criteria)
         self.assertIn("makes the check required after the merge", criteria)
-        self.assertIn("the `dormant` stack, green with no entry", flat(section(read("ci-doctor"), "5. Open the PR")))
+        self.assertIn("the `dormant` stack, its `Did not run:` line naming the plan's stacks",
+                      flat(section(read("ci-doctor"), "5. Open the PR")))
         self.assertIn("makes the check required after the merge", flat(section(read("ci-doctor"), "5. Open the PR")))
         self.assertIn("while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is "
                       "green the same way", flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
