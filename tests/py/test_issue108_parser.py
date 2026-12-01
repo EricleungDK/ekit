@@ -65,14 +65,15 @@ class RedThroughTheParser(Fixture):
             f.write(MINI_STUB)
         parser_home(self)
 
-    def red(self, opts="", check="red"):
-        """(exit code, checks, entries) of `check` on a PR that adds `Calc / fresh` (red on the base, green at head)."""
+    def red(self, opts="", check="red", target=STUB, prod=True):
+        """(exit code, checks, entries) of `check` on a PR that adds `Calc / fresh` (red on the base, green at head),
+        with its production fix unless not prod (then R1 is skipped: no production file changed), the parser target."""
         adapter = os.path.join(self.tmp, "parser.toml")
         with open(adapter, "w") as f:
-            f.write(parser_toml(opts) + MINI_RUN)
+            f.write(parser_toml(opts, target=target) + MINI_RUN)
         base = self.commit({"src/calc.mini": "fn add(a, b) { a + b }\n", "tests/calc.mini": MINI_TEST})
         head = self.commit({"tests/calc.mini": MINI_FRESH, "tests/outcomes": "fresh fail pass\n",
-                            "src/calc.mini": "fn add(a, b) { a + b } # fixed\n"})
+                            **({"src/calc.mini": "fn add(a, b) { a + b } # fixed\n"} if prod else {})})
         r = super().red(base, head, adapter=adapter, stack="mini", check=check)
         self.assertEqual(r.stderr, "")
         env = json.loads(r.stdout)
@@ -104,21 +105,34 @@ class RedThroughTheParser(Fixture):
                                  [("fail", f"the adapter's parser failed, so {R1_R4}: {why}")])
 
 
+    def counting_parser(self):
+        """a parser program (installed as mini-facts runs it) that exits 3 on its first call and 4 on every later one:
+        the run's first parse is R1's, R4's come after it."""
+        script = os.path.join(self.tmp, "counting_parser.py")
+        calls = os.path.join(self.tmp, "parser-calls")
+        with open(script, "w") as f:
+            f.write(f"import sys\nwith open({calls!r}, 'a+') as f:\n    f.seek(0)\n    n = len(f.read())\n"
+                    "    f.write('x')\nsys.exit(3 if n == 0 else 4)\n")
+        return script
+
     def test_a_parser_that_fails_differently_for_r1_and_r4_is_one_ci_entry_the_first(self):
-        """review F6: one CI entry per failed parser per run, R1's (the first); R4's note still says its own failure."""
-        calls = []
-
-        def flaky(*a, **k):
-            calls.append(a)
-            raise parser_cmd.ParserError("timed out after 30s" if len(calls) == 1 else "exited with status 3")
-
-        with mock.patch.object(parser_cmd, "run", flaky):
-            rc, checks, entries = self.red()
+        """review F6: one CI entry per failed parser per run, R1's (the first); R4's note still says its own failure.
+        At the boundary (round 2): a parser program that fails one way on its first call and another way after."""
+        rc, checks, entries = self.red(target=self.counting_parser())
         self.assertEqual(rc, 1)
-        self.assertTrue(checks["R1"]["note"].endswith(": timed out after 30s"), checks["R1"])
-        self.assertTrue(checks["R4"]["note"].endswith(": exited with status 3"), checks["R4"])
-        self.assertEqual([(e["check"], e["class"], e["problem"].endswith(": timed out after 30s")) for e in entries],
+        self.assertTrue(checks["R1"]["note"].endswith(": exited with status 3"), checks["R1"])
+        self.assertTrue(checks["R4"]["note"].endswith(": exited with status 4"), checks["R4"])
+        self.assertEqual([(e["check"], e["class"], e["problem"].endswith(": exited with status 3")) for e in entries],
                          [("CI", "env", True)], entries)
+
+    def test_a_parser_that_fails_only_for_r4_is_its_one_ci_entry(self):
+        """review F6 round 2 (N11): R1 skipped (no production change), R4's parser failure is the run's one CI entry."""
+        rc, checks, entries = self.red(target=self.counting_parser(), prod=False)
+        self.assertEqual((rc, checks["R1"]["status"]), (1, "skipped"))
+        self.assertTrue(checks["R4"]["note"].endswith(": exited with status 3"), checks["R4"])
+        self.assertEqual([(e["check"], e["class"], e["problem"].endswith(": exited with status 3")) for e in entries],
+                         [("CI", "env", True)], entries)
+
 
 def wheel(at):
     """a wheel of `mini-facts` 1.0.0 in the dir at, written by hand (no build tool, no network): its console script
