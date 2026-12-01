@@ -268,6 +268,8 @@ def _cargo(prefix, package, version, program, name):
 
 
 EXECUTABLES = re.compile(r"^\s*s\.executables\s*=\s*\[(.*)\]\s*$", re.M)
+SPEC_NAME = re.compile(r'^\s*s\.name\s*=\s*"([^"\\]*)"(?:\.freeze)?\s*$', re.M)
+SPEC_VERSION = re.compile(r'^\s*s\.version\s*=\s*"([^"\\]*)"(?:\.freeze)?\s*$', re.M)
 QUOTED = re.compile(r'\s*"((?:[^"\\]|\\.)*)"(?:\.freeze)?\s*(?:,|$)')
 
 
@@ -279,11 +281,21 @@ def _gem(prefix, package, version, program, name):
     specs = [os.path.join(where, p) for p in _listdir(where) if own.fullmatch(p)] if os.path.lexists(where) else []
     if not specs:
         return f"no install record (no {package}-{version}.gemspec in {where})"
+    other = []
     for spec in specs:
-        m = EXECUTABLES.search(_text(spec))
+        text = _text(spec)
+        # review N7: the spec names the package and the pinned version itself (`s.name`, `s.version`), so a gem named
+        # `<package>-<version>-x` is never taken for a platform gem of the package
+        got = tuple(m.group(1) if m else None for m in (SPEC_NAME.search(text), SPEC_VERSION.search(text)))
+        if got != (package, version):
+            other.append(f"{spec} names gem {got[0]} {got[1]}")
+            continue
+        m = EXECUTABLES.search(text)
         names = [q.group(1) for q in QUOTED.finditer(m.group(1))] if m else []
         if (SHIM.sub("", name) if WIN else name) in names:
             return None
+    if len(other) == len(specs):
+        return f"no install record of gem {package} {version} ({'; '.join(other)})"
     return f"its install record ({', '.join(specs)}) lists no executable {name}"
 
 

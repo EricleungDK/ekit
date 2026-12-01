@@ -67,7 +67,7 @@ def record_install(prefix, installer, package, program, version="1.0.0"):
     elif installer == "gem":  # its specification, as rubygems writes it
         os.makedirs(os.path.join(prefix, "specifications"), exist_ok=True)
         with open(os.path.join(prefix, "specifications", f"{package}-{version}.gemspec"), "w") as f:
-            f.write(f'Gem::Specification.new do |s|\n  s.name = "{package}".freeze\n'
+            f.write(f'Gem::Specification.new do |s|\n  s.name = "{package}".freeze\n  s.version = "{version}".freeze\n'
                     f'  s.executables = ["{name}".freeze]\nend\n')
     elif installer == "cargo":  # the install root's .crates2.json
         with open(os.path.join(prefix, ".crates2.json"), "w") as f:

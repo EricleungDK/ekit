@@ -21,7 +21,8 @@ RECORDS = {
     "pip": ("lib/python3/site-packages/facts-1.0.0.dist-info/RECORD", b"../../../bin/facts,,\n"),
     "npm": ("node_modules/facts/package.json", b'{"version": "1.0.0", "bin": {"facts": "bin/facts.js"}}'),
     "cargo": (".crates2.json", b'{"installs": {"facts 1.0.0 (registry+x)": {"bins": ["facts"]}}}'),
-    "gem": ("specifications/facts-1.0.0.gemspec", b'Gem::Specification.new do |s|\n  s.executables = ["facts"]\nend\n'),
+    "gem": ("specifications/facts-1.0.0.gemspec", b'Gem::Specification.new do |s|\n  s.name = "facts".freeze\n  s.version = "1.0.0".freeze\n'
+                                     b'  s.executables = ["facts"]\nend\n'),
 }
 PROGRAM = {"pip": "bin/facts", "npm": "node_modules/.bin/facts", "cargo": "bin/facts", "gem": "bin/facts"}
 

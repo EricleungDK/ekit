@@ -16,6 +16,12 @@ from scripts.mech_review import adapter_file, parser_cmd, parser_provenance
 from test_adapter_cli import BASE, Repo, r2
 from test_parser_cli import parser_home, parser_toml
 
+def gemspec(name, version, exes):
+    """a specification as rubygems writes one (Specification#to_ruby): its name, version and executables."""
+    return (f'Gem::Specification.new do |s|\n  s.name = "{name}".freeze\n  s.version = "{version}".freeze\n'
+            f"  s.executables = {exes}\nend\n")
+
+
 WHY = ("`{name}` is not a program the declared package installed ({installer} {package} {version}): {why}; the parser "
        "is a program of the package itself, never a dependency's or the environment's")
 
@@ -191,7 +197,7 @@ class Records(unittest.TestCase):
         os.makedirs(os.path.join(self.prefix, "specifications"))
         for name, exes in (("rb-facts-1.0.0", '["rb-facts".freeze, "rbf".freeze]'), ("rb-facts-core-1.0.0", '["rbf-core"]')):
             with open(os.path.join(self.prefix, "specifications", name + ".gemspec"), "w") as f:
-                f.write(f"Gem::Specification.new do |s|\n  s.executables = {exes}\nend\n")
+                f.write(gemspec(*name.rsplit("-", 1), exes))
         self.assertIsNone(self.why("gem", "rb-facts", prog))
         self.assertIn("lists no executable rbf-core", self.why("gem", "rb-facts", dep))  # rb-facts-core's, not rb-facts'
         self.assertIsNone(self.why("gem", "rb-facts-core", dep))
@@ -202,16 +208,27 @@ class Records(unittest.TestCase):
         specs = os.path.join(self.prefix, "specifications")
         os.makedirs(specs)
 
-        def spec(name, exes):
-            with open(os.path.join(specs, name + ".gemspec"), "w") as f:
-                f.write(f"Gem::Specification.new do |s|\n  s.executables = {exes}\nend\n")
+        def spec(name, exes, platform=""):
+            with open(os.path.join(specs, name + platform + ".gemspec"), "w") as f:
+                f.write(gemspec(*name.rsplit("-", 1), exes))
 
         spec("rb-facts-1.0.0", '["rbf"]')
         spec("rb-facts-2fa-1.0.0", '["rb-facts"]')  # a dependency whose name starts with the package's and a digit
         spec("rb-facts-0.9.0", '["rb-facts"]')  # another version's
         self.assertIn("lists no executable rb-facts", self.why("gem", "rb-facts", prog))
-        spec("rb-facts-1.0.0-x86_64-linux", '["rb-facts"]')  # the pinned version, a platform gem
+        spec("rb-facts-1.0.0", '["rb-facts"]', "-x86_64-linux")  # the pinned version, a platform gem
         self.assertIsNone(self.why("gem", "rb-facts", prog))
+
+    def test_a_gem_spec_names_the_package_and_its_version_inside(self):  # review N7
+        prog = self.program("bin/rb-facts")
+        specs = os.path.join(self.prefix, "specifications")
+        os.makedirs(specs)
+        with open(os.path.join(specs, "rb-facts-1.0.0-x-2.0.gemspec"), "w") as f:  # a gem `rb-facts-1.0.0-x` 2.0
+            f.write(gemspec("rb-facts-1.0.0-x", "2.0", '["rb-facts"]'))
+        self.assertIn("names gem rb-facts-1.0.0-x 2.0", self.why("gem", "rb-facts", prog))
+        with open(os.path.join(specs, "rb-facts-1.0.0-x-2.0.gemspec"), "w") as f:  # no name or version in it
+            f.write('  s.executables = ["rb-facts"]\n')
+        self.assertIn("names gem None None", self.why("gem", "rb-facts", prog))
 
     def test_go_names_its_one_program_after_the_package_path(self):
         self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts")))
@@ -250,7 +267,7 @@ class Pinned(unittest.TestCase):
         prog = self.program("bin/rb-facts.bat")
         os.makedirs(os.path.join(self.prefix, "specifications"))
         with open(os.path.join(self.prefix, "specifications", "rb-facts-1.0.0.gemspec"), "w") as f:
-            f.write('  s.executables = ["rb-facts".freeze]\n')
+            f.write(gemspec("rb-facts", "1.0.0", '["rb-facts".freeze]'))
         with mock.patch.object(parser_provenance, "WIN", True):
             self.assertIsNone(self.why("gem", "rb-facts", prog))
         self.assertIn("lists no executable rb-facts.bat", self.why("gem", "rb-facts", prog))  # POSIX: another name
