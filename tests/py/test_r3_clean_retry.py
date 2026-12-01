@@ -518,7 +518,7 @@ class TestFailingTestsNamed(Repo):
                          "failing tests: tests/test_a.py::test_logs, tests/test_a.py::test_br[x]], "
                          "tests/test_a.py::test_dash[a - b], tests/test_a.py::test_fx")
 
-    def test_a_message_line_naming_a_file_at_head_after_the_closing_line_is_not_read(self):
+    def test_a_line_the_output_shows_names_no_test_pytest_did_not_record(self):
         # pytest recorded test_a and test_c; the other lines are a message's or a plugin's
         a, c = {"tests/t.py::test_a": True}, {"tests/t.py::test_c": True}
         self.assertEqual(self.named(SUMMARY + "FAILED tests/t.py::test_a - E\nSKIPPED [1] tests/t.py:3: why\n"
