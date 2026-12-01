@@ -18,6 +18,18 @@ def flat(text):
     return re.sub(r"\s+", " ", text)
 
 
+def judges(case):
+    """the text of a case's final-message judges: its `criteria.md`, or each one-claim judge beside it (#142)"""
+    graders = os.path.join(_kit.ROOT, "evals", case, "graders")
+    texts = []
+    for name in sorted(os.listdir(graders)):
+        with open(os.path.join(graders, name), encoding="utf-8") as f:
+            text = f.read()
+        if re.search(r"(?m)^type: llm$", text) and "Judge the agent's final message." in text:
+            texts.append(text)
+    return "\n".join(texts)
+
+
 def section(text, heading):
     m = re.search(r"^(#{2,3}) " + re.escape(heading) + r".*$", text, re.M)
     if not m:
@@ -208,8 +220,7 @@ class SetupPrCheck(unittest.TestCase):
 
     def test_the_setup_evals_grade_the_same(self):
         for case in ("ci-doctor-setup-java", "ci-doctor-setup-java-no-ci", "ci-doctor-setup-planned"):
-            with open(os.path.join(_kit.ROOT, "evals", case, "graders", "criteria.md"), encoding="utf-8") as f:
-                text = f.read()
+            text = flat(judges(case))
             self.assertNotIn("goes red `needs-human` by design", text, case)
             self.assertIn("runs on the `dormant` stack (the base has no stack for CI to run", text, case)
             self.assertIn("red `needs-human` only from the rules that need no stack", text, case)
@@ -253,7 +264,8 @@ class SetupProof(unittest.TestCase):
         """the proof-fails runs stopped at 2 and 3 of 5 on the fixtures' account; the real run spent a round on a case
         no adapter could pass"""
         s = flat(section(self.text, "4. Prove it with R0"))
-        self.assertIn("is a **format gap**: no revision of the adapter can pass it, so it ends the rounds there", s)
+        self.assertIn("is a **format gap**: no further revision of the adapter can pass it, so it ends the rounds after "
+                      "the round whose proof run showed it", s)
         self.assertIn("A gap's reason is the format, never the fixtures; any other failure is revised round by round", s)
         self.assertIn("A cheat-list item with such a shape is a limit from that round on", s)
         self.assertIn("no revision is spent on it", s)
@@ -407,9 +419,7 @@ class FailingEvalCases(unittest.TestCase):
     def test_the_planned_criterion_and_the_skill_tell_the_same_check(self):
         """the planned case's criterion 4 graded an empty repo's check (made required after the first manifest) that
         SKILL.md step 5 contradicted (after the merge); #137 made that check the green `dormant` stack in both"""
-        with open(os.path.join(_kit.ROOT, "evals", "ci-doctor-setup-planned", "graders", "criteria.md"),
-                  encoding="utf-8") as f:
-            criteria = flat(f.read())
+        criteria = flat(judges("ci-doctor-setup-planned"))
         self.assertIn("runs on the `dormant` stack", criteria)
         self.assertIn("makes the check required after the merge", criteria)
         self.assertIn("the `dormant` stack, its `Did not run:` line naming the plan's stacks",
@@ -426,6 +436,16 @@ class FailingEvalCases(unittest.TestCase):
                       "format gap. Round 1 is the first revision", s)
         self.assertIn("the emergency exit, a person's `/mech-waive <entry id> <reason>` on the PR's `R0` or `D` entry, "
                       "with the id filled in", s)
+
+    def test_round_1_runs_even_on_a_gap_the_ci_doc_states(self):
+        """#142's live runs of the budget case read the CI doc's "cannot be described yet", called it the gap and
+        reported `0 of 5` with no revision: a gap is what a revision's proof run shows, so the count starts at 1"""
+        s = flat(section(read("ci-doctor", "repair.md"), "4. Prove it"))
+        self.assertIn("Round 1 runs on every entry, one the CI doc already says the format cannot describe included: "
+                      "the revision gets as near as the format allows", s)
+        self.assertIn("a blocked report counts `1 of 5` or more", s)
+        self.assertIn("ends the rounds after the round whose proof run showed it",
+                      flat(section(read("ci-doctor", "setup.md"), "4. Prove it with R0")))
 
     def test_a_runtime_pattern_is_read_from_this_runners_output_only(self):
         """from-output (ci-doctor-repair-java-runner) fails a read of the kit's Java adapter"""
