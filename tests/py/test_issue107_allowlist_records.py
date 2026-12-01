@@ -26,7 +26,7 @@ RECORDS = {
 PROGRAM = {"pip": "bin/facts", "npm": "node_modules/.bin/facts", "cargo": "bin/facts", "gem": "bin/facts"}
 
 
-class HostileRecords(unittest.TestCase):
+class _Prefixes(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -52,6 +52,9 @@ class HostileRecords(unittest.TestCase):
 
     def why(self, installer, prefix, prog):
         return parser_provenance.refused(prefix, installer, "facts", "1.0.0", prog)
+
+
+class HostileRecords(_Prefixes):
 
     def test_the_valid_records_pass(self):
         for installer in RECORDS:
@@ -168,6 +171,62 @@ class HostileRecords(unittest.TestCase):
                 self.assertLessEqual(len(why), 1000)
                 self.assertFalse(any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" for c in why), why)
         self.assertIn("\\n@everyone", self.why("npm", prefix, prog))  # made visible, not dropped
+
+
+class Boundaries(_Prefixes):
+    """review N6: the caps the docs promise, as literals, and what the depth count must not count."""
+
+    def test_a_record_of_16_mib_reads_and_one_byte_more_does_not(self):
+        prefix, rec, prog = self.prefix("pip")
+        line = b"../../../bin/facts,,\n"
+        with open(rec, "wb") as f:
+            f.write(line + b"\n" * (16 * 1024 * 1024 - len(line)))
+        self.assertIsNone(self.why("pip", prefix, prog))
+        with open(rec, "ab") as f:
+            f.write(b"\n")
+        self.assertIn("is over 16777216 bytes", self.why("pip", prefix, prog))
+
+    def npm(self, extra):
+        prefix, rec, prog = self.prefix("npm")
+        with open(rec, "w") as f:
+            f.write('{"version": "1.0.0", "bin": {"facts": "bin/facts.js"}, "x": ' + extra + "}")
+        return self.why("npm", prefix, prog)
+
+    def test_json_nested_64_deep_reads_and_65_does_not(self):
+        self.assertIsNone(self.npm("[" * 63 + "]" * 63))  # 64 with the outer object
+        self.assertIn("is nested more than 64 deep", self.npm("[" * 64 + "]" * 64))
+
+    def test_brackets_in_a_json_string_are_text(self):
+        self.assertIsNone(self.npm('"' + "[{" * 100 + '"'))
+        self.assertIsNone(self.npm('"a\\"' + "[{" * 100 + '"'))  # an escaped quote does not end the string
+        self.assertIsNone(self.npm('"a\\\\"'))  # an escaped backslash does not escape the quote after it
+
+    def test_a_bin_in_a_sibling_package_whose_name_starts_with_the_packages_is_outside_it(self):
+        prefix, rec, prog = self.prefix("npm")
+        evil = os.path.join(prefix, "node_modules", "facts-evil", "bin")
+        os.makedirs(evil)
+        open(os.path.join(evil, "x.js"), "w").close()
+        with open(rec, "w") as f:
+            json.dump({"version": "1.0.0", "bin": {"facts": "../facts-evil/bin/x.js"}}, f)
+        os.remove(prog)
+        os.symlink("../facts-evil/bin/x.js", prog)
+        self.assertIn("lies outside the package", self.why("npm", prefix, prog))
+
+    def test_a_record_that_is_no_csv_does_not_hide_one_that_lists_the_program(self):
+        prefix, rec, prog = self.prefix("pip")
+        site = os.path.dirname(os.path.dirname(rec))
+        bad = os.path.join(site, "facts-1.0.0.0.dist-info")  # 1.0.0.0 == 1.0.0, and it sorts first
+        os.makedirs(bad)
+        with open(os.path.join(bad, "RECORD"), "w") as f:
+            f.write('"' + "x" * 200000 + '",,\n')  # past csv's field limit: csv.Error
+        self.assertIsNone(self.why("pip", prefix, prog))
+        shutil.rmtree(os.path.dirname(rec))
+        self.assertIn("is not a RECORD", self.why("pip", prefix, prog))
+
+    def test_a_gemspec_backup_is_no_record(self):
+        prefix, rec, prog = self.prefix("gem")
+        os.rename(rec, rec + ".bak")
+        self.assertIn("no install record", self.why("gem", prefix, prog))
 
 
 class HostileThroughR2(unittest.TestCase):

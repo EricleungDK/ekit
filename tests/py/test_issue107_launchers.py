@@ -205,6 +205,11 @@ class ToolAllowlistAtRun(Case):
             r, env = self.cli("mutants", self.adapter(tool_toml("mvn")), "--mutants-cmd", mvn)
         self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
 
+    def test_a_listed_name_linking_to_its_windows_form_is_another_program_on_posix(self):  # review N6
+        self.pr()
+        self.on_path("mvn", self.program("maven/bin/mvn.bat"))
+        self.refused(command="mvn")
+
     def test_a_windows_suffix_names_the_tool_only_on_a_windows_host(self):  # review F5
         """on POSIX `mvn.bat` is another program than `mvn`: at run it is unlisted there, listed on a Windows host; the
         file still loads anywhere (the adapter file is read on every OS, the run happens on the target's)"""
