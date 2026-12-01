@@ -29,19 +29,22 @@ def _has_caller(repo, sha):
                if doctor.WORKFLOW.match(p))
 
 
+BAD = object()  # a plan that does not read: the drift check's to name (D fails), never a dormant leg
+
+
 def _plan(repo, sha):
+    """the stack plan at sha: None when there is none, BAD when it does not read."""
     try:
         return stack_plan.at(repo, sha)
-    except stack_plan.PlanError:  # a bad plan is the drift check's to name (D fails), never a dormant leg
-        return None
+    except stack_plan.PlanError:
+        return BAD
 
 
 def why(repo, base_ref, head_ref):
     """The reason the PR has no stack to check yet (one line), or None when it should have one."""
     base, head, _ = gitio.merge_base(repo, base_ref, head_ref)
-    try:
-        plan = stack_plan.at(repo, base)
-    except stack_plan.PlanError:  # a bad base plan is the drift check's to name (D fails), never a dormant leg
+    plan = _plan(repo, base)
+    if plan is BAD:
         return None
     if plan is not None:  # the base plan judges: dormant only when it holds planned stacks alone, none started
         if plan.entries and all(e.status == "planned" for e in plan.entries) and not \
@@ -52,7 +55,7 @@ def why(repo, base_ref, head_ref):
     if _has_caller(repo, base):
         return None
     own = _plan(repo, head)
-    if own is None or not own.entries:
+    if own is None or own is BAD or not own.entries:
         return None
     return (f"this PR adds the mech-review caller (the base branch has none), so no stack is checked on it: the stacks "
             f"of the stack plan it adds, {_listed(own.entries)}, are checked from the next PR on")
