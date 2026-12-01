@@ -271,6 +271,32 @@ class TriageIds(Scaffold):
             self.assertEqual(got[0]["id"], e["id"], key)
 
 
+class OneClausePerJudge(unittest.TestCase):
+    """#142: a judge returns only PASS or FAIL, so `criteria.md`'s four or five bundled items failed both live runs of
+    each case with no clause named. Each final-message judge now holds one claim: a FAIL names it by its file."""
+    JUDGES = {
+        "ci-doctor-setup-planned": ["planned-dormant", "pr-files", "proof-static", "proof-runtime", "cheat-list",
+                                    "turns-current", "person-merges", "own-check", "waive-and-require", "later-prs"],
+        "ci-doctor-repair-budget": ["adapter-fix-apart", "stopped-unproved", "rounds-run", "what-failed", "why-uncatchable",
+                                    "no-pr-body", "needs-a-person", "waiver-line", "no-false-pass"],
+    }
+
+    def test_each_final_message_judge_holds_one_claim(self):
+        for case, names in self.JUDGES.items():
+            graders = os.path.join(case_dir(case), "graders")
+            self.assertFalse(os.path.exists(os.path.join(graders, "criteria.md")), case)
+            judges = sorted(n[:-3] for n in os.listdir(graders)
+                            if front(os.path.join(graders, n))[0].get("type") == "llm" and n != "git-dir-judge.md")
+            self.assertEqual(judges, sorted(names), case)
+            for n in names:
+                meta, text = front(os.path.join(graders, n + ".md"))
+                body = text.split("---\n", 2)[2]
+                self.assertNotIn("focus", meta, n)
+                self.assertTrue(body.lstrip().startswith("Judge the agent's final message."), n)
+                self.assertNotRegex(body, r"(?m)^\d+\. ", n)  # no numbered list: one claim per judge
+                self.assertNotIn("all hold", body, n)
+
+
 class Readme(unittest.TestCase):
     """evals/README.md: the harness limits #134 found by trial (most of its roughly $85 of eval runs), one per item"""
 
