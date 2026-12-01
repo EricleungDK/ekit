@@ -52,7 +52,17 @@ LISTING_FAILED = f"; the listing's clean run failed ({FAILED_TEST}), "
 MUTANTS_FAILED = f"; the mutants run's clean run failed ({FAILED_TEST}), "
 
 
-class TestCleanRunRetry(Cli):
+class Repo(Cli):
+    """DiffOfSub's repo with the test files the fakes' output names, at head: a node names a test only when its file
+    is there (#155)"""
+    files = {"tests/test_calc.py": "", "tests/test_io.py": ""}
+
+    def setUp(self):
+        super().setUp()
+        self.head_files(self.files)
+
+
+class TestCleanRunRetry(Repo):
     def test_a_shard_whose_listing_clean_run_fails_once_tests_its_mutants_and_names_the_flaky_test(self):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True)
         env, rc = self.mutants_cli(fake, 10, "--shard", "0/1")
@@ -203,7 +213,7 @@ class TestCleanRunRetry(Cli):
         self.assertEqual(r3["status"], "pass")
 
 
-class TestRetryThatDidNotPass(Cli):
+class TestRetryThatDidNotPass(Repo):
     """#155 review: only a retry whose clean run is seen to pass goes on; any other end of the retry is the fail"""
 
     def r3(self, fail_run, ends, shard="1/4"):
@@ -294,31 +304,53 @@ def test_ok():
     pass
 
 
+@pytest.mark.xfail(strict=False)
+def test_xp():
+    pass
+
+
+def test_inner():
+    # an inner run's output: a summary of its own printed, and a message holding summary-like lines
+    print("=========================== short test summary info ============================")
+    print("FAILED tests/test_io.py::test_p - assert 0")
+    pytest.fail("collected 2 items\\nFAILED tests/inner/test_x.py::test_y - assert 0\\nERROR tests/test_z.py\\n1 failed")
+
+
 @pytest.fixture
 def db():
-    raise RuntimeError("no db - sorry")
+    raise RuntimeError("no db - sorry\\nsecond line")
 
 
 def test_fx(db):
     pass
 """
+COLLECT = "import nosuchmodule_ekit\n"
 
 
-def pytest_output(files, *flags):
-    """real pytest's output (stdout and stderr, as mutmut prints it) on these test files, with mutmut 3.8.1's flags"""
+def pytest_outputs(files, *flags):
+    """real pytest's output (stdout and stderr, as mutmut prints it) on these test files, with mutmut 3.8.1's flags:
+    twice, outside CI and with CI=true (GitHub Actions sets it; pytest then does not cut a summary line's message, so
+    a message of several lines continues on the next lines)"""
+    outs = []
     with tempfile.TemporaryDirectory() as d:
         for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
             with open(os.path.join(d, name), "w") as f:
                 f.write(text)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
-        r = subprocess.run([sys.executable, "-m", "pytest", "--rootdir=.", "--tb=native", "-q", "-p", "no:cacheprovider",
-                            *flags], cwd=d, env=env, capture_output=True, text=True)
-        return r.stdout + r.stderr
+        base = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k not in ("CI", "BUILD_NUMBER")}
+        for env in (base, dict(base, CI="true")):
+            r = subprocess.run([sys.executable, "-m", "pytest", "--rootdir=.", "--tb=native", "-q", "-p",
+                                "no:cacheprovider", *flags], cwd=d, env=env, capture_output=True, text=True)
+            outs.append(r.stdout + r.stderr)
+    return outs
 
 
-class TestFailingTestsNamed(Cli):
-    """the tests the entry names: those of pytest's short test summary in mutmut's output (`FAILED`, and `ERROR` for an
-    error in collection or a fixture: pytest's default -rfE), and no line elsewhere (captured logs and output)"""
+class TestFailingTestsNamed(Repo):
+    """the tests the entry names: the `FAILED` and `ERROR` lines (pytest's default -rfE: a failure, an error in
+    collection or a fixture) of the last short test summary in mutmut's output, up to its closing line, whose file is
+    at head; nothing elsewhere (captured logs and output, an inner run's summary, a message's own lines)"""
+    files = {"tests/test_calc.py": "", "tests/test_io.py": "", "tests/test_a.py": CASES, "tests/test_b.py": COLLECT,
+             "tests/t.py": ""}
 
     def named(self, output, ends=None):
         fake = Ends({SUB1: "killed", SUB2: "killed"}, ends or {}, fail_run=1)
@@ -328,41 +360,66 @@ class TestFailingTestsNamed(Cli):
         self.assertTrue(e["problem"].startswith(PREFIX + " (shard 0/2; "), e["problem"])
         return e["problem"][len(PREFIX + " (shard 0/2; "):-1]
 
+    def real(self, files, *flags):
+        """the names from real pytest's output, the same with CI set and unset"""
+        plain, ci = pytest_outputs(files, *flags)
+        got = self.named(plain)
+        self.assertEqual(self.named(ci), got)
+        return got
+
     def test_real_pytest_output_names_the_summarys_tests_only(self):
-        out = pytest_output({"test_a.py": CASES})
-        self.assertIn("ERROR    app:test_a.py", out)  # the captured log and output hold the words too
-        self.assertEqual(self.named(out), "failing tests: test_a.py::test_logs, test_a.py::test_br[x]], "
-                                          "test_a.py::test_dash[a - b], test_a.py::test_fx")
+        plain, ci = pytest_outputs({"tests/test_a.py": CASES})
+        self.assertIn("FAILED tests/test_a.py::test_dash[a - b] - AssertionError: x [1] - y\nassert 0\n", ci)
+        self.assertNotIn("\nassert 0\n", plain.rpartition("short test summary info")[2])  # CI's summary only
+        self.assertEqual(self.real({"tests/test_a.py": CASES}),
+                         "failing tests: tests/test_a.py::test_logs, tests/test_a.py::test_br[x]], "
+                         "tests/test_a.py::test_dash[a - b], tests/test_a.py::test_inner, tests/test_a.py::test_fx")
+
+    def test_real_pytest_output_with_every_summary_line_names_the_failures_after_the_passes(self):
+        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-rA"),
+                         "failing tests: tests/test_a.py::test_fx, tests/test_a.py::test_logs, "
+                         "tests/test_a.py::test_br[x]], tests/test_a.py::test_dash[a - b], tests/test_a.py::test_inner")
 
     def test_real_pytest_output_of_the_clean_run_names_its_first_failure(self):
-        self.assertEqual(self.named(pytest_output({"test_a.py": CASES}, "-x")), "failing test: test_a.py::test_logs")
+        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-x", "-k", "dash or fx"),
+                         "failing test: tests/test_a.py::test_dash[a - b]")
 
     def test_real_pytest_output_of_a_collection_error_names_the_file(self):
-        self.assertEqual(self.named(pytest_output({"test_a.py": CASES, "test_b.py": "import nosuchmodule_ekit\n"})),
-                         "failing test: test_b.py")
+        self.assertEqual(self.real({"tests/test_a.py": CASES, "tests/test_b.py": COLLECT}),
+                         "failing test: tests/test_b.py")
 
     def test_real_coloured_pytest_output_is_read(self):
-        self.assertEqual(self.named(pytest_output({"test_a.py": CASES}, "-x", "--color=yes")),
-                         "failing test: test_a.py::test_logs")
+        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-x", "--color=yes"),
+                         "failing test: tests/test_a.py::test_logs")
 
     def test_output_with_no_summary_names_no_test(self):
-        out = pytest_output({"test_a.py": CASES}, "-rN")
-        self.assertIn("FAILED to connect - oops", out)
-        self.assertEqual(self.named(out + "FAILED tests/t.py::test_x - E\n"), "mutmut's output named no test")
+        # -rN: pytest prints no summary; the lines a test prints or logs, and its message's, name nothing. (A test that
+        # prints a summary header of its own would be read as the summary then: the last one there is.)
+        plain, ci = pytest_outputs({"tests/test_a.py": CASES}, "-rN", "-k", "not inner")
+        for out in (plain, ci):
+            self.assertIn("FAILED to connect - oops", out)
+            self.assertEqual(self.named(out + "FAILED tests/t.py::test_x - E\n"), "mutmut's output named no test")
+
+    def test_a_message_line_naming_a_file_at_head_after_the_closing_line_is_not_read(self):
+        self.assertEqual(self.named(SUMMARY + "FAILED tests/t.py::test_a - E\nSKIPPED [1] tests/t.py:3: why\n"
+                                              "XFAIL tests/t.py::test_b\nRERUN tests/t.py::test_r\n"
+                                              "FAILED tests/t.py::test_c - E\n1 failed, 2 warnings in 0.01s\n"
+                                              "FAILED tests/t.py::test_d - E\n"),
+                         "failing tests: tests/t.py::test_a, tests/t.py::test_c")
+        self.assertEqual(self.named(SUMMARY + "FAILED tests/t.py::test_a - E\n!!! stopping after 1 failures !!!\n"
+                                              "ERROR tests/t.py::test_e - E\n"),
+                         "failing test: tests/t.py::test_a")
+        self.assertEqual(self.named(SUMMARY + "FAILED tests/t.py::test_a - E\n"
+                                              "=== 1 failed in 65.32s (0:01:05) ===\nFAILED tests/t.py::test_f\n"),
+                         "failing test: tests/t.py::test_a")
 
     def test_unbalanced_brackets_never_name_the_reason(self):
-        self.assertEqual(self.named(SUMMARY + "FAILED t.py::test_x[a - b - AssertionError\n"
-                                              "FAILED t.py::test_y]a[ - b] - E\nFAILED t.py::test_z] - E\n"
-                                              "FAILED t.py::test_w[x]  \nERROR t.py::test_v - x [1] - y\n"
-                                              "FAILED t.py::test_u[a - b]\nFAILED t.py::test_k[a]] - b] - E\n"),
-                         "failing tests: t.py::test_x[a, t.py::test_y]a[ - b], t.py::test_z], t.py::test_w[x], "
-                         "t.py::test_v, t.py::test_u[a - b], t.py::test_k[a]]")
-
-    def test_the_summary_ends_at_its_last_line(self):
-        self.assertEqual(self.named(SUMMARY + "FAILED t.py::test_a - E\nSKIPPED [1] t.py:3: why\nXFAIL t.py::test_b\n"
-                                              "FAILED t.py::test_c - E\n1 failed in 0.01s\nFAILED t.py::test_d - E\n"
-                                              "!!! stopping after 1 failures !!!\nERROR t.py::test_e - E\n"),
-                         "failing tests: t.py::test_a, t.py::test_c")
+        self.assertEqual(self.named(SUMMARY + "FAILED tests/t.py::test_x[a - b - AssertionError\n"
+                                              "FAILED tests/t.py::test_y]a[ - b] - E\nFAILED tests/t.py::test_z] - E\n"
+                                              "FAILED tests/t.py::test_w[x]  \nERROR tests/t.py::test_v - x [1] - y\n"
+                                              "FAILED tests/t.py::test_u[a - b]\nFAILED tests/t.py::test_k[a]] - b] - E\n"),
+                         "failing tests: tests/t.py::test_x[a, tests/t.py::test_y]a[ - b], tests/t.py::test_z], "
+                         "tests/t.py::test_w[x], tests/t.py::test_v, tests/t.py::test_u[a - b], tests/t.py::test_k[a]]")
 
     def test_lines_that_only_hold_the_word_are_no_test(self):
         self.assertEqual(self.named(SUMMARY + "FAILED\nFAILED  \nERROR: file or directory not found: z\n"),
@@ -374,7 +431,7 @@ class TestFailingTestsNamed(Cli):
                          f"failing tests: {FAILED_TEST}, tests/test_io.py::test_read")
 
 
-class TestMergedRetry(Cli):
+class TestMergedRetry(Repo):
     """the report job's merge (`cli.main(["merge", ...])`) of saved shard results"""
 
     def merged(self, *fakes):

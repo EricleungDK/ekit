@@ -1383,24 +1383,29 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")  # a terminal colour code: pytest colours i
 
 
 SUMMARY_HEADER = re.compile(r"=+ short test summary info =+")  # pytest's header of its short test summary (-r)
-SUMMARY_WORDS = ("FAILED", "ERROR", "SKIPPED", "XFAIL", "XPASS", "PASSED")  # what starts a summary line
+# pytest's lines after its summary: `!!! stopping after 1 failures !!!` (-x) or `!!! Interrupted: ... !!!`, and the
+# counts, `1 failed, 2 passed in 0.12s` (-q) or `=== 1 failed in 65.32s (0:01:05) ===`
+SUMMARY_END = re.compile(r"!+ .* !+|(=+ )?(no tests ran|\d+ \w+(, \d+ \w+)*) in [\d.]+s( \([\d:]+\))?( =+)?")
 
 
-def failed_tests(text):
-    """the tests pytest's short test summary names in mutmut's output, in order, once each: its `FAILED <nodeid>` and
-    `ERROR <nodeid or file>` lines (pytest's default -rfE: a failure, an error in collection or a fixture), each
-    with ` - <reason>` when pytest has one, colour codes dropped. Only the lines right after a summary header count, up
-    to the first line that is no summary line: the same words elsewhere (a captured log's `ERROR    app:...`, a test's
-    output) name no test, and output with no summary names none."""
-    found, inside = [], False
-    for line in ANSI.sub("", text or "").splitlines():
-        if SUMMARY_HEADER.fullmatch(line):
-            inside = True
-            continue
+def failed_tests(text, root):
+    """the tests pytest's short test summary names in mutmut's output, in order, once each: the `FAILED <nodeid>` and
+    `ERROR <nodeid or file>` lines (pytest's default -rfE: a failure, an error in collection or a fixture; each with
+    ` - <reason>` when pytest has one) of the LAST summary (a test's output may print one of its own first), from its
+    header to pytest's closing line (SUMMARY_END) or the end, colour codes dropped. Other lines in it are skipped: a
+    message of several lines (pytest does not cut it under CI=true), other summary words (-rA's PASSED, XPASS, a
+    plugin's). A node names a test only when its file (before `::`) is a file under root (the crate dir, mutmut's
+    rootdir) at head, so a message's own `FAILED x::y` line names no test unless x is a file there. Output with no
+    summary names none."""
+    lines = ANSI.sub("", text or "").splitlines()
+    heads = [i for i, line in enumerate(lines) if SUMMARY_HEADER.fullmatch(line)]
+    found = []
+    for line in lines[heads[-1] + 1:] if heads else ():
+        if SUMMARY_END.fullmatch(line):
+            break
         word, _, rest = line.partition(" ")
-        inside = inside and word in SUMMARY_WORDS
-        node = _summary_node(rest) if inside and word in ("FAILED", "ERROR") else ""
-        if node and node not in found:
+        node = _summary_node(rest) if word in ("FAILED", "ERROR") else ""
+        if node and node not in found and os.path.isfile(os.path.join(root, node.partition("::")[0])):
             found.append(node)
     return found
 
@@ -1446,7 +1451,7 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
     if budget is not None:
         end = time.monotonic()
         took, left = end - start, budget - (end - t0)
-    first = failed_tests(text)
+    first = failed_tests(text, crate)
     said = f"; {step} clean run failed ({_named(first)}), "
     if left is not None and left < took:
         # whole seconds that keep the comparison: the budget left down (never below 0), the failed run's seconds up
@@ -1455,7 +1460,7 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
         return rc, text, _run_stopped(rc, text, ends, shard, first)
     again, atext = runner(argv, crate, None if left is None else max(1.0, left))
     if _clean_failed(again, atext):
-        tests = first + [t for t in failed_tests(atext) if t not in first]
+        tests = first + [t for t in failed_tests(atext, crate) if t not in first]
         return again, atext, _run_stopped(again, atext, ends, shard, tests)
     if _run_stopped(again, atext, ends) is not None or (again == "timeout" and MUTATING not in atext):
         # not seen to pass its clean run: the budget cut it first, or it ended another way; the first run's fail stands

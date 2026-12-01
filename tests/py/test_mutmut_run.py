@@ -144,6 +144,15 @@ class DiffOfSub(unittest.TestCase):
             f.write(HEAD)
         git(self.repo, "commit", "-q", "-am", "head")
 
+    def head_files(self, files):
+        """these files ({path: text}) added to the head commit: a test file the fake's output names exists at head"""
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.repo, name)), exist_ok=True)
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write(text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--amend", "--no-edit")
+
     def r3(self, fake, budget_min=5):
         base, head, mb = merge_base(self.repo, "HEAD~1", "HEAD")
         rv = Review(self.repo, mb, head, ADAPTERS["python"](), ["tests/**"], ".")
@@ -197,6 +206,7 @@ class TestMutmutCheck(DiffOfSub):
         self.assertTrue(os.path.isabs(cwd) and cwd != self.repo, cwd)
 
     def test_tests_that_fail_while_statistics_are_collected_stop_the_check(self):
+        self.head_files({"tests/test_calc.py": ""})  # the test the output names is a file at head (#155)
         fake = FakeMutmut({SUB1: "killed"}, fail_run=1, fail_text="failed to collect stats. runner returned 1\n")
         check, entries, err = self.r3(fake)
         self.assertEqual(check, {"status": "fail", "note": "baseline tests fail at head: mutants not run"})
@@ -272,6 +282,7 @@ class TestMutmutCheck(DiffOfSub):
         self.assertEqual(fake.budgets, [None, None])
 
     def test_tests_that_fail_while_listing_stop_the_check_and_are_named_in_the_job_log(self):
+        self.head_files({"tests/test_calc.py": ""})  # the test the output names is a file at head (#155)
         fake = FakeMutmut({SUB1: "killed"}, fail_run=1)
         check, entries, err = self.r3(fake)
         self.assertEqual((check["status"], check["note"]), ("fail", "baseline tests fail at head: mutants not run"))
