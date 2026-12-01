@@ -851,14 +851,27 @@ def sources(repo, base_ref, head_ref, stack, project_dir, adapter, adapter_path,
     adapter: the stack's adapter (a built-in's instance too); adapter_path: the file given with --adapter, else None
     (adapter.from_file: the repo's own adapter file; else a built-in, with ekit's fixtures). fixtures_dir: --fixtures."""
     fixtures = os.path.abspath(fixtures_dir) if fixtures_dir else None
+    head = None
     if adapter_path is not None:
         fixtures, raw, path = _file_sources(adapter_path, fixtures)
     elif getattr(adapter, "from_file", False):
         fixtures, raw, path = _repo_sources(repo, gitio.resolve(repo, base_ref), stack, project_dir, fixtures, keep)
+        if keep is not None and fixtures_dir is None:
+            head = _head_sources(repo, base_ref, head_ref, stack, path, keep)
     else:
         fixtures, raw, path = fixtures or r0.builtin_fixtures(stack), None, None
-    return {"fixtures": fixtures, "raw": raw, "path": path,
-            "target_os": plan_os(repo, base_ref, head_ref, stack, project_dir, adapter)}
+    out = {"fixtures": fixtures, "raw": raw, "path": path,
+           "target_os": plan_os(repo, base_ref, head_ref, stack, project_dir, adapter)}
+    if head is not None:
+        out["head"] = head
+    return out
+
+
+def _head_sources(repo, base_ref, head_ref, stack, path, keep):
+    """the PR's copy of the repo's adapter file for the head proof (#136), written to a temp dir keep holds:
+    r0.head_copy's result, or None when the PR changes neither the file nor its fixtures."""
+    _, head, mb = gitio.merge_base(repo, base_ref, head_ref)
+    return r0.head_copy(repo, mb, head, stack, path, keep.enter_context(tempfile.TemporaryDirectory()))
 
 
 def run_cmds(adapter, cmd, crate):

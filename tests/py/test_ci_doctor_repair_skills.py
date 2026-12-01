@@ -146,8 +146,10 @@ class Repair(unittest.TestCase):
         self.assertIn("judged by its own plan", s)
         self.assertIn("/mech-waive", s)
         self.assertIn("close and reopen", s)
-        self.assertIn("it needs the owner's `/mech-waive <id> <reason>` on that R0 entry", s)
-        self.assertIn("this deviates from #24's", s)
+        self.assertIn("the PR's copy too (the head proof, #136)", s)
+        self.assertIn("passes R0 with no waiver", s)
+        self.assertIn("the owner's `/mech-waive <id> <reason>` on the R0 entry, after reading the proof above, only when "
+                      "the PR's copy does not prove in CI", s)
 
 
 class SetupPrCheck(unittest.TestCase):
@@ -369,6 +371,13 @@ class RoundsHold(unittest.TestCase):
         self.assertIn("Starting the repair is yours, now: ci-doctor's repair mode as an agent of its own, or, with no "
                       "agent tool, as a run you make yourself", s)
         self.assertIn("the Needs-you block holds that merge and any waiver, while the start stays yours", s)
+
+    def test_orchestrate_says_when_the_repair_pr_still_needs_a_waiver(self):
+        """#136: the repair PR's own R0 proves its edited copy; a waiver only when that copy does not prove"""
+        s = flat(read("orchestrate-agent"))
+        self.assertIn("changing only adapter files, their fixtures and the plan, it passes R0 with no waiver", s)
+        self.assertIn("its R0 entry needs a person's waiver only when that copy does not prove in CI or the PR changes "
+                      "anything else", s)
 
     def test_finish_counts_no_round_for_an_adapter_fix_entry(self):
         self.assertIn("an `adapter-fix` entry counts no fix round", flat(read("finish")))
