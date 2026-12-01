@@ -11,8 +11,9 @@ STACK instead of an error, which would leave the workflow's report with no resul
   branch's plan judges, as for every PR.
 
 Every engine step on that leg (r2, r0, red, all, plan, baseline, mutants, parser-install) gives a result whose checks
-are n/a with why(), so the merged check is green and says what ran (the drift check, D, in its own step) and what did
-not. Anywhere else `--stack dormant` stays the usage error any unknown stack is. A repo adapter file named `dormant`
+that need a stack are n/a with why(), so the merged check says what ran (the drift check, D, in its own step) and what
+did not. The rules that need no stack still judge (engine.dormant): R2's protected-path and co-change rules, R0's
+editing rules and co-change proof; a PR they flag is red as on any stack. Anywhere else `--stack dormant` stays the usage error any unknown stack is. A repo adapter file named `dormant`
 wins over this leg (it is the repo's stack). Git only: no PR code runs."""
 from . import doctor, gitio, report, stack_plan
 
@@ -61,11 +62,11 @@ OWNS = {"r2": ("R2",), "red": ("R1", "R4"), "all": ("R0", "R1", "R2", "R4"), "mu
         "baseline": ("R3",), "r0": ("R0",)}
 
 
-def envelope(base, head, note, step):
-    """the result of a step on the dormant leg: the checks the step runs n/a, with note; the others skipped; no
-    entry."""
+def checks(note, step):
+    """the checks of a step on the dormant leg: those the step runs n/a, with note; the others skipped. The rules that
+    need no stack (engine.dormant) then judge on top of them."""
     own = OWNS[step]
-    checks = {c: {"status": "n/a", "note": note} if c in own else {"status": "skipped", "note": f"not run by {step}"}
-              for c in report.CHECKS}
-    checks.update({c: {"status": "n/a", "note": note} for c in own if c not in checks})
-    return report.envelope(base, head, [], checks)
+    out = {c: {"status": "n/a", "note": note} if c in own else {"status": "skipped", "note": f"not run by {step}"}
+           for c in report.CHECKS}
+    out.update({c: {"status": "n/a", "note": note} for c in own if c not in out})
+    return out

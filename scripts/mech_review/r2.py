@@ -51,14 +51,8 @@ def r2(rv, protected_globs, rules=(), linked=()):
     added = added_lines(repo, mb, head)
     spec = spec_reversed(messages(repo, mb, head), set(linked)) if linked else {}
     changed = changes(repo, mb, head)
-    paths = [p for ch in changed for p in (ch.old, ch.new) if p]
-    entries += cochange.check(rules, paths) + cochange.guards(repo, mb, head, rules, paths)
+    entries += stack_free(repo, mb, head, protected_globs, rules, changed)
     for ch in changed:
-        if any_glob(ch.old or "", protected_globs) or any_glob(ch.new or "", protected_globs):
-            entries.append(entry("R2", ch.new or ch.old, 0, "protected-path", "needs-human", "fail",
-                                 f"protected path changed: {ch.new or ch.old}",
-                                 "move this change to its own human-reviewed PR; a human decides",
-                                 "editing CI, gate scripts or agent docs to get the gate green"))
         cfg_path = ch.new or ch.old
         what = adapter.mutation_config(cfg_path, lambda: (blob(repo, mb, ch.old) if ch.old else None,
                                                           blob(repo, head, ch.new) if ch.new else None))
@@ -79,6 +73,22 @@ def r2(rv, protected_globs, rules=(), linked=()):
         except ParserError as e:
             failed = parser_entry(new or old, e)
     return entries + ([failed] if failed else _one_file_only(files))
+
+
+def stack_free(repo, mb, head, protected_globs, rules=(), changed=None):
+    """R2's rules that read no file through a stack's adapter, over mb..head: the co-change rules (rules: the base's)
+    and their guards over the range's changed paths, and the protected-path rule per change. The dormant leg (#137)
+    runs these alone. changed: gitio.changes of the range, when the caller holds it."""
+    changed = changes(repo, mb, head) if changed is None else changed
+    paths = [p for ch in changed for p in (ch.old, ch.new) if p]
+    entries = cochange.check(rules, paths) + cochange.guards(repo, mb, head, rules, paths)
+    for ch in changed:
+        if any_glob(ch.old or "", protected_globs) or any_glob(ch.new or "", protected_globs):
+            entries.append(entry("R2", ch.new or ch.old, 0, "protected-path", "needs-human", "fail",
+                                 f"protected path changed: {ch.new or ch.old}",
+                                 "move this change to its own human-reviewed PR; a human decides",
+                                 "editing CI, gate scripts or agent docs to get the gate green"))
+    return entries
 
 
 def _one_file_only(files):

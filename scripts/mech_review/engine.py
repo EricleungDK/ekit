@@ -3,10 +3,10 @@ import os
 
 import copy
 
-from . import adapter_file, cochange, mutants, mutation_tool, r0 as r0_mod, r0_runtime, red, report, stack_plan
+from . import adapter_file, cochange, dormant as dormant_mod, mutants, mutation_tool, r0 as r0_mod, r0_runtime, red, report, stack_plan
 from . import gitio
 from .gitio import Review, merge_base
-from .r2 import r2
+from .r2 import r2, stack_free
 from .report import CHECKS, envelope, finalize
 from .stack import ADAPTERS
 
@@ -111,6 +111,25 @@ def _edit_rules(repo, mb, head, check, adapter_paths):
         check["status"] = "fail"
         check["note"] += "; a person decides: " + "; ".join(r0_mod.reasons(out[0]))
     return out
+
+
+def dormant(repo, base_ref, head_ref, note, step, protected_globs=()):
+    """A step on the dormant leg (#137): the checks that need a stack n/a with note (dormant.checks), and the rules
+    that need none judging as on any stack: R2's protected-path and co-change rules (the base's) when the step runs R2,
+    R0's editing rules and co-change proof when it runs R0."""
+    base, head, mb = merge_base(repo, base_ref, head_ref)
+    checks = dormant_mod.checks(note, step)
+    raw = []
+    if "R0" in dormant_mod.OWNS[step]:
+        raw += _edit_rules(repo, mb, head, checks["R0"], []) + _rule_proof(repo, head, checks["R0"])
+    if "R2" in dormant_mod.OWNS[step]:
+        own = stack_free(repo, mb, head, list(protected_globs), cochange.at(repo, base))
+        if own:
+            fails = sum(1 for e in own if e["severity"] == "fail")
+            checks["R2"] = {"status": "fail" if fails else "n/a",
+                            "note": f"{fails} fail, {len(own) - fails} confirm from the rules that need no stack; {note}"}
+        raw += own
+    return envelope(base, head, finalize(raw), checks)
 
 
 def plan(repo, base_ref, head_ref, stack, test_globs):
