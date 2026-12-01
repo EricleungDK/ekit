@@ -192,8 +192,20 @@ class ToolAllowlistAtRun(Case):
                 r, env = self.cli("mutants", self.adapter(tool_toml("stryker")), *extra)
                 self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
         self.assertNotEqual(self.calls(), "", "the listed tool did not run")
-        mvn = self.program("maven/bin/mvn.cmd")  # Windows' form, by an absolute path
-        r, env = self.cli("mutants", self.adapter(tool_toml("mvn")), "--mutants-cmd", mvn)
+        mvn = self.program("maven/bin/mvn.cmd")  # Windows' form, by an absolute path, on a Windows host (review F5)
+        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
+            r, env = self.cli("mutants", self.adapter(tool_toml("mvn")), "--mutants-cmd", mvn)
+        self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
+
+    def test_a_windows_suffix_names_the_tool_only_on_a_windows_host(self):  # review F5
+        """on POSIX `mvn.bat` is another program than `mvn`: at run it is unlisted there, listed on a Windows host; the
+        file still loads anywhere (the adapter file is read on every OS, the run happens on the target's)"""
+        self.pr()
+        prog = self.program("maven/bin/mvn.bat")
+        path = self.adapter(tool_toml("mvn.bat"))
+        self.refused("--mutants-cmd", prog, command="mvn.bat")
+        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
+            r, env = self.cli("mutants", path, "--mutants-cmd", prog)
         self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
 
     def test_the_r3_fingerprint_does_not_probe_an_unlisted_tool(self):

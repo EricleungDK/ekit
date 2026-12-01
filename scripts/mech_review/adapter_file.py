@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import string
+import sys
 import unicodedata
 
 from . import parser_cmd, tomlfile
@@ -441,16 +442,22 @@ TOOLS = {"stryker": ("stryker", r"stryker(?:\.js)?"), "dotnet-stryker": ("dotnet
          "gradle": ("gradle", "gradle")}
 
 
-def tool(word):
-    """the TOOLS entry a program word (a bare name or a path) names, else None."""
-    return next((t for t, (names, _) in TOOLS.items() if re.fullmatch(names, _name(word))), None)
+WINDOWS_HOST = sys.platform.startswith(("win", "cygwin"))  # the OS the engine runs on: a seam the tests set
+
+
+def tool(word, windows=True):
+    """the TOOLS entry a program word (a bare name or a path) names, else None. windows: Windows' `.exe` `.cmd` `.bat`
+    `.com` name the same tool (at load, where the file is read on any OS for a run on its target's)."""
+    return next((t for t, (names, _) in TOOLS.items() if re.fullmatch(names, _name(word, windows))), None)
 
 
 def listed(word, prog):
     """True when the program word, the path it resolves to (prog: found on PATH, or the absolute word) and the file prog's
-    links lead to are one TOOLS entry's: the name the command gives, the name it is found by, the real file's name."""
-    t = tool(word)
-    return t is not None and tool(prog) == t and bool(re.fullmatch(TOOLS[t][1], _name(os.path.realpath(prog))))
+    links lead to are one TOOLS entry's: the name the command gives, the name it is found by, the real file's name. At
+    run, on this host: Windows' suffixes name the tool only on a Windows host (on POSIX `mvn.bat` is another program)."""
+    t = tool(word, WINDOWS_HOST)
+    return (t is not None and tool(prog, WINDOWS_HOST) == t
+            and bool(re.fullmatch(TOOLS[t][1], _name(os.path.realpath(prog), WINDOWS_HOST))))
 
 
 def unlisted(word):
@@ -468,9 +475,11 @@ def launcher(word):
     return bool(INTERPRETERS.fullmatch(name) or LAUNCHERS.fullmatch(name))
 
 
-def _name(word):
-    """a program word's name as the rules compare it: its last path part, lower case, no `.exe` `.cmd` `.bat` `.com`."""
-    return re.sub(r"\.(?:exe|cmd|bat|com)$", "", re.split(r"[\\/]", word)[-1].lower())
+def _name(word, windows=True):
+    """a program word's name as the rules compare it: its last path part, lower case, without `.exe` `.cmd` `.bat`
+    `.com` (windows) or as it is."""
+    name = re.split(r"[\\/]", word)[-1].lower()
+    return re.sub(r"\.(?:exe|cmd|bat|com)$", "", name) if windows else name
 
 
 def _lines_format(d, f):
