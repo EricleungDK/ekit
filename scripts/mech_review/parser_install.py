@@ -50,7 +50,11 @@ def main(argv, dir_arg):
         return 2
     rc = 0
     if args.run:
-        out["failed"] = parser_cmd.install(parser, at, sys.stderr)["failed"] if parser else None
+        try:
+            out["failed"] = parser_cmd.install(parser, at, sys.stderr)["failed"] if parser else None
+        except parser_cmd.RecordWriteError as e:
+            print(f"mech-review: {e}", file=sys.stderr)
+            return 1
         rc = 1 if out["failed"] or (out["program"] and not parser_cmd.is_program(out["program"])) else 0
     print(json.dumps(out))
     return rc

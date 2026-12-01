@@ -263,11 +263,11 @@ def install(parser, at, log):
     `python -m pip` would import), and record how they went (record_path): {"steps", "failed": null or {step (from 1),
     argv, status (the exit code, `cannot run: <why>`, or `did not finish`), output (its last 400 characters)}}. Stops
     at the first step that fails. The record is written before each step too, naming it as `did not finish` (#108 F7):
-    a run killed in a hung step (the workflow step's timeout bounds it) still names that step. Each step's output goes
-    to log. Returns the record."""
+    a run killed in a hung step (the workflow step's timeout bounds it) still names that step; one killed between a
+    step's end and the next step's write, a moment, leaves the earlier step named as not finished. Each step's output
+    goes to log. Returns the record; RecordWriteError when it cannot be written."""
     steps = install_steps(parser, at)
     failed = None
-    os.makedirs(os.path.dirname(record_path(parser, at)), exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ekit-parser-install-") as cwd:
         for i, argv in enumerate(steps, 1):
             _write_record(parser, at, steps, {"step": i, "argv": argv, "status": UNFINISHED, "output": ""})
@@ -288,10 +288,29 @@ UNFINISHED = "did not finish"  # a step's status in the record while it runs (#1
 CANNOT_RUN = "cannot run: "  # a step's status when the OS could not start it, before why
 
 
+class RecordWriteError(Exception):
+    """the install record cannot be written (a dir at its path, a home that is not writable): `--run` names it."""
+
+
 def _write_record(parser, at, steps, failed):
-    rec = {"steps": steps, "failed": failed}
-    with open(record_path(parser, at), "w", encoding="utf-8") as f:
-        json.dump(rec, f)
+    """write the record whole, never through a link: a temp file in the same dir, then os.replace over the path (a
+    link planted there is replaced, the file it names untouched). RecordWriteError when it cannot be written."""
+    rec, path = {"steps": steps, "failed": failed}, record_path(parser, at)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".install-", suffix=".tmp")
+    except OSError as e:
+        raise RecordWriteError(f"cannot write the install record {path}: {e.strerror or e}") from None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(rec, f)
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise RecordWriteError(f"cannot write the install record {path}: {e.strerror or e}") from None
     return rec
 
 

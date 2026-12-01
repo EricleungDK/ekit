@@ -256,6 +256,31 @@ class InstallStep(Fixture):
         self.assertTrue(note.endswith(f"(pip mini-facts 1.0.0): install step 1 of 2 failed (did not finish): "
                                       f"`python3 -m venv {prefix}`"), note)
 
+    def test_the_record_is_written_through_no_link_and_an_unwritable_one_is_named(self):
+        """review F7 round 2: a link planted at the record path is replaced, never followed (the file it names is
+        untouched); a directory there fails `--run` with exit 1 and a message naming it, no traceback."""
+        prefix, _ = self.steps()
+        tools = self.fake_python3("sys.exit(1)\n")
+        victim = os.path.join(self.tmp, "victim")
+        with open(victim, "w") as f:
+            f.write("keep me")
+        os.makedirs(os.path.dirname(prefix))
+        os.symlink(victim, prefix + ".install.json")
+        with mock.patch.dict(os.environ, {"PATH": tools}):
+            rc, got = self.install()
+        with open(victim) as f:
+            self.assertEqual(f.read(), "keep me")
+        self.assertFalse(os.path.islink(prefix + ".install.json"))
+        self.assertEqual((rc, got["failed"]["step"]), (1, 1))
+        os.unlink(prefix + ".install.json")
+        os.mkdir(prefix + ".install.json")
+        with mock.patch.dict(os.environ, {"PATH": tools}):
+            r = _kit.run_cli(["parser-install", "--repo", self.repo, "--base", self.base, "--stack", "mini", "--run"])
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertTrue(r.stderr.startswith(f"mech-review: cannot write the install record {prefix}.install.json: "),
+                        r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_go_installs_on_windows_with_no_env_program(self):
         """review F4: go's step sets GOBIN through `env`, which Windows lacks; there the engine's own Python sets it and
         starts go (argv, no shell), and the program lands where program_path looks (`<prefix>/bin/<name>.exe`)."""
