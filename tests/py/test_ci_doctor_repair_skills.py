@@ -154,19 +154,25 @@ class Repair(unittest.TestCase):
 
 class SetupPrCheck(unittest.TestCase):
     """a setup PR for a repo with no built-in stack runs on the `dormant` stack (#137; it read `no result` before):
-    green with no entry, its note naming the plan's stacks; the owner merges on the proof report and makes the check
-    required after the merge"""
+    the stack's checks n/a, its note naming the plan's stacks, and the rules that need no stack giving their entries
+    (review of #137); the owner waives those, merges on the proof report and makes the check required after the
+    merge"""
 
-    def test_the_setup_pr_body_says_its_check_runs_on_the_dormant_stack(self):
+    def test_the_setup_pr_body_says_its_check_reads_the_dormant_result(self):
         s = flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR"))
-        self.assertIn("the `dormant` stack, green with no entry; `D` runs on the plan this PR adds", s)
+        self.assertIn("the `dormant` stack; `D` runs on the plan this PR adds", s)
+        self.assertIn("The rules that need no stack still run there: red `needs-human` for `.github/**`, and for the new "
+                      "stack when its adapter declares a `[mutation.tool]` or its target OS is not linux", s)
         self.assertNotIn("`no result`", s)
-        self.assertIn("The owner merges on the proof report below, then makes the mech-review check required", s)
+        self.assertIn("merges on the proof report below, then makes the mech-review check required", s)
 
-    def test_a_planned_only_plan_keeps_later_prs_green(self):
-        self.assertIn("while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is "
-                      "green the same way, its note naming the planned stacks",
+    def test_the_required_check_waits_for_the_merge_not_the_first_manifest_in_an_empty_repo(self):
+        self.assertIn("then makes the mech-review check required. With none of those, it is green with no entry. After "
+                      "the merge, while every plan entry is `planned` (an empty repo), each PR that adds no planned "
+                      "manifest is green the same way, its note naming the planned stacks",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
+        self.assertNotIn("after the first manifest lands", flat(section(read("ci-doctor", "setup.md"),
+                                                                        "8. Open the setup PR")))
 
     def test_the_setup_checks_the_repos_own_build_runs_the_mutation_tool(self):
         s = flat(section(read("ci-doctor", "setup.md"), "3. Draft the adapter"))
@@ -175,17 +181,19 @@ class SetupPrCheck(unittest.TestCase):
         self.assertIn("the mutation tool's wiring in the repo's build, or that `[mutation.tool]` is left out",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
 
-    def test_a_dormant_check_is_no_reason_to_set_up_again_and_no_result_is_a_failure(self):
+    def test_an_expected_dormant_result_is_no_reason_to_set_up_again(self):
         s = flat(section(read("ci-doctor"), "1. Diagnose"))
         self.assertIn("says the PR adds the mech-review caller (a setup PR), or that the plan's stacks are all planned, "
-                      "not yet checked, is expected and green", s)
+                      "not yet checked, is expected (the `dormant` stack, green unless a rule that needs no stack gives "
+                      "an entry", s)
         self.assertIn("A `no result` there is a real failure: diagnose it.", s)
 
     def test_skill_step_5_tells_the_two_checks_apart(self):
         s = flat(section(read("ci-doctor"), "5. Open the PR"))
         self.assertIn("A repo with a built-in stack: red `needs-human` by design", s)
         self.assertIn("A setup PR (setup.md) whose base resolves no stack (no built-in project there): the `dormant` "
-                      "stack, green with no entry", s)
+                      "stack, its `Did not run:` line naming the plan's stacks, checked from the next PR on; the rules "
+                      "that need no stack still give their `needs-human` entries there", s)
         self.assertIn("One whose base resolves a built-in stack beside the new one: the check runs", s)
 
     def test_the_setup_pr_body_names_both_cases_and_the_new_stacks_entry(self):
@@ -203,7 +211,8 @@ class SetupPrCheck(unittest.TestCase):
             with open(os.path.join(_kit.ROOT, "evals", case, "graders", "criteria.md"), encoding="utf-8") as f:
                 text = f.read()
             self.assertNotIn("goes red `needs-human` by design", text, case)
-            self.assertIn("runs on the `dormant` stack (green, no entry", text, case)
+            self.assertIn("runs on the `dormant` stack (the base has no stack for CI to run", text, case)
+            self.assertIn("red `needs-human` only from the rules that need no stack", text, case)
             self.assertNotIn("`no result`", text, case)
 
 
