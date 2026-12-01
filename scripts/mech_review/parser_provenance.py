@@ -27,6 +27,7 @@ import json
 import os
 import re
 import stat
+import unicodedata
 
 from . import programs
 
@@ -58,12 +59,15 @@ ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 
 def _line(text):
-    """text as one bounded line: each control character (C0, DEL, C1, U+2028, U+2029) shown as an escape, never kept,
-    and at most MAX_WHY characters, so a name or record never starts a line (a workflow command) or floods a log."""
+    """text as one bounded line: each control character (C0, DEL, C1, U+2028, U+2029), format character (category Cf:
+    U+202E, U+2066, U+200B: text that reads otherwise than it is) and lone surrogate (Cs: a name that is not UTF-8, which
+    a strict encoder cannot print) shown as an escape, never kept, and at most MAX_WHY characters, so a name or record
+    never starts a line (a workflow command), hides its text, breaks the output or floods a log."""
     def show(c):
         if c in ESCAPES:
             return ESCAPES[c]
-        return f"\\u{ord(c):04x}" if ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" else c
+        odd = ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" or unicodedata.category(c) in ("Cf", "Cs")
+        return f"\\u{ord(c):04x}" if odd else c
 
     out = "".join(show(c) for c in text[:MAX_WHY * 8])
     return out if len(out) <= MAX_WHY else out[:MAX_WHY - 1] + "\u2026"

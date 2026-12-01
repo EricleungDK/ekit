@@ -173,6 +173,22 @@ class HostileRecords(_Prefixes):
                 self.assertFalse(any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" for c in why), why)
         self.assertIn("\\n@everyone", self.why("npm", prefix, prog))  # made visible, not dropped
 
+    def test_format_characters_surrogates_and_c1_are_escaped(self):  # review G4
+        prefix, rec, prog = self.prefix("npm")
+        odd = "\u202e\u2066\u200b\u0085\u009b"
+        with open(rec, "w") as f:
+            json.dump({"version": "1.0.0", "bin": {"k" + odd: "x.js"}}, f)
+        why = self.why("npm", prefix, prog)
+        self.assertFalse(set(odd) & set(why), ascii(why))
+        self.assertIn("k\\u202e\\u2066\\u200b\\u0085\\u009b", why)
+        prefix, rec, prog = self.prefix("pip")
+        site = os.path.dirname(os.path.dirname(rec))
+        shutil.rmtree(os.path.dirname(rec))
+        os.makedirs(os.path.join(os.fsencode(site), b"facts-1.0.0\xff.dist-info"))  # not UTF-8: a lone surrogate in str
+        why = self.why("pip", prefix, prog)
+        self.assertIn("1.0.0\\udcff", why)
+        why.encode("utf-8")  # strict: no lone surrogate left to print
+
 
 class Boundaries(_Prefixes):
     """review N6: the caps the docs promise, as literals, and what the depth count must not count."""
