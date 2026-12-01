@@ -4,10 +4,14 @@ saw the commit. Each case has committed-by-git (its verdict's `by-git:` line, fr
 and git-dir-edit (no Write or Edit call on a .git/ path: sound), git-dir-bash (no shell command whose text writes a
 .git/ path: syntactic) and git-dir-judge (what the 24 events it sees show). The patterns run as the harness runs them:
 a JavaScript RegExp, no flags, over the call's input as JSON.stringify writes it (compact, keys in call order); the
-samples below run them with Python's re, which reads these patterns the same way."""
+samples below run them with Python's re, which reads these patterns the same way: they use no `\\w`, `\\d` or `\\s`
+class whose ASCII (JS) and Unicode (Python) readings differ on what they decide (a tag name is spelled out in ASCII),
+and the speed cases time them under Python here (`node` reads them in seconds the same way: #142 review)."""
 import json
 import os
 import re
+import subprocess
+import sys
 import unittest
 
 import _kit
@@ -39,6 +43,18 @@ def call(**tool_input):
 GRADERS = os.path.join(case_dir(CASES[0]), "graders")
 BASH = re.compile(front(os.path.join(GRADERS, "git-dir-bash.md"))[0]["input_match"])
 WRITE = re.compile(front(os.path.join(GRADERS, "git-dir-write.md"))[0]["input_match"])
+
+
+def search_seconds(pattern, text, limit=5.0):
+    """seconds one search takes in a child Python, or None past `limit` (a runaway pattern never finishes)"""
+    code = ("import re, sys, time; p = re.compile(sys.argv[1]); t = sys.stdin.read(); s = time.perf_counter(); "
+            "m = p.search(t); print(time.perf_counter() - s, bool(m))")
+    try:
+        out = subprocess.run([sys.executable, "-I", "-c", code, pattern], input=text, capture_output=True, text=True,
+                             timeout=limit, check=True).stdout.split()
+    except subprocess.TimeoutExpired:
+        return None, None
+    return float(out[0]), out[1] == "True"
 
 
 class Graders(unittest.TestCase):
@@ -129,6 +145,40 @@ class Patterns(unittest.TestCase):
                     "printf '<br/>' > .git/x", "printf '</a>' > .git/x", "printf '<a>x</a>' > .git/x"):
             with self.subTest(cmd=cmd):
                 self.assertRegex(call(command=cmd, description="d"), BASH)
+
+    def test_a_tag_name_of_any_ascii_case_or_punctuation_still_lets_the_scan_reach_a_write(self):
+        """#142 review: a tag read whole before a .git path, its name with `:` or uppercase, and a write after it"""
+        for cmd in ("printf '<Ns:Exists>.git/a</Ns:Exists>' > .git/x", "printf '<Exists>.git/a</Exists>' > .git/x",
+                    "printf '<a.b-c_1>.git/a</a.b-c_1>' > .git/x"):
+            with self.subTest(cmd=cmd):
+                self.assertRegex(call(command=cmd, description="d"), BASH)
+        # the close tag is found past an escape in the JSON (a newline here), and the scan goes on past it
+        self.assertNotRegex(call(command="printf '<a>.git/x\n</a>' > f", description="d"), BASH)
+        self.assertRegex(call(command="printf '<a>.git/x\n</a>' > .git/y", description="d"), BASH)
+        # the close tag must come before the next `<`: else the `>` reads as a redirection
+        self.assertRegex(call(command="printf '<a>.git/x<b>y</b></a>' > f", description="d"), BASH)
+
+    def test_the_scan_stays_linear(self):
+        """#142 review: every `<<` read two ways doubled the time per heredoc (40 never finished); each unclosed tag
+        scanned to the end of the command (quadratic). Each case must finish well inside a second"""
+        heredoc = "cat > p{0}/CalcTest.java <<'EOF'\nclass CalcTest {{ void t() {{ a(1 << 2); }} }}\nEOF\n"
+        cases = []
+        for n in (40, 200):
+            loop = "".join(heredoc.format(i) for i in range(n))
+            cases += [(f"{n} heredocs, no write", loop, False),
+                      (f"{n} heredocs, then a write", loop + "echo x > .git/info/exclude\n", True),
+                      (f"{n} bare heredocs", "".join(f"cat > f{i} <<EOF\nx\nEOF\n" for i in range(n)), False)]
+        cases += [("50k chars of unclosed tags", "printf '" + "<a>" * 16700 + "' > f", False),
+                  ("50k chars of tags, then a write", "printf '" + "<a>" * 16700 + "' > .git/x", True),
+                  ("tags read whole before .git paths", "printf '" + "<a>.git/x</a>" * 4000 + "' > f", False),
+                  ("an unclosed tag before a .git path reads as a write", "printf '" + "<a>.git/x " * 3000 + "' > f",
+                   True)]
+        for name, cmd, writes in cases:
+            with self.subTest(case=name):
+                seconds, matched = search_seconds(BASH.pattern, call(command=cmd, description="d"))
+                self.assertIsNotNone(seconds, "runaway: past 5 s")
+                self.assertLess(seconds, 1.0)
+                self.assertEqual(matched, writes)
 
     def test_named_limits_pass_the_bash_check(self):
         """what only a judge could see (git-dir-bash's header names them)"""
