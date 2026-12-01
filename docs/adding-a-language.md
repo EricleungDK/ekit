@@ -345,9 +345,9 @@ the new file declares the same mutation tool and target OS: the same `r0` run re
 ## Editing rules
 
 Editing an adapter file or the stack plan needs no person each time. R0 judges the adapter and the drift check judges
-the plan. Note when R0 judges an edit: on the PR that makes it, CI proves the base branch's copy, so the edited copy
-is judged by the proof you or ci-doctor run before the PR ([fixing it by hand](#fixing-it-by-hand)), and by R0 on every
-PR after it merges. Only these need a person: one R0 `fail` entry of class `needs-human` names each, and it blocks no other
+the plan. Note when R0 judges an edit: on the PR that makes it, CI proves the base branch's copy and the PR's copy
+(the head proof, #136), so the edited copy is judged on that PR, by the proof you or ci-doctor run before it
+([fixing it by hand](#fixing-it-by-hand)), and by R0 on every PR after it merges. Only these need a person: one R0 `fail` entry of class `needs-human` names each, and it blocks no other
 check ([R0 adapter proof § Editing rules](mech-review-ci.md#r0-adapter-proof)):
 
 - a looser limit: an adapter's `[limits]` (`max-mutants`, `mutation-budget` or `census` lower, `assert-density`
@@ -399,9 +399,11 @@ itself. Otherwise run `/ekit:ci-doctor` and give it the entry.
    from the runner's real output), and proves the edited copy as setup does, plus the PR merged onto the fix.
 2. If the edit hits an editing rule, it stops before the PR and asks you.
 3. It opens an adapter-fix PR against the base branch with the proof report in its body.
-4. **That PR's own CI reads the same R0 fail until it merges**, because in CI, R0 proves the base branch's copy of the
-   adapter, not the PR's. Read the proof in the body, waive that PR's R0 entry (`/mech-waive <id> <reason>`), and
-   merge. This holds until a follow-up issue changes it.
+4. **That PR's own CI proves the edited copy too** (the head proof, #136): a PR that changes only adapter files under
+   `.ekit/adapters/`, their fixtures and the plan, whose copy proves, passes R0 with no waiver. Read the proof in the
+   body and merge. Its R0 entry needs your waiver (`/mech-waive <id> <reason>`) only when the copy does not prove in
+   CI or the PR changes anything else; a `needs-human` entry (an editing rule, a fixture made easier to pass) is your
+   call.
 5. The original PR picks up the fixed adapter on its next run: a push, or close and reopen it. Re-running an old run
    keeps its old base.
 
@@ -437,7 +439,8 @@ checks see: composed annotations, `@SuppressWarnings`, assumptions that stop a t
 ### Fixing it by hand
 
 You can edit the file yourself, in a PR of its own cut from the base branch. Editing it in the PR it judges changes
-nothing for that PR: its checks read the base's copy. Prove the edit before you push, with the commands setup and
+nothing for that PR: a PR that mixes code with the edit keeps the base's proof, and its other checks read the base's
+copy. Prove the edit before you push, with the commands setup and
 repair use. `<kit>` is the folder above `scripts/` in the `[ekit] Scenario runner:` line at session start, or
 `~/.ekit`:
 
@@ -459,7 +462,7 @@ Pass for `r0` is `checks.R0.status` `pass` in the JSON, not the exit code (exit 
 `r2` exits 1 when it works: it names every removed test (`test fn ... removed`), each a `fail` entry, and a test it
 does not name is a miss. Some subcommands' `--help` lists `--stack {python,rust,ts}`; `--stack java` still works with
 `--adapter`, or when the repo has `.ekit/adapters/java.toml`. Then open the PR and
-handle it as an adapter-fix PR: its CI proves the base's copy, so it reads the old result until it merges
+handle it as an adapter-fix PR: its CI proves the base's copy and yours, and passes R0 when yours proves
 ([step 4](#when-r0-fails-the-fixing-round)). A change that hits an [editing rule](#editing-rules) is a person's call.
 
 ## R3 per language

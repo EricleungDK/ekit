@@ -485,8 +485,13 @@ class ParserR2(unittest.TestCase):
         os.remove(base_rec)
         r = _kit.run_cli(["r0", "--repo", self.repo.path, "--base", base, "--head", head, "--stack", "mini",
                           "--fixtures", MINI_FIXTURES])
-        check = json.loads(r.stdout)["checks"]["R0"]
-        self.assertEqual(check["status"], "pass", r.stdout)
+        env = json.loads(r.stdout)
+        check = env["checks"]["R0"]
+        # #136: the base's copy proves; the PR's copy (it changes [parser]) is held, never run: a person reviews it
+        self.assertEqual((check["status"], check["note"].split("; the PR's copy: ")[0]),
+                         ("fail", "static half: 17 of 17 cases proved"), r.stdout)
+        self.assertEqual([(e["class"], e["problem"].split(" (")[0]) for e in env["entries"]],
+                         [("needs-human", "parser command changed: a person reviews it before it runs")])
         self.assertTrue(os.path.exists(base_rec), "r0 did not run the base branch's parser")
         self.assertFalse(os.path.exists(pr_rec), "the PR's parser command ran")
 
