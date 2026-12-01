@@ -37,7 +37,7 @@ def _shown(ch):
 def _line(text, limit=CELL_MAX):
     """One line, cut to `limit` (CELL_MAX like a table cell) with an ellipsis. A control, bidi or zero-width character
     or a lone surrogate is shown as its escape (\\u202e), never emitted, and a cut never halves an escape."""
-    shown = [_shown(c) for c in str(text)]
+    shown = [_shown(c) for c in str(text)[:limit + 1]]  # each character shows as one or more
     if sum(map(len, shown)) <= limit:
         return "".join(shown)
     out, n = [], 0
@@ -190,7 +190,8 @@ def _table(entries, by_stack=False):
     ]
     for e in entries:
         stack = f" {_cell(e.get('stack', ''))} |" if by_stack else ""
-        rows.append(f"| {_cell(e['id'])} |{stack} {_cell(_label(e))} | {_cell(e['file'])}:{_cell(e['line'])} | "
+        at = _text(f"{_line(e['file'])}:{_line(e['line'])}", limit=2 * CELL_MAX + 1, cell=True)  # one text: no URL across
+        rows.append(f"| {_cell(e['id'])} |{stack} {_cell(_label(e))} | {at} | "
                     f"{_cell(e['problem'])} | {_cell(e['forbidden'])} |")
     return "\n".join(rows)
 
@@ -276,7 +277,7 @@ def _ready_made(waivable):
     """Per waivable entry a label and a code block holding the line to post; with 2 or more, one block for all."""
     lines = []
     for e in waivable:
-        lines += ["", f"{_text(e['id'])} · {_span(_line(e['problem']))} ({_span(_line(e['file']) + ':' + _line(e['line']))})",
+        lines += ["", f"{_text(e['id'], lead=True)} · {_span(_line(e['problem']))} ({_span(_line(e['file']) + ':' + _line(e['line']))})",
                   *_code(f"/mech-waive {_line(e['id'])} {PLACEHOLDER}")]
     if len(waivable) >= 2:
         lines += ["", "All fail entries at once",

@@ -2,15 +2,24 @@
 it is cut. The checks read the rendered markdown the way a CommonMark/GFM reader would: code spans by the spec's rule
 (a backtick run closed by the next run of the same length), table rows by their unescaped pipes, fences by their
 delimiter line."""
+import contextlib
 import copy
+import io
 import json
+import os
+import random
 import re
+import tempfile
 import unicodedata
 import unittest
+from unittest import mock
 
-import _kit  # noqa: F401 - the import puts the repo root on sys.path
+import _kit
 from scripts.mech_review import comment
 from scripts.mech_review.report import summarize
+from test_comment_cli import Api
+
+poster = _kit.load("mech-comment")
 
 SHA = "a" * 40
 HEADINGS = ("## mech-review", "### JSON")
@@ -20,13 +29,15 @@ TABLE_HEADERS = ("| id | severity | file:line | problem | forbidden |",
 # live outside a code span (`\|` is taken out first): a mention, HTML, an entity, emphasis, strikethrough, math, an
 # escape, a link or image, an autolink, an issue reference
 LIVE = re.compile(r"[@<&~$\\*]|\]\(|://|(?i:www\.)|#\d|(?i:\bgh-\d)")
-BLOCK_START = re.compile(r"^( {4}|\t| {0,3}(#|>|[-*+](\s|$)|\d+[.)](\s|$)|=+\s*$|-+\s*$|`{3}|~{3}|\|))")
+# a block a line can start: a backtick fence only when no backtick follows its run (CommonMark: a backtick fence's info
+# string holds none), so a line that starts with a code span starts no fence
+BLOCK_START = re.compile(r"^( {4}|\t| {0,3}(#|>|[-*+](\s|$)|\d+[.)](\s|$)|=+\s*$|-+\s*$|`{3,}[^`]*$|~{3}|\|))")
 INVISIBLE = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 
 
 def split_spans(line):
-    """(text outside code spans, [span contents]) by CommonMark's rule, a backslash escaping the next character outside
-    a span; None when a backtick run is left open."""
+    """(text outside code spans, a NUL where each span was, [span contents]) by CommonMark's rule, a backslash escaping
+    the next character outside a span; None when a backtick run is left open."""
     out, inner, i = [], [], 0
     while i < len(line):
         c = line[i]
@@ -41,10 +52,13 @@ def split_spans(line):
             if not close:
                 return None
             inner.append(line[j:close.start()])
+            out.append("\0")
             i = close.end()
         else:
-            out.append(c)
-            i += 1
+            j = re.compile(r"[\\`]").search(line, i + 1)
+            j = j.start() if j else len(line)
+            out.append(line[i:j])
+            i = j
     return "".join(out), inner
 
 
@@ -56,7 +70,7 @@ def pipes(line):
 def problems(body, env):
     """Every way the rendered comment lets text render live; [] when it is inert."""
     found = []
-    for ch in body:
+    for ch in sorted(set(body)):
         if unicodedata.category(ch) in INVISIBLE and ch != "\n":
             found.append(f"invisible character emitted: U+{ord(ch):04X}")
     lines = body.split("\n")
@@ -98,8 +112,10 @@ def problems(body, env):
             found.append(f"line {n}: a code span left open: {line!r}")
             continue
         outside = parts[0].replace("\\|", "")
-        if line.startswith("**") and line.endswith("**"):
+        if line.startswith("**") and line.endswith("**"):  # the headline
             outside = outside[2:-2]
+        elif line.startswith("**no result** for head "):  # the crash comment's
+            outside = outside[len("**no result**"):]
         if re.fullmatch(r"_showing first \d+ of \d+ entries_", line):
             outside = ""
         live = LIVE.search(outside)
@@ -136,11 +152,171 @@ class Inert(unittest.TestCase):
         return body
 
 
+HOSTILE = "@octocat @org/team <img src=x> ![x](https://e.vil/p.png) [a](http://e.vil) www.e.vil #12 GH-12 &amp; " \
+          "**bold** _em_ ~~s~~ $x$ <!-- mech-review --> </details> \\| a\\\\|b `x`` ``` ~~~\n## FORGED\n> q\n- l\n1. n"
+
+
+def body_text(body):
+    """the comment without its JSON block, where every field is also, as JSON"""
+    return body.split("\n### JSON\n")[0]
+
+
 class TestTableCells(Inert):
     def test_a_problem_cut_inside_its_code_span_leaves_no_span_open_and_no_ping(self):
         problem = "parser failed (cannot run: `@octocat <img src=x> **bold** " + "Z" * 300 + "`)"
         body = self.assertInert(envelope([entry(problem=problem)]))
         self.assertIn("@octocat", body)
+
+    def test_a_problem_with_no_code_span_renders_no_mention_and_no_remote_image(self):
+        body = self.assertInert(envelope([entry(problem="names no such bin (@everyone ![x](https://e.vil/p.png)")]))
+        self.assertIn("| `names no such bin (@everyone ![x](https://e.vil/p.png)` |", body)
+
+    def test_a_cut_at_every_place_near_the_bound_leaves_no_span_open_no_half_escape_and_the_row_whole(self):
+        for tail in ("`@x <b>`", "a\\|b `c|d` e", "\\\\\\|", "`` `@x` ``", "|||", "\\", "`", "‮‮"):
+            for k in range(comment.CELL_MAX - 12, comment.CELL_MAX + 4):
+                with self.subTest(tail=tail, k=k):
+                    self.assertInert(envelope([entry(problem="p" * k + tail, file="f" * k + tail, forbidden=tail * 40)]))
+
+    def test_an_escape_is_never_cut_in_half(self):
+        body = comment.render(envelope([entry(problem="a" * (comment.CELL_MAX - 3) + "‮" * 3)]))
+        self.assertIn("| " + "a" * (comment.CELL_MAX - 3) + "… |", body)  # the escape is six characters: no room
+
+    def test_an_ordinary_problem_with_its_own_code_span_reads_as_written(self):
+        body = self.assertInert(envelope([entry(problem="parser `mini-facts` on src/a.mini: exit 2 | see `a|b`")]))
+        self.assertIn("| parser `mini-facts` on src/a.mini: exit 2 \\| see `a\\|b` |", body)
+
+    def test_a_snake_case_name_stays_plain_and_an_emphasis_underscore_does_not(self):
+        body = self.assertInert(envelope([entry(file="tests/test_a_b.py", problem="_x_ y")]))
+        self.assertIn("| tests/test_a_b.py:7 | `_x_ y` |", body)
+
+
+class TestNotRunLine(Inert):
+    def test_a_note_with_line_breaks_stays_on_the_did_not_run_line_and_renders_nothing(self):
+        body = self.assertInert(envelope([], R1={"status": "n/a", "note": "x\n## FORGED all pass\n@octocat <img src=x>"}))
+        self.assertIn("\nDid not run: R1 (`x ## FORGED all pass @octocat <img src=x>`)\n", body)
+
+    def test_the_line_is_bounded_whatever_the_notes(self):
+        checks = {c: {"status": "n/a", "note": "`" + "@n\n" * 5000} for c in comment.CHECK_ORDER}
+        body = self.assertInert(envelope([], **checks))
+        [line] = [x for x in body.split("\n") if x.startswith("Did not run: ")]
+        self.assertLessEqual(len(line), len("Did not run: ") + 6 * (len("R0 (``  ``); ") + comment.CELL_MAX))
+        self.assertEqual(line.count("…"), 6)
+
+    def test_an_ordinary_note_reads_as_today(self):
+        body = self.assertInert(envelope([], R1={"status": "n/a", "note": "toolchain absent: `cargo` not found (env): "
+                                                                     "set setup-command"}))
+        self.assertIn("\nDid not run: R1 (toolchain absent: `cargo` not found (env): set setup-command)\n", body)
+
+
+class TestInvisibleCharacters(Inert):
+    TEXT = "a‮b⁦c​d\x1b[31me\x85f g h﻿i\udc80j\U000e0041k"
+    SHOWN = "a\\u202eb\\u2066c\\u200bd\\x1b[31me\\x85f\\u2028g\\u2029h\\ufeffi\\udc80j\\U000e0041k"
+
+    def test_controls_bidi_zero_width_and_lone_surrogates_are_shown_as_escapes(self):
+        body = self.assertInert(envelope([entry(problem=self.TEXT)], R1={"status": "n/a", "note": self.TEXT}))
+        self.assertIn(f"| `{self.SHOWN}` |", body)
+        self.assertIn(f"Did not run: R1 (`{self.SHOWN}`)", body)
+
+    def test_a_file_name_with_a_lone_surrogate_is_posted_and_written_to_the_job_summary(self):
+        name = os.fsdecode(b"src/a\xff.py")  # how os.listdir hands a name that is no UTF-8
+        with tempfile.TemporaryDirectory() as tmp:
+            path, summary = os.path.join(tmp, "env.json"), os.path.join(tmp, "summary.md")
+            with open(path, "w") as f:
+                json.dump(envelope([entry(file=name)]), f)
+            api, out, err = Api(), io.StringIO(), io.StringIO()
+            env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_API_URL": api.url, "GITHUB_STEP_SUMMARY": summary}
+            try:
+                with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = poster.main(["--pr", "5", "--envelope", path])
+            finally:
+                api.close()
+            self.assertEqual(rc, 1, err.getvalue())
+            with open(summary, encoding="utf-8") as f:
+                written = f.read()
+        self.assertEqual(api.writes, [written])
+        self.assertIn("| `src/a\\udcff.py:7` |", written)
+        self.assertEqual(problems(written, None), [])
+
+
+def every_field(text, tagged=True):
+    """a result with `text` in every field the comment prints, after a tag naming the field unless `tagged` is False"""
+    def t(tag):
+        return f"{tag}Z {text}" if tagged else text
+    e = entry(id=t("id"), stack=t("stk"), file=t("file"), line=t("line"), problem=t("prob"), forbidden=t("forb"),
+              blocked=t("blk"), check="R2")
+    w = entry(id=t("wid"), severity="waived", waiver={"by": t("wby"), "reason": t("wrs")})
+    env = envelope([e, w], R0={"status": "pass", "note": t("rzero")}, R1={"status": "n/a", "note": t("nrun")},
+                   D={"status": "pass", "note": "", "messages": [t("plan")]},
+                   R3={"status": "partial", "tested": 1, "total": 2,
+                       "timing": {"wall_s": 1, "slowest": [{"name": t("slow"), "s": 1}]}})
+    env["summary"], env["head"] = t("summ"), t("head")
+    env["waivers_ignored"] = [{"id": t("iid"), "by": t("iby"), "why": t("iwhy"), "url": "u"}]
+    env["stacks"] = [{"name": t(f"sn{i}"), "stack": t(f"sk{i}"), "project_dir": t(f"sd{i}"), "summary": t(f"ss{i}"),
+                      "checks": env["checks"]} for i in range(2)]
+    tags = ["id", "stk", "file", "line", "prob", "forb", "blk", "wid", "wby", "wrs", "rzero", "nrun", "plan", "slow",
+            "summ", "head", "iid", "iby", "iwhy", "sn0", "sk0", "sd0", "ss0", "sn1"]
+    return env, [tag + "Z" for tag in tags]
+
+
+class TestEveryField(Inert):
+    def test_hostile_text_in_every_field_the_comment_prints_is_shown_and_inert(self):
+        env, tags = every_field(HOSTILE)
+        body = self.assertInert(env)
+        shown = body_text(body)
+        for tag in tags:
+            self.assertIn(tag, shown)
+
+    def test_a_stack_name_or_an_entry_id_that_starts_a_line_starts_no_block(self):
+        for name in ("1. x", "- x", "+ x", "# x", "    x", "|---|", "===", "> x", "```x", "~~~", "", "`x`", "1) x"):
+            with self.subTest(name=name):
+                env, _ = every_field("ok")
+                env["stacks"][0]["name"] = env["entries"][0]["id"] = name
+                self.assertInert(env)
+
+    def test_a_field_cannot_close_the_waive_lines_code_block(self):
+        body = self.assertInert(envelope([entry(id="R2-a\n```\n@octocat"), entry(id="R2-b ~~~~\n````")]))
+        self.assertIn("\n````\n/mech-waive R2-a ``` @octocat <why this is OK>\n", body)
+
+    def test_the_crash_comment_shows_its_head_and_reason_inert(self):
+        body = comment.render_crash("@octocat\n## x", "r2 job: " + HOSTILE)
+        self.assertEqual(problems(body, None), [], body)
+        self.assertIn("FORGED", body)
+
+    def test_an_ordinary_crash_reason_reads_as_today(self):
+        self.assertIn("\nreason: r2 job: no JSON; red job: no JSON\n", comment.render_crash(SHA, "r2 job: no JSON; red job: no JSON"))
+
+
+class TestResultJson(unittest.TestCase):
+    def test_the_result_and_its_json_block_are_unchanged_only_the_rendered_text_changes(self):
+        env, _ = every_field(HOSTILE + TestInvisibleCharacters.TEXT)
+        before = copy.deepcopy(env)
+        body = comment.render(env)
+        self.assertEqual(env, before)
+        block = re.search(r"\n### JSON\n\n(`{3,})json\n(.*)\n\1\n$", body, re.S).group(2)
+        self.assertEqual(block, json.dumps(before, indent=2))
+
+
+ALPHABET = list("`````\\\\|||@<>[]()!*_~#$&:/.-+=1 aZ\n\r\t") + ["www.", "://", "GH-", "<!--", "</details>", "&amp;",
+                                                                    "‮", "⁦", "​", "\x00", "\x1b", "\x85",
+                                                                    " ", "\udc80", "﻿", "é", "…"]
+
+
+class TestFuzz(Inert):
+    def test_thousands_of_hostile_strings_cut_at_every_bound_render_inert(self):
+        rng = random.Random(20261201)
+        bounds = (comment.CELL_MAX, comment.LINE_MAX)
+        for n in range(1000):
+            pad = rng.choice(bounds) + rng.randint(-8, 3)
+            text = "".join(rng.choice(ALPHABET) for _ in range(rng.randint(1, 40)))
+            if rng.random() < 0.5:
+                text = "x" * (pad - len(text) // 2) + text
+            env, _ = every_field(text, tagged=rng.random() < 0.5)
+            body = comment.render(env)
+            found = problems(body, env)
+            if found:
+                self.fail(f"seed 20261201, case {n}, text {text!r}: {found[:3]}")
+            crash = comment.render_crash(text, text)
+            self.assertEqual(problems(crash, None), [], f"case {n}: {text!r}")
 
 
 if __name__ == "__main__":
