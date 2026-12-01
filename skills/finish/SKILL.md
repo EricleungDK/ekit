@@ -47,6 +47,7 @@ Keep the `## Finish: done` / `## Finish: blocked` line as written: in an orchest
 Mech <head sha>: R1 <status> · R2 <status> · R3 <status> · R4 <status>
 TDD: <test> red (`<failure line>`) → green (`<cmd>` exit 0)
 <the `N of M features working` line `RUN check` printed, as printed>
+Backed by: <the lines `RUN check` and `task-verify.py check` printed for the green, as printed>
 Env: <the line `preflight.py --env` printed>
 Verification debt: <items, or none>
 Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
@@ -54,6 +55,8 @@ Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
 ```
 
 Scenario row evidence: `RUN run <id>` → `PASS <id>`, `<results.json / transcript path>`, `RUN check` exit 0. A scenario with `artifacts` in results.json (screenshots): add their paths to the row.
+
+Backed by: a green check may rest on a run you did not start in this round: a pass is recorded per tree, so a full scenario run (yours, or local CI's scenarios step) or a verify command's pass on these same files counts, and so does a pass of a command declared to cover another (`task-verify.py covers`). Copy the lines that name the run behind each green, as printed, never from memory: `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`; `task-verify.py --repo <checkout> check <session>` exit 0 prints one line per verify command, `passed on these files` or `covered by <command>, which passed on these files`. A ✅ row whose evidence is a scenario or verify command names that run in its Evidence cell too.
 
 Features line: copy the `N of M features working` line `RUN check` printed, as printed ([scenarios.md](scenarios.md)); never count by hand. `RUN check` printed none → leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working: scenarios.md says when.
 

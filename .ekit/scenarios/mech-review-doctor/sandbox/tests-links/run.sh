@@ -8,10 +8,13 @@ link_repo() { n=$((n + 1)); R="$PWD/r$n-$1"; py_repo "$R"; mkdir -p "$(dirname "
   [[ "$(git -C "$R" ls-files -s "tests/$2" | cut -c1-6)" == 120000 ]] || fail "$1: tests/$2 is not a tracked link"
   plain_ok "$R" "$1"; }
 
-# 2. links mutmut's copy cannot follow: prompt, named, no hang
-bad_link() { link_repo "$1" "$2" "$3"; local s=$SECONDS
+# 2. links mutmut's copy cannot follow: prompt, named, no hang. Prompt is CPU time, not wall time: a busy machine
+# (a second full scenario run beside this one) stretches the wall clock, never the work doctor does (#141). A hang
+# that burns no CPU (a lock, a sleep) is still caught: doc fails on mr's exit 124 at the MR_LIMIT wall bound (90 s)
+bad_link() { link_repo "$1" "$2" "$3"
   doc "$1" "$R"; sandbox_fail "$1"
-  (( SECONDS - s < 30 )) || fail "$1: doctor took $((SECONDS - s))s, want a prompt answer"
+  local cpu; cpu=$(<"$PWD/mr.cpu")
+  (( cpu < 30 )) || fail "$1: doctor used ${cpu}s of CPU, want a prompt answer"
   has "$1 copy fails" "$PROBLEM" "sandbox cannot be built"
   has "$1 names the link" "$PROBLEM" "\`tests/$2\`"; }
 bad_link up up ..

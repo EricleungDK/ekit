@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,14 @@ def fd_output():
                 os.close(old)
             f.seek(0)
             box.append(f.read().decode())
+
+
+def backed(result):
+    """(exit code, what check said after its first line) of a green check, whose first line names the recorded full
+    pass that backs it (#141); a result that is not one is returned as it is, to fail the comparison."""
+    code, out = result
+    first, _, rest = out.partition("\n")
+    return (code, rest) if first.startswith("fresh PASS: ") else result
 
 
 class TestTreeHash(unittest.TestCase):
@@ -911,7 +920,7 @@ class TestRun(unittest.TestCase):
         self.main("exit 1\n")
         self.assertEqual(self.check(), (1, "last run FAIL\n"))
         self.main("exit 0\n")
-        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(backed(self.check()), (0, ""))
 
     def can_fail(self, script, stdout=None, run_file="run.sh"):
         """`can-fail HEAD` in-process: (exit code, what it printed). stdout: the stream it writes to."""
@@ -1207,6 +1216,7 @@ class TestFeatures(unittest.TestCase):
         doc["scenarios"] += [{"id": "x", "feature": ["x"]}, {"id": "y", "feature": 3}, "not a row"]
         with open(path, "w") as f:
             json.dump(doc, f)
+        shutil.rmtree(scenarios.passes_dir(self.repo))  # results.json read: no recorded pass answers first
         self.assertEqual(self.cli("check"), (0, "1 of 1 features working\n"))
 
     def test_no_marked_scenario_leaves_the_features_line_out(self):
@@ -1234,7 +1244,7 @@ class TestFeatures(unittest.TestCase):
         self.scenario("login", PASSES, "log in")
         self.scenario("logout", PASSES, "log out")
         self.cli("run")
-        self.assertEqual(self.cli("check"), (0, "2 of 2 features working\n"))
+        self.assertEqual(backed(self.cli("check")), (0, "2 of 2 features working\n"))
         self.scenario("logout", FAILS, "log out")
         self.cli("run")
         self.assertEqual(self.cli("check"), (1, "last run FAIL\n1 of 2 features working\n"))
@@ -1248,7 +1258,7 @@ class TestFeatures(unittest.TestCase):
         self.assertEqual(self.cli("check"), (1, "partial run: only 'login' was run; run all scenarios\n"))
         self.scenario("login", PASSES)
         self.cli("run")
-        self.assertEqual(self.cli("check"), (0, ""))
+        self.assertEqual(backed(self.cli("check")), (0, ""))
 
     def test_check_after_a_run_this_host_could_not_do_keeps_cannot_run_here_first(self):
         self.scenario("login", PASSES, "log in")

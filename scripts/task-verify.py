@@ -26,16 +26,22 @@ the word (`install jq (bash finds no jq)`). A runner that is there and fails is 
 - TaskCompleted: allowed when a recorded run of the task's command exited 0 and the tree it ran on is unchanged;
   otherwise exit 2, and the reason goes to the agent on stderr. A task without a Verify line is never gated.
 
+`task-verify.py [--repo DIR] [--session ID] covers COVERED -- CMD...` declares that CMD runs a superset of the
+session's command COVERED (the whole suite after a unit's tests): a pass of CMD on the same files then counts for
+COVERED too. Declared, never inferred: with no declaration both run. It stays once there, as a verify command does.
+
 `task-verify.py [--repo DIR] check SESSION` is the Stop gate's question at a `## Finish: done` report: did every
-verify command of the session pass on the files as they are now? Exit 0 when so; 1 with one line per command that
-did not; 4 when the session has no verify command.
+verify command of the session pass on the files as they are now? Exit 0 when so, with one line per command naming
+the run that backs it (its own pass, or the covering command's); 1 with one line per command that did not; 4 when the
+session has no verify command.
 
 Commands and runs sit in the repo's common git dir (<git dir>/ekit/, or $EKIT_STATE/verify/<repo key>/): the hook
 process and a sandboxed Bash command agree on that place, and a linked worktree shares it with the main checkout.
 A sandbox that keeps the git dir read-only cannot write there: `declare` and `run` then exit 3 and say so, and the
 same command outside the sandbox is the next step.
-Each run names its worktree: a pass counts while that worktree's files are the ones the command ran on. The tree
-hash is the scenario runner's: a commit alone changes nothing.
+One record per tree (#141): a run replaces the command's earlier run on the same tree only, so a pass stays good for
+the tree it ran on. A pass counts while the files as they are hash to that tree, or while the worktree it ran in
+(each run names it) still does. The tree hash is the scenario runner's: a commit alone changes nothing.
 
 A teammate's turn end fires TaskCompleted too (agent teams). There the block is given once per tree and reason:
 a block on every try would hold the turn open for good.
@@ -119,13 +125,19 @@ def runs_of(top):
     return load(os.path.join(store(top), "verify.json"), list)
 
 
+KEEP_TREES = 20  # runs kept per command: one per tree, the latest trees
+
+
 def record(top, cmd, rc, shell=None, na=None):
-    """Replaces this worktree's earlier run of `cmd`. na: why it could not run here (rc None)."""
-    runs = [r for r in runs_of(top) if (r["top"], r["cmd"]) != (top, cmd)]
+    """Replaces the earlier run of `cmd` on the same tree (one record per tree, whichever worktree ran it); runs on
+    other trees stay. na: why it could not run here (rc None)."""
     run = {"cmd": cmd, "top": top, "tree": tree(top), "rc": rc, "shell": shell}
     if na:
         run["na"] = na
-    runs.append(run)
+    runs = [r for r in runs_of(top) if (r["cmd"], r["tree"]) != (cmd, run["tree"])]
+    mine = [r for r in runs if r["cmd"] == cmd]
+    drop = mine[:max(0, len(mine) + 1 - KEEP_TREES)]
+    runs = [r for r in runs if not any(r is d for d in drop)] + [run]
     save(os.path.join(store(top), "verify.json"), runs)
 
 
@@ -334,31 +346,70 @@ def write(path, text):
         f.write(text)
 
 
-def why_not(top, cmd):
-    """None when a recorded run of `cmd` passed on files that are still the same; else what is missing."""
-    runs = [r for r in runs_of(top) if r["cmd"] == cmd]
+def covering(top, session, cmd):
+    """The commands the session declared as covering `cmd` (`covers`), in the order declared."""
+    return load(os.path.join(store(top), "covers.json"), dict).get(session, {}).get(cmd, [])
+
+
+def cmd_covers(top, covered, words, session=None):
+    """`covers COVERED -- CMD`: a pass of CMD counts for COVERED on the same files (CMD runs a superset of it, as the
+    whole suite does of a unit's tests). Declared, never inferred; the session's own, kept like a verify command."""
+    session = session or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        print("task-verify: CLAUDE_CODE_SESSION_ID is not set: run this as a Claude Code Bash command, or set it to "
+              "the session id", file=sys.stderr)
+        return 2
+    covered, cmd = spelled([covered]), spelled(words)
+    path = os.path.join(store(top), "covers.json")
+    sessions = load(path, dict)
+    mine = sessions.setdefault(session, {}).setdefault(covered, [])
+    if cmd not in mine:
+        mine.append(cmd)
+        save(path, sessions)
+    print(f"task-verify: `{cmd}` covers `{covered}`: a pass of `{cmd}` on the same files counts for both",
+          file=sys.stderr)
+    return 0
+
+
+def why_not(top, cmd, covers=(), now=None):
+    """(None, what backs it) when a recorded run of `cmd`, or of a command declared as covering it, passed on files
+    that are still the same: the files as they are now (`top`'s tree), or the unchanged worktree it ran in.
+    Else (what is missing, None). now: `top`'s tree, when already hashed."""
+    now = tree(top) if now is None else now
+    runs = runs_of(top)
+
+    def passed(c):
+        return any(r["cmd"] == c and r["rc"] == 0 and r["tree"] and (r["tree"] == now or tree(r["top"]) == r["tree"])
+                   for r in runs)
+    if passed(cmd):
+        return None, "passed on these files"
+    for c in covers:
+        if c != cmd and passed(c):
+            return None, f"covered by `{c}`, which passed on these files"
+    runs = [r for r in runs if r["cmd"] == cmd]
     if not runs:
-        return "no run recorded"
+        return "no run recorded", None
     if runs[-1].get("na") and not any(r["rc"] == 0 for r in runs):
-        return f"n/a (env): {runs[-1]['na']}"
-    passed = [r for r in runs if r["rc"] == 0]
-    if any(r["tree"] and tree(r["top"]) == r["tree"] for r in passed):
-        return None
-    if not passed:
-        return f"the run exited {runs[-1]['rc']}"
-    return "the files changed since the passing run"
+        return f"n/a (env): {runs[-1]['na']}", None
+    here = [r for r in runs if now and r["tree"] == now]
+    if here and here[-1]["rc"] is not None:  # a pass on these files was replaced by a later failing run
+        return f"the run exited {here[-1]['rc']}", None
+    if not any(r["rc"] == 0 for r in runs):
+        return f"the run exited {runs[-1]['rc']}", None
+    return "the files changed since the passing run", None
 
 
 def cmd_check(top, session):
+    """Exit 1 with a line per command that is not green; 0 with a line per command naming the run that backs it."""
     cmds = commands(top, session)
     if not cmds:
         print("no verify command was declared for this session")
         return 4
-    red = [f"`{cmd}`: {why}" for cmd, why in ((cmd, why_not(top, cmd)) for cmd in cmds) if why]
-    if red:
-        print("\n".join(red))
-        return 1
-    return 0
+    now = tree(top)
+    said = [(cmd, why_not(top, cmd, covering(top, session, cmd), now)) for cmd in cmds]
+    red = [f"`{cmd}`: {why}" for cmd, (why, _) in said if why]
+    print("\n".join(red or [f"`{cmd}`: {how}" for cmd, (_, how) in said]))
+    return 1 if red else 0
 
 
 def hook():
@@ -370,7 +421,7 @@ def hook():
     cmd = keep(top, session, f"task:{task}", declared(data.get("task_description")))
     if not cmd or data.get("hook_event_name") == "TaskCreated":
         return 0
-    why = why_not(top, cmd)
+    why = why_not(top, cmd, covering(top, session, cmd))[0]
     if why is None:
         return 0
     if data.get("teammate_name"):
@@ -387,8 +438,8 @@ def hook():
     return 2
 
 
-USAGE = ("usage: task-verify.py [--repo DIR] [--session ID] declare -- CMD... | run -- CMD... | check SESSION | "
-         "task-verify.py --hook")
+USAGE = ("usage: task-verify.py [--repo DIR] [--session ID] declare -- CMD... | covers COVERED -- CMD... | "
+         "run -- CMD... | check SESSION | task-verify.py --hook")
 
 
 def main():
@@ -406,7 +457,13 @@ def main():
                 session = a[1]
             a = a[2:]
         check = a[0] == "check" and len(a) == 2
-        if not check and (a[0] not in ("declare", "run") or a[1] != "--" or not any(w.strip() for w in a[2:])):
+        covered = None
+        if a[0] == "covers":  # `covers COVERED -- CMD...`: the same checks as declare's, past the covered command
+            covered = a[1]
+            if not covered.split():
+                raise IndexError
+            a = ["covers"] + a[2:]
+        if not check and (a[0] not in ("declare", "run", "covers") or a[1] != "--" or not any(w.strip() for w in a[2:])):
             raise IndexError
     except IndexError:  # a word is missing, or is not the one the usage line names
         print(USAGE, file=sys.stderr)
@@ -418,13 +475,16 @@ def main():
     if check:
         return cmd_check(top, a[1])
     try:
+        if a[0] == "covers":
+            return cmd_covers(top, covered, a[2:], session)
         return cmd_declare(top, a[2:], session) if a[0] == "declare" else cmd_run(top, a[2:])
     except OSError as e:
-        # the session id goes along for declare: a shell outside the session (the user's own) does not have it
-        sid = f"--session {session or os.environ.get('CLAUDE_CODE_SESSION_ID')} " if a[0] == "declare" else ""
+        # the session id goes along for declare and covers: a shell outside the session (the user's own) lacks it
+        sid = f"--session {session or os.environ.get('CLAUDE_CODE_SESSION_ID')} " if a[0] != "run" else ""
+        verb = f"covers {shlex.quote(spelled([covered]))}" if covered else a[0]
         print(f"task-verify: nothing recorded, cannot write {e.filename}: {e.strerror}. A sandbox keeps the git dir "
               f"read-only: run it outside the sandbox, as `{launcher.line(os.path.abspath(__file__))} --repo "
-              f"{launcher.shown(top)} {sid}{a[0]} -- {shlex.quote(spelled(a[2:]))}`.", file=sys.stderr)
+              f"{launcher.shown(top)} {sid}{verb} -- {shlex.quote(spelled(a[2:]))}`.", file=sys.stderr)
         return 3
 
 
