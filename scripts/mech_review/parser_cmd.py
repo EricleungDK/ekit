@@ -59,7 +59,7 @@ INSTALLERS = {
             lambda p, v, d: [["gem", "install", p, "-v", v, "--install-dir", d, "--bindir", f"{d}/bin"]],
             "bin", lambda d: {"GEM_HOME": d, "GEM_PATH": d}),
     "go": (r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._~-]+)+", "v?" + SEMVER,
-           lambda p, v, d: [["env", f"GOBIN={d}/bin", "go", "install", f"{p}@v{v.removeprefix('v')}"]],
+           lambda p, v, d: _go_steps(p, v, d),
            "bin", lambda d: {}),
 }
 HOME_VAR = "EKIT_PARSER_HOME"  # the dir the prefixes sit under: set by the workflow (#17) and the tests, never a PR
@@ -74,6 +74,18 @@ def _pip_steps(p, v, d):
     if WIN:
         return [[sys.executable, "-m", "venv", d], [f"{d}/Scripts/python.exe", "-m", "pip", "install", f"{p}=={v}"]]
     return [["python3", "-m", "venv", d], [f"{d}/bin/python", "-m", "pip", "install", f"{p}=={v}"]]
+
+
+# go on Windows (#108 F4): no `env` program there, so the engine's own Python sets GOBIN and starts go (argv, no shell)
+GO_WIN = "import os, subprocess, sys; os.environ['GOBIN'] = sys.argv[1]; sys.exit(subprocess.call(sys.argv[2:]))"
+
+
+def _go_steps(p, v, d):
+    """go's install step: `go install` with GOBIN the prefix's bin, set by `env` (POSIX) or by the engine's Python."""
+    go = ["go", "install", f"{p}@v{v.removeprefix('v')}"]
+    if WIN:
+        return [[sys.executable, "-I", "-c", GO_WIN, f"{d}/bin", *go]]
+    return [["env", f"GOBIN={d}/bin", *go]]
 
 
 def home():

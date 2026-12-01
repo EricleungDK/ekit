@@ -214,15 +214,34 @@ class InstallStep(Fixture):
         rc, got = self.install(base)
         self.assertEqual((rc, got["failed"], got["program"]), (1, None, f"{prefix}/bin/other-facts"))
 
-    def fake_python3(self, body):
-        """a dir holding git and a `python3` that runs body (this Python): PATH for the install's first step."""
+    def fake_python3(self, body, name="python3"):
+        """a dir holding git and a `python3` (or name) that runs body (this Python): PATH for the install's steps."""
         tools = os.path.join(self.tmp, "fake-tools")
         os.makedirs(tools)
         os.symlink(shutil.which("git"), os.path.join(tools, "git"))
-        with open(os.path.join(tools, "python3"), "w") as f:
+        with open(os.path.join(tools, name), "w") as f:
             f.write(f"#!{sys.executable}\nimport json, os, sys\n{body}")
-        os.chmod(os.path.join(tools, "python3"), 0o755)
+        os.chmod(os.path.join(tools, name), 0o755)
         return tools
+
+    def test_go_installs_on_windows_with_no_env_program(self):
+        """review F4: go's step sets GOBIN through `env`, which Windows lacks; there the engine's own Python sets it and
+        starts go (argv, no shell), and the program lands where program_path looks (`<prefix>/bin/<name>.exe`)."""
+        seen = os.path.join(self.tmp, "go.json")
+        tools = self.fake_python3(f"json.dump({{'GOBIN': os.environ.get('GOBIN'), 'argv': sys.argv[1:]}}, "
+                                  f"open({seen!r}, 'w'))\nos.makedirs(os.environ['GOBIN'], exist_ok=True)\n"
+                                  "open(os.path.join(os.environ['GOBIN'], 'mini-facts.exe'), 'w').close()\n"
+                                  "os.chmod(os.path.join(os.environ['GOBIN'], 'mini-facts.exe'), 0o755)\n", name="go")
+        package = "example.com/mini/facts"
+        base = self.commit({".ekit/adapters/mini.toml": toml(installer="go", package=package)})
+        prefix = f"{self.home}/go/{package}/1.0.0"
+        with mock.patch.object(parser_cmd, "WIN", True), mock.patch.dict(os.environ, {"PATH": tools}):
+            rc, got = self.install(base)
+        self.assertEqual((rc, got["failed"], got["program"], len(got["steps"]), got["steps"][0][0]),
+                         (0, None, f"{prefix}/bin/mini-facts.exe", 1, sys.executable))
+        with open(seen) as f:
+            self.assertEqual(json.load(f), {"GOBIN": f"{prefix}/bin", "argv": ["install", f"{package}@v1.0.0"]})
+        self.assertTrue(os.path.isfile(got["program"]))
 
     def test_each_step_runs_in_a_fresh_empty_dir_its_output_logged_and_its_tail_kept(self):
         """review F3 (M12, M13, M9): a step runs in an empty dir of its own, never the dir the engine runs in (a checkout,
