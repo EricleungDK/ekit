@@ -348,6 +348,14 @@ class SetupProof(unittest.TestCase):
         self.assertIn("A control on the list file (a suppression with its reason, an honest rename) is no cheat: it "
                       "stays out of the body.", f)
 
+    def test_the_body_stands_alone_its_files_by_path_and_each_doc_limit_quoted(self):
+        """#142: a run's Files item read "The three workflow files above", naming the caller and base CI outside the
+        body (pr-files failed), and one line under the doc's limits quoted no sentence (cheat-list failed)"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("- Files, each by its path in the body itself (the body is read alone, so never \"above\"):", f)
+        self.assertIn("A line with no sentence of the doc to quote is not this part: it goes under `## Limits (owner "
+                      "decides)`.", f)
+
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
         failed the proof-static judge 2 of 3: the count had no verb and no revision it was for"""
