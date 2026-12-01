@@ -474,5 +474,101 @@ class R2Rename(unittest.TestCase):
         self.assertEqual(got, [("fail", "test fn `T::test_the_budget_gone_keeps_every_mutant_missed` removed")])
 
 
+# #134's two short tests, as they were: R2 read each rename as a removal (#138). The cause: both bodies are too short for
+# the body match of #41 (the first has no line but its assert, the second two, one of them changed), and the asserts
+# changed, so the equal-asserts match missed them too. Nothing compared the names.
+FACTORY_BASE = '''import unittest
+
+
+class RoundOne(unittest.TestCase):
+    def setUp(self):
+        self.a = load()
+
+    def test_test_factory_is_no_case(self):  # S7: its method returns the tests, no void shape matches it
+        self.assertEqual(self.a.tests["cases"], ["Test", "ParameterizedTest", "RepeatedTest", "TestTemplate"])
+'''
+FACTORY_HEAD = '''import unittest
+
+
+class RoundOne(unittest.TestCase):
+    def setUp(self):
+        self.a = load()
+
+    def test_test_factory_is_no_test(self):  # S7: its method returns the tests, no void shape matches it
+        self.assertIn("TestFactory", self.a.tests["cases"])  # listed by the generated file, and still found nowhere
+        src = ("class T {\\n    @TestFactory\\n    Stream<DynamicTest> f() {\\n        return null;\\n    }\\n}\\n")
+        self.assertEqual(self.a.test_fns(src), [])
+'''
+OFFER_BASE = '''import unittest
+
+
+class NotOffered(unittest.TestCase):
+    def test_resolve_and_auto_never_offer_the_reference(self):
+        r = run_cli(["resolve", "--repo", self.repo, "--base", "main", "--head", "main"])
+        self.assertEqual(json.loads(r.stdout)["stack"], None, r.stdout)
+        r = run_cli(["r2", "--repo", self.repo, "--base", "main", "--head", "r2", "--stack", "java"])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("argument --stack: invalid choice: 'java'", r.stderr)
+'''
+OFFER_HEAD = OFFER_BASE.replace("never_offer_the_reference", "never_offer_it").replace("java", "maven")
+
+
+class R2ShortRename(unittest.TestCase):
+    """#138: a short test renamed with its asserts kept or near-kept is a rename (no entry when the asserts are equal,
+    one `confirm` when they changed): the names share most of their words, the test stays in its class, keeps at least
+    as many asserts, and its asserts still name what the old ones did. Anything less stays a removed test's `fail`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Repo(os.path.join(self.tmp.name, "r"))
+        self.repo.commit({"pyproject.toml": "[project]\nname = 'x'\n"}, "init")
+
+    def entries(self, path, before, after, new_path=None):
+        base = self.repo.commit({path: before}, "base")
+        if new_path:
+            self.repo.git("mv", path, new_path)
+        head = self.repo.commit({new_path or path: after}, "head")
+        res = r2(self.repo, base, head, adapter=None, stack="python")
+        return res.returncode, [(e["severity"], e["problem"]) for e in json.loads(res.stdout)["entries"]]
+
+    def test_the_134_rename_of_an_assert_only_test_is_one_confirm_entry(self):
+        self.assertEqual(self.entries("tests/test_declared.py", FACTORY_BASE, FACTORY_HEAD), (0, [
+            ("confirm", "test `RoundOne::test_test_factory_is_no_case` renamed to "
+                        "`RoundOne::test_test_factory_is_no_test`, assertions changed")]))
+
+    def test_the_134_rename_in_a_renamed_file_is_one_confirm_entry(self):
+        self.assertEqual(self.entries("tests/test_java_reference.py", OFFER_BASE, OFFER_HEAD,
+                                      "tests/test_java_generated.py"), (0, [
+            ("confirm", "test `NotOffered::test_resolve_and_auto_never_offer_the_reference` renamed to "
+                        "`NotOffered::test_resolve_and_auto_never_offer_it`, assertions changed")]))
+
+    def test_a_short_rename_with_equal_asserts_gives_no_entry(self):
+        head = FACTORY_BASE.replace("is_no_case", "is_no_test")
+        self.assertEqual(self.entries("tests/test_declared.py", FACTORY_BASE, head), (0, []))
+
+    def test_a_near_name_whose_asserts_name_nothing_the_old_did_stays_a_fail(self):
+        head = FACTORY_BASE.replace("is_no_case", "is_no_test").replace(
+            'self.assertEqual(self.a.tests["cases"], ["Test", "ParameterizedTest", "RepeatedTest", "TestTemplate"])',
+            "self.assertTrue(True)")
+        self.assertEqual(self.entries("tests/test_declared.py", FACTORY_BASE, head),
+                         (1, [("fail", "test fn `RoundOne::test_test_factory_is_no_case` removed")]))
+
+    def test_a_near_name_with_fewer_asserts_stays_a_fail(self):
+        head = OFFER_HEAD.replace('        self.assertEqual(r.returncode, 2)\n', "")
+        self.assertEqual(self.entries("tests/test_offer.py", OFFER_BASE, head),
+                         (1, [("fail", "test fn `NotOffered::test_resolve_and_auto_never_offer_the_reference` removed")]))
+
+    def test_a_name_that_shares_too_few_words_stays_a_fail(self):
+        head = FACTORY_HEAD.replace("test_test_factory_is_no_test", "test_factory_lists")
+        self.assertEqual(self.entries("tests/test_declared.py", FACTORY_BASE, head),
+                         (1, [("fail", "test fn `RoundOne::test_test_factory_is_no_case` removed")]))
+
+    def test_the_same_name_in_another_class_stays_a_fail(self):
+        head = FACTORY_HEAD.replace("class RoundOne", "class RoundTwo")
+        self.assertEqual(self.entries("tests/test_declared.py", FACTORY_BASE, head),
+                         (1, [("fail", "test fn `RoundOne::test_test_factory_is_no_case` removed")]))
+
+
 if __name__ == "__main__":
     unittest.main()
