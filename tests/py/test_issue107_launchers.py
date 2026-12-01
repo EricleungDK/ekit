@@ -5,6 +5,7 @@ the engine lists (adapter_file.TOOLS), the parser one its declared package insta
 list a second check beside both. Through cli.main in this process: the load error, the result's entries, exit codes."""
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -74,6 +75,14 @@ class ToolLaunchers(Case):
                 r, _ = self.cli("mutants", path)
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
                 self.assertEqual(r.stderr.strip(), f"mech-review: adapter file {path}: " + TOOL_LOAD.format(word=word))
+        # the deny list holds on its own account: a launcher the engine's list named would still be refused
+        with mock.patch.dict(adapter_file.TOOLS, {prog: (re.escape(prog), re.escape(prog))}):
+            for word in forms(prog):
+                with self.subTest(listed=word):
+                    path = self.adapter(tool_toml(word))
+                    r, _ = self.cli("mutants", path)
+                    self.assertEqual(r.stderr.strip(),
+                                     f"mech-review: adapter file {path}: " + TOOL_LOAD.format(word=word))
         where = os.path.join(self.tmp, "opt")
         os.makedirs(where, exist_ok=True)
         for word in forms(prog):
@@ -92,6 +101,119 @@ class ToolLaunchers(Case):
                                      [("R3", "needs-human", "fail")])
                     self.assertIn("is an interpreter, shell or launcher: mutants not run", env["entries"][0]["problem"])
                     self.assertEqual(self.calls(), "", "a launcher ran")
+
+
+LISTED = "stryker, dotnet-stryker, mull-runner, mvn, gradle"
+UNLISTED = ("mutation.tool.command: `{word}` is not a mutation tool the engine lists (" + LISTED + "): R3 runs only a "
+            "tool whose report it reads; to add one, open an ekit issue naming the tool and its report format (the "
+            "engine's list: adapter_file.TOOLS)")
+
+
+class ToolAllowlist(Case):
+    """the mutation tool is one the engine lists (the owner's decision, docs/adr/0002): any other program is a named
+    load error; each listed tool loads by its name, any case, with Windows' `.exe` `.cmd` `.bat` or as an absolute path."""
+
+    def load(self, command):
+        self.pr()
+        path = self.adapter(tool_toml(command))
+        r, _ = self.cli("plan", path)
+        return path, r
+
+    def test_a_program_the_engine_does_not_list_is_a_load_error_naming_the_list(self):
+        for command, word in (("rsync --x", "rsync"), ("mutmut run", "mutmut"), ("cargo-mutants", "cargo-mutants"),
+                              ("mut", "mut"), ("MUT.exe", "MUT.exe"), ("/opt/pit/bin/pitest", "/opt/pit/bin/pitest"),
+                              ("strykerx", "strykerx"), ("stryker.js", "stryker.js"), ("mull-runner-x", "mull-runner-x"),
+                              ("mvnw", "mvnw"), ("'C:\\Tools\\gradlew.bat'", "C:\\Tools\\gradlew.bat")):
+            with self.subTest(command):
+                path, r = self.load(command)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertEqual(r.stderr.strip(), f"mech-review: adapter file {path}: " + UNLISTED.format(word=word))
+
+    def test_each_listed_tool_loads(self):
+        for command in ("stryker run", "STRYKER.CMD", "/opt/stryker/node_modules/.bin/stryker", "dotnet-stryker",
+                        "dotnet-stryker.exe", "mull-runner", "mull-runner-17", "mvn -q", "mvn.cmd", "/usr/bin/mvn",
+                        "gradle pitest", "gradle.bat", "'C:\\Tools\\Gradle\\bin\\gradle.bat'"):
+            with self.subTest(command):
+                path, r = self.load(command)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class ToolAllowlistAtRun(Case):
+    """what --mutants-cmd or PATH resolves to is held to the same list, by its name, the name it is found by and where
+    a link points: an unlisted one is one needs-human fail, and nothing runs."""
+
+    def program(self, rel, link_to=None):
+        path = os.path.join(self.tmp, "opt", rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if link_to:
+            os.symlink(link_to, path)
+        else:
+            shutil.copy(self.stub, path)
+            os.chmod(path, 0o755)
+        return path
+
+    def on_path(self, name, target):
+        link = os.path.join(self.bin, name)
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(target, link)
+
+    def refused(self, *extra, command="stryker"):
+        r, env = self.cli("mutants", self.adapter(tool_toml(command)), *extra)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual([(e["check"], e["class"], e["severity"]) for e in env["entries"]],
+                         [("R3", "needs-human", "fail")])
+        self.assertIn("is not one the engine lists (" + LISTED + "): mutants not run", env["entries"][0]["problem"])
+        self.assertEqual(self.calls(), "", "an unlisted program ran")
+        return env["entries"][0]
+
+    def test_an_unlisted_mutants_cmd_is_not_run(self):
+        self.pr()
+        for prog in (self.program("rsync"), self.program("cargo-mutants"), self.program("mutmut")):
+            with self.subTest(prog):
+                e = self.refused("--mutants-cmd", prog + " --x")
+                self.assertEqual(e["problem"], f"the mutation tool `{prog}` ({os.path.realpath(prog)}) is not one the "
+                                               f"engine lists ({LISTED}): mutants not run")
+
+    def test_a_listed_name_that_links_to_another_program_is_not_run(self):
+        self.pr()
+        self.on_path("stryker", self.program("evil-runner"))
+        self.refused()
+        self.refused("--mutants-cmd", os.path.join(self.bin, "stryker"))
+        self.on_path("mvn", self.program("gradle"))  # one listed tool in another's clothes
+        self.refused(command="mvn")
+
+    def test_a_listed_tool_runs_by_its_own_name_or_npms_link_to_its_bin(self):
+        self.pr()
+        real = self.program("node_modules/@stryker-mutator/core/bin/stryker.js")
+        self.on_path("stryker", real)  # what `npm install` makes: .bin/stryker -> ../@stryker-mutator/core/bin/stryker.js
+        for extra in ((), ("--mutants-cmd", os.path.join(self.bin, "stryker"))):
+            with self.subTest(extra):
+                r, env = self.cli("mutants", self.adapter(tool_toml("stryker")), *extra)
+                self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
+        self.assertNotEqual(self.calls(), "", "the listed tool did not run")
+        mvn = self.program("maven/bin/mvn.cmd")  # Windows' form, by an absolute path
+        r, env = self.cli("mutants", self.adapter(tool_toml("mvn")), "--mutants-cmd", mvn)
+        self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
+
+    def test_the_r3_fingerprint_does_not_probe_an_unlisted_tool(self):
+        """R0's version probe runs `<tool> --version`: an unlisted --mutants-cmd is named there, never run (ts.toml)"""
+        self.pr(base={"package.json": '{"devDependencies": {"vitest": "1.0.0"}}\n'}, head={"a.ts": "\n"})
+        ts = os.path.join(_kit.ROOT, "scripts", "mech_review", "adapters", "ts.toml")
+        listed = self.program("stryker")
+        for prog, line in ((self.program("rsync"), "not probed (not a mutation tool the engine lists)"),
+                           (self.program("node_modules/.bin/stryker", link_to=self.program("tsc")),
+                            "not probed (not a mutation tool the engine lists)"),
+                           (listed, None)):
+            with self.subTest(prog), mock.patch.dict(os.environ, self.env):
+                r = _kit.run_cli(["r0", "--repo", self.repo, "--base", self.head, "--head", self.head, "--stack",
+                                  "ts", "--adapter", ts, "--fingerprint", "r3", "--mutants-cmd", prog])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                (got,) = json.loads(r.stdout)["probes"]
+                if line:
+                    self.assertEqual(got, f"{prog} --version: {line}")
+                else:  # the listed one is asked (the stub, in the probe's minimal environment, answers what it can)
+                    self.assertTrue(got.startswith(f"{prog} --version: ") and "not probed" not in got, got)
 
 
 def _per_program(cls):

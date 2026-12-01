@@ -301,7 +301,8 @@ def _in_worktree(r, wt):
 
 
 def _guard_program(r, wt):
-    """a fail (needs-human) when the program is an interpreter, shell or launcher, or lies in the reviewed checkout."""
+    """a fail (needs-human) when the program is an interpreter, shell or launcher, is not one the engine lists (by its
+    name, the name it is found by, or where a link points: #107), or lies in the reviewed checkout."""
     word = shlex.split(r.cmd)[0]
     if any(adapter_file.launcher(w) for w in (word, r.prog, os.path.realpath(r.prog))):
         problem = (f"the mutation tool `{word}` ({os.path.realpath(r.prog)}) is an interpreter, shell or launcher: "
@@ -311,6 +312,15 @@ def _guard_program(r, wt):
             "install the tool as a program of its own on PATH (setup-command) or pass mutants-cmd: a launcher "
             "runs what it is given, which can be a file the PR under review changes",
             "running a mutation tool through an interpreter, shell or launcher")])
+    if not adapter_file.listed(word, r.prog):
+        problem = (f"the mutation tool `{word}` ({os.path.realpath(r.prog)}) is not one the engine lists "
+                   f"({', '.join(adapter_file.TOOLS)}): mutants not run")
+        return _check("fail", problem), finalize([entry(
+            "R3", "", 0, "tool-unlisted", "needs-human", "fail", problem,
+            "run a listed tool (installed with setup-command, or passed as mutants-cmd), found by its own name and not "
+            "through a link to another program; to add a tool, open an ekit issue naming it and its report format "
+            "(the engine's list: adapter_file.TOOLS)",
+            "running a mutation tool the engine does not list")])
     # R0's R3 control (#21) runs in a throwaway repo: the reviewed checkout rides in as the adapter's checkout_roots
     inside = _in_checkout(r.prog, (r.rv.repo, wt) + tuple(getattr(r.rv.adapter, "checkout_roots", ())))
     if inside:

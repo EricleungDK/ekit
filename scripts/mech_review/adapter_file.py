@@ -426,7 +426,38 @@ def _program(word, field):
     if launcher(word):
         _err(field, f"`{word}` is an interpreter, shell or launcher: it runs what it is given, which can be a file the PR "
                     "under review changes; install the tool as a program on PATH (setup-command) or pass mutants-cmd")
+    if tool(word) is None:
+        _err(field, unlisted(word))
     return word
+
+
+# [mutation.tool] programs (#107, docs/adr/0002): an allowlist, the tools whose reports R3 reads, by the name the command
+# gives (any case, `.exe` `.cmd` `.bat` `.com` or not) -> (that name, the names of the real file a link there may lead
+# to). Stryker (StrykerJS: ts.toml; npm links .bin/stryker to its bin/stryker.js), Stryker.NET's global tool and
+# mull (mull-runner-<LLVM major>) write mutation-testing-elements; PIT writes pit-xml (or CSV, read as lines) through
+# Maven or Gradle. A new tool is an engine change. The interpreters, shells and launchers stay a check of their own.
+TOOLS = {"stryker": ("stryker", r"stryker(?:\.js)?"), "dotnet-stryker": ("dotnet-stryker", "dotnet-stryker"),
+         "mull-runner": (r"mull-runner(?:-[0-9]+)?", r"mull-runner(?:-[0-9]+)?"), "mvn": ("mvn", "mvn"),
+         "gradle": ("gradle", "gradle")}
+
+
+def tool(word):
+    """the TOOLS entry a program word (a bare name or a path) names, else None."""
+    return next((t for t, (names, _) in TOOLS.items() if re.fullmatch(names, _name(word))), None)
+
+
+def listed(word, prog):
+    """True when the program word, the path it resolves to (prog: found on PATH, or the absolute word) and the file prog's
+    links lead to are one TOOLS entry's: the name the command gives, the name it is found by, the real file's name."""
+    t = tool(word)
+    return t is not None and tool(prog) == t and bool(re.fullmatch(TOOLS[t][1], _name(os.path.realpath(prog))))
+
+
+def unlisted(word):
+    """why the program word is no mutation tool: not one the engine lists."""
+    return (f"`{word}` is not a mutation tool the engine lists ({', '.join(TOOLS)}): R3 runs only a tool whose report it "
+            "reads; to add one, open an ekit issue naming the tool and its report format (the engine's list: "
+            "adapter_file.TOOLS)")
 
 
 def launcher(word):
