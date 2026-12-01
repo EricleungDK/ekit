@@ -19,6 +19,17 @@ from test_adapter_run import TEST_FRESH, Fixture
 from test_issue107_exec import past_the_arg_limit
 from test_mutmut_run import SUB1, DiffOfSub
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 REAL_POPEN = subprocess.Popen
 
 

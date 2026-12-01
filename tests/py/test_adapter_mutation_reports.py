@@ -12,6 +12,17 @@ import _kit
 from scripts.mech_review import mutation_tool as M
 from scripts.mech_review.adapter_file import parse
 
+_TOOLS = _kit.fixture_tools()  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 FX = os.path.join(_kit.ROOT, "tests", "fixtures", "mutation-reports")
 CRATE = "/work/crate"
 

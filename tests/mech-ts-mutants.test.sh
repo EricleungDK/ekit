@@ -30,8 +30,9 @@ case "$1" in
 esac
 SH
 chmod +x "$STUB"
-# MECH_ADAPTER_TS: the file's program is `stryker` on PATH (never the checkout's node_modules): the stub is put there
-if [[ -n ${MECH_ADAPTER_TS-} ]]; then mkdir -p "$T/bin"; ln -s "$STUB" "$T/bin/stryker"; export PATH="$T/bin:$PATH"; fi
+# MECH_ADAPTER_TS: the file's program is `stryker` on PATH (never the checkout's node_modules): a copy of the stub is
+# put there, named stryker (#107: a link's target is held to the engine's tool list too, and `strykerstub.sh` is no tool)
+if [[ -n ${MECH_ADAPTER_TS-} ]]; then mkdir -p "$T/bin"; cp "$STUB" "$T/bin/stryker"; export PATH="$T/bin:$PATH"; fi
 
 # ---- pure: stryker report, kinds, log total, ranges, descriptions, config detection ----
 python3 -I - "$ROOT" "$FX" <<'PY'

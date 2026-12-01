@@ -75,6 +75,8 @@ Status, one item per check, stack or feature, one line each and a blank line bet
 - Messages that say what fired (#139): R0's editing-rules note names each reason that fired; `doctor` in a repo with no project points at ci-doctor's setup mode for a planned stack; R4's `did not run at head` names why a test does not run, not flakiness; a failing R0 runner control carries its command and the tail of its output, capped, in its case and on stderr (the CI job log); the python stack reads `no tests ran` only from pytest's summary line, never from a traceback that quotes it.
 - Pass per tree (#141): a full scenario pass (`scenarios.py run`, or ci-local's scenarios step: `--by`) and a verify command's pass are recorded against the tree they ran on; the Stop gate takes any recorded full pass for the files as they are and names the run behind it, a filtered run never counts, and a verify command declared covered by another (`task-verify.py covers`) is green on the covering command's pass on the same files. `tests-links` measures doctor's promptness in CPU time, not wall time.
 
+- Tool and parser allowlists (#107, ADR 0002): an adapter file's mutation tool is one the engine lists (`adapter_file.TOOLS`), by name, by the name `PATH` finds and by where a link leads; its parser is a program its declared package installed, by the installer's record (`parser_provenance`); the deny list, with `setsid`, `stdbuf`, `unshare`, `chroot`, `flock`, `strace`, `script`, `watch`, `make` and the `ld-linux`/musl loaders added, stays a second check for both.
+
 ## Contents
 
 1. [Good test](#1-good-test)

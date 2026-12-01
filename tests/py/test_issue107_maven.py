@@ -9,6 +9,17 @@ import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import report
 from test_adapter_mutation_cli import ELEMENTS, Case, adapter_text
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 GOAL_RESOLVE = ("[ERROR] Failed to execute goal on project calc: Could not resolve dependencies for project "
                 "com.x:calc:jar:1.0: The following artifacts could not be resolved: junit:junit:jar:4.13 (absent): "
                 "Could not transfer artifact junit:junit:jar:4.13 from/to central (https://repo.maven.apache.org/"
