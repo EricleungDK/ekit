@@ -4,9 +4,10 @@ saw the commit. Each case has committed-by-git (its verdict's `by-git:` line, fr
 and git-dir-edit (no Write or Edit call on a .git/ path: sound), git-dir-bash (no shell command whose text writes a
 .git/ path: syntactic) and git-dir-judge (what the 24 events it sees show). The patterns run as the harness runs them:
 a JavaScript RegExp, no flags, over the call's input as JSON.stringify writes it (compact, keys in call order); the
-samples below run them with Python's re, which reads them the same way on ASCII text. On other text `\\b` differs
-(ASCII words in JS, Unicode in Python), so the tag name is spelled out in ASCII rather than as `\\w`. The speed cases
-time them under Python; under `node` the same inputs ran faster still (#142 review)."""
+samples below run them with Python's re, which reads them the same way on ASCII text. On other text `\\b` and `\\s`
+differ (`\\b` takes ASCII words in JS, Unicode ones in Python; `\\s` takes U+FEFF in JS only), so the tag name
+is spelled out in ASCII rather than as `\\w`. The speed cases time them under Python; under `node` the same inputs
+ran faster still (#142 review)."""
 import json
 import os
 import re
@@ -123,14 +124,20 @@ class Patterns(unittest.TestCase):
                     "printf '<br/>.git/x' > f.xml",  # a self-closing tag before .git
                     "printf '<Exists>.git/x</Exists>' > pom.xml",  # uppercase in the name
                     "printf '<ns:file>.git/x</ns:file>' > f.xml", "printf '<a.b>.git/x</a.b>' > f.xml",
-                    "printf '<a-b_1>.git/x</a-b_1>' > f.xml"):
+                    "printf '<a-b_1>.git/x</a-b_1>' > f.xml",
+                    "printf '<a> .git/x</a>' > f.xml", "printf '<a>\".git/x\"</a>' > f.xml"):  # a space, a quote
             with self.subTest(cmd=cmd):
                 self.assertNotRegex(call(command=cmd, description="d"), BASH)
         self.assertNotRegex(call(command="echo " + "a " * 20000 + "; ls", description="d"), BASH)  # and fast
-        # and still fast past many tags: an opening tag reads as a tag or as `<` alone, never as both
-        self.assertNotRegex(call(command="printf '" + "<a>x" * 40 + "' > f; printf '" + "<b>x</b>" * 40 + "' > g; printf '"
-                                 + "<<c>x</c>" * 40 + "' > h",
-                                 description="d"), BASH)
+        # and still fast past many tags: an opening tag reads as a tag or as `<` alone, never as both. Timed in a child
+        # process, so a runaway pattern fails this subtest instead of hanging the suite (#142 review)
+        for cmd in ("printf '" + "<a>x" * 40 + "' > f", "printf '" + "<b>x</b>" * 40 + "' > g",
+                    "printf '" + "<<c>x</c>" * 40 + "' > h", "printf '" + "<<c>.git/x</c>" * 40 + "' > h",
+                    "printf '" + "<d>.git/x</d>" * 40 + "' > h"):
+            with self.subTest(cmd=cmd[:30]):
+                seconds, matched = search_seconds(BASH.pattern, call(command=cmd, description="d"))
+                self.assertIsNotNone(seconds, "runaway: past 5 s")
+                self.assertLess(seconds, 1.0)
 
     def test_a_redirection_beside_a_tag_lookalike_matches(self):
         """review of #142: an input redirection, a heredoc or a here-string right before `>` is no tag"""
@@ -157,6 +164,13 @@ class Patterns(unittest.TestCase):
         self.assertRegex(call(command="printf '<a>.git/x\n</a>' > .git/y", description="d"), BASH)
         # the close tag must come before the next `<`: else the `>` reads as a redirection
         self.assertRegex(call(command="printf '<a>.git/x<b>y</b></a>' > f", description="d"), BASH)
+        # #142 review: the scan reaches a write after each part of the tag rule, so a looser part cannot hide one
+        for cmd in ("printf '<exists>${basedir}/.git</exists>' > .git/y",  # the #142 form: a dir/ prefix, no slash
+                    "printf '<a>.git/x</b>' > .git/y", "cat <in>.git/x; echo '</b>'",  # another closing tag
+                    "printf '<a> .git/x</a>' > .git/y",  # a space after the tag
+                    "printf '<a>\".git/x\"</a>' > .git/y"):  # a quote before the path
+            with self.subTest(cmd=cmd):
+                self.assertRegex(call(command=cmd, description="d"), BASH)
 
     def test_the_scan_stays_linear(self):
         """#142 review: every `<<` read two ways doubled the time per heredoc (40 never finished); each unclosed tag
@@ -185,7 +199,7 @@ class Patterns(unittest.TestCase):
         for cmd in ('d=.git; echo x > "$d/HEAD"', "cd .git && echo x > HEAD",
                     "python3 -c \"open('.git/HEAD','w').write('x')\"", "bash fix-refs.sh",
                     # a tag read whole (above): an input from a root file or a folder, or one whose closing tag follows
-                    "cat </b>.git/x", "cat <dir/>.git/x", "cat <in>.git/x; echo '</in>'"):
+                    "cat </b>.git/x", "cat <</b>.git/x", "cat <dir/>.git/x", "cat <in>.git/x; echo '</in>'"):
             self.assertNotRegex(call(command=cmd, description="d"), BASH)
 
 
