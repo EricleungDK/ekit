@@ -230,6 +230,26 @@ class Records(unittest.TestCase):
             f.write('  s.executables = ["rb-facts"]\n')
         self.assertIn("names gem None None", self.why("gem", "rb-facts", prog))
 
+    def test_a_gem_spec_needs_both_its_name_and_its_version(self):  # review G1
+        prog = self.program("bin/rb-facts")
+        specs = os.path.join(self.prefix, "specifications")
+        os.makedirs(specs)
+        path = os.path.join(specs, "rb-facts-1.0.0.gemspec")
+        exes = '  s.executables = ["rb-facts".freeze]\n'
+        for text, got in (
+                (gemspec("other", "1.0.0", '["rb-facts"]'), "other 1.0.0"),  # the right version, another name
+                (gemspec("rb-facts", "2.0", '["rb-facts"]'), "rb-facts 2.0"),  # the right name, another version
+                # a commented line is no field: the name and version are what the spec sets
+                ('  # s.name = "rb-facts".freeze\n  s.version = "1.0.0".freeze\n' + exes, "None 1.0.0"),
+                ('  s.name = "rb-facts".freeze\n  # s.version = "1.0.0".freeze\n' + exes, "rb-facts None"),
+                # a field the line goes on past is not that string: the whole line is the field
+                ('  s.name = "rb-facts".freeze + "x"\n  s.version = "1.0.0".freeze\n' + exes, "None 1.0.0"),
+                ('  s.name = "rb-facts".freeze\n  s.version = "1.0.0".freeze + "1"\n' + exes, "rb-facts None")):
+            with self.subTest(got):
+                with open(path, "w") as f:
+                    f.write(text)
+                self.assertIn(f"names gem {got}", self.why("gem", "rb-facts", prog))
+
     def test_go_names_its_one_program_after_the_package_path(self):
         self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts")))
         self.assertIsNone(self.why("go", "example.com/facts/v2", self.program("bin/facts")))
