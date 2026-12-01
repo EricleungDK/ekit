@@ -201,7 +201,9 @@ class PlannedOnly(Steps, unittest.TestCase):
         rc, env = self.step("baseline", "--stack", "dormant")
         self.assertEqual((rc, env["run"], env["count"], env["checks"]["R3"]["status"]), (0, False, 0, "n/a"))
         rc, env = self.step("mutants", "--stack", "dormant", "--format", "json")
-        self.assertEqual((rc, env["checks"]["R3"]["status"], env["checks"]["R2"]["status"]), (0, "n/a", "skipped"))
+        self.assertEqual((rc, env["checks"]["R3"]["status"]), (0, "n/a"))
+        # a check the step does not own says which step skipped it, as on every other leg
+        self.assertEqual(env["checks"]["R2"], {"status": "skipped", "note": "not run by mutants"})
         r = _kit.run_cli(["all", "--repo", self.repo.path, "--base", self.base, "--head", self.head, "--stack", "dormant",
                           "--format", "text"])
         self.assertEqual(r.returncode, 0)
