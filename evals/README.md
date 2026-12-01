@@ -21,4 +21,4 @@ This page is what no config tells you about the harness as the kit uses it. Find
 
 ## Keep the traces
 
-Results go to `evals/results/<timestamp>/` (git-ignored); `--keep-temp` also keeps each run's scaffold. #134 kept none, so its two failing cases could be diagnosed only from their text (#142). The trace a result points at (`tracePath`) lives in the run's scaffold dir, not in `evals/results/`: keep the `--keep-temp` scaffolds, or copy each `trace.jsonl` beside the results, until the failures are read. Keep a run's results until its failures are read.
+Results go to `evals/results/<timestamp>/` (git-ignored); `--keep-temp` also keeps each run's scaffold. #134 kept none, so its two failing cases could be diagnosed only from their text (#142). The trace a result points at (`tracePath`) lives in the run's scaffold dir, not in `evals/results/`, and goes with it: keep the `--keep-temp` scaffolds too, or copy each `trace.jsonl` beside the results before you remove them. Keep a run's results until its failures are read.

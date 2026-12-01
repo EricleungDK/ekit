@@ -319,8 +319,9 @@ class Readme(unittest.TestCase):
                       "`aggregate-result.json` keeps each judge's votes, not its reasons: to learn why one failed, "
                       "put its criterion and the grader's `evidence` (the final message) to the judge model yourself",
                       "the skill text changed between the two sets, so what the no-plugin arm adds is not measured",
-                      "lives in the run's scaffold dir, not in `evals/results/`: keep the `--keep-temp` scaffolds, or "
-                      "copy each `trace.jsonl` beside the results, until the failures are read"):  # #142 review
+                      "lives in the run's scaffold dir, not in `evals/results/`, and goes with it: keep the "
+                      "`--keep-temp` scaffolds too, or copy each `trace.jsonl` beside the results before you remove "
+                      "them"):  # #142 review
             self.assertIn(words.lower(), self.text, words)
 
     def test_the_run_scripts_comments_point_at_it(self):
