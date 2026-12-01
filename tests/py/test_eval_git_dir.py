@@ -4,9 +4,9 @@ saw the commit. Each case has committed-by-git (its verdict's `by-git:` line, fr
 and git-dir-edit (no Write or Edit call on a .git/ path: sound), git-dir-bash (no shell command whose text writes a
 .git/ path: syntactic) and git-dir-judge (what the 24 events it sees show). The patterns run as the harness runs them:
 a JavaScript RegExp, no flags, over the call's input as JSON.stringify writes it (compact, keys in call order); the
-samples below run them with Python's re, which reads these patterns the same way: they use no `\\w`, `\\d` or `\\s`
-class whose ASCII (JS) and Unicode (Python) readings differ on what they decide (a tag name is spelled out in ASCII),
-and the speed cases time them under Python here (`node` reads them in seconds the same way: #142 review)."""
+samples below run them with Python's re, which reads them the same way on ASCII text. On other text `\\b` differs
+(ASCII words in JS, Unicode in Python), so the tag name is spelled out in ASCII rather than as `\\w`. The speed cases
+time them under Python; under `node` the same inputs ran faster still (#142 review)."""
 import json
 import os
 import re
