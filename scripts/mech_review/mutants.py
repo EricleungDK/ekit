@@ -1428,8 +1428,9 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
         took, left = end - start, budget - (end - t0)
     first = failed_tests(text)
     if left is not None and left < took:
-        run["retry"] = run.get("retry", "") + (f"; no retry: the budget left ({round(left)} s) does not hold another "
-                                               f"run of the failed clean run ({round(took)} s)")
+        # whole seconds that keep the comparison: the budget left down (never below 0), the failed run's seconds up
+        run["retry"] = run.get("retry", "") + (f"; no retry: the budget left ({max(0, math.floor(left))} s) does not "
+                                               f"hold another run of the failed clean run ({math.ceil(took)} s)")
         return rc, text, _run_stopped(rc, text, ends, shard, first)
     again, atext = runner(argv, crate, None if left is None else max(1.0, left))
     if _clean_failed(again, atext):

@@ -57,6 +57,11 @@ class TestCleanRunRetry(Cli):
         self.assertEqual(r3["note"], "2/2 tested: 0 missed in the diff, 0 missed outside the diff, 0 unlocated, 2 caught"
                                      f"; first clean run failed ({FAILED_TEST}), its retry passed")
 
+    def test_the_listing_time_holds_its_retry(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=6, fail_run=1, flaky=True)
+        r3 = self.mutants_cli(fake, 10, "--shard", "0/1")[0]["checks"]["R3"]
+        self.assertEqual(r3["timing"]["listing_s"], 12)
+
     def test_a_shard_whose_mutants_runs_clean_run_fails_once_tests_its_mutants_too(self):
         fake = self.fake({SUB1: "killed", SUB2: "survived"}, fail_run=2, flaky=True)
         env, rc = self.mutants_cli(fake, 10, "--shard", "0/1")
@@ -91,6 +96,20 @@ class TestCleanRunRetry(Cli):
         self.assertEqual(r3["note"], PREFIX + "; no retry: the budget left (149 s) does not hold another run of the "
                                               "failed clean run (151 s)")
         self.assertEqual([e["problem"] for e in env["entries"]], [PREFIX + f" (shard 1/4; failing test: {FAILED_TEST})"])
+
+    def test_the_no_retry_note_never_rounds_to_a_budget_that_would_hold_it(self):
+        # 149.6 s left, 150.4 s taken: rounded both read 150 s; the note shows the budget left down, the run up
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=150.4, fail_run=1)
+        r3 = self.mutants_cli(fake, 5, "--shard", "0/1")[0]["checks"]["R3"]
+        self.assertEqual((len(fake.runs), r3["note"]), (1, PREFIX + "; no retry: the budget left (149 s) does not hold "
+                                                           "another run of the failed clean run (151 s)"))
+
+    def test_a_budget_already_spent_reads_as_none_left(self):
+        # the listing takes the whole 300 s; the mutants run gets its 1 s floor and its clean run fails at 301 s
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=300, run_s=1, fail_run=2)
+        r3 = self.mutants_cli(fake, 5, "--shard", "0/1")[0]["checks"]["R3"]
+        self.assertEqual((len(fake.runs), r3["note"]), (2, PREFIX + "; no retry: the budget left (0 s) does not hold "
+                                                           "another run of the failed clean run (1 s)"))
 
     def test_a_budget_left_that_holds_exactly_one_more_run_retries(self):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=150, fail_run=1, flaky=True)
