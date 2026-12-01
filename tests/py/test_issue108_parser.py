@@ -209,6 +209,49 @@ class InstallStep(Fixture):
         self.assertTrue(note.endswith(f"(pip mini-facts 1.0.0): install step 1 of 2 failed (cannot run: No such file "
                                       f"or directory): `python3 -m venv {prefix}`"), note)
 
+    def test_a_malformed_install_record_is_named_never_a_traceback_or_nonsense(self):
+        """review F1: the record sits under the parser home, where PR code runs before the engine in red-first (#107):
+        a record of the wrong shape is named as unreadable, in the note and the one CI env entry."""
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        program = f"{prefix}/bin/mini-facts"
+        steps = [["python3", "-m", "venv", prefix], [f"{prefix}/bin/python", "-m", "pip", "install", "mini-facts==1.0.0"]]
+        ok = {"step": 2, "argv": steps[1], "status": 1, "output": "no such wheel"}
+        os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        bad = {
+            "not JSON": ("{", "not JSON"),
+            "a list": ("[]", "not a JSON object"),
+            "steps a number": ({"steps": 5, "failed": ok}, "its steps are not this parser's install steps"),
+            "steps another parser's": ({"steps": steps[:1], "failed": None},
+                                       "its steps are not this parser's install steps"),
+            "failed a string": ({"steps": steps, "failed": "x"}, "`failed` is neither null nor an object"),
+            "failed empty": ({"steps": steps, "failed": {}}, "`failed.step` is no step number of its 2 steps"),
+            "step a bool": ({"steps": steps, "failed": dict(ok, step=True)},
+                            "`failed.step` is no step number of its 2 steps"),
+            "step past the end": ({"steps": steps, "failed": dict(ok, step=3)},
+                                  "`failed.step` is no step number of its 2 steps"),
+            "argv numbers": ({"steps": steps, "failed": dict(ok, argv=[1, 2])}, "`failed.argv` is not that step's argv"),
+            "argv a string": ({"steps": steps, "failed": dict(ok, argv="abc")}, "`failed.argv` is not that step's argv"),
+            "status a bool": ({"steps": steps, "failed": dict(ok, status=True)},
+                              "`failed.status` is no failing exit code or reason"),
+            "status zero": ({"steps": steps, "failed": dict(ok, status=0)},
+                            "`failed.status` is no failing exit code or reason"),
+            "status other text": ({"steps": steps, "failed": dict(ok, status="fine")},
+                                  "`failed.status` is no failing exit code or reason"),
+            "output a number": ({"steps": steps, "failed": dict(ok, output=5)}, "`failed.output` is not text"),
+        }
+        for name, (rec, why) in bad.items():
+            with self.subTest(name):
+                with open(prefix + ".install.json", "w") as f:
+                    f.write(rec if isinstance(rec, str) else json.dumps(rec))
+                note = self.note()
+                self.assertTrue(note.endswith(f"src/calc.mini: not installed by the declared package (pip mini-facts "
+                                              f"1.0.0: no program at {program}; install record unreadable: {why})"),
+                                note)
+        with open(prefix + ".install.json", "w") as f:  # the guard: the same record, well formed, names the step
+            json.dump({"steps": steps, "failed": ok}, f)
+        self.assertTrue(self.note().endswith(f"(pip mini-facts 1.0.0): install step 2 of 2 failed (exit 1): "
+                                             f"`{shlex.join(steps[1])}`: no such wheel"))
+
     def test_a_stack_with_no_parser_installs_nothing(self):
         with open(MINI) as f:
             base = self.commit({".ekit/adapters/mini.toml": f.read()})

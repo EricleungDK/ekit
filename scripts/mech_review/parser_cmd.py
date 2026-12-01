@@ -114,13 +114,45 @@ def record_path(parser, at):
 
 
 def record(parser, at):
-    """the install record ({"steps", "failed"}), or None when there is none or it does not read."""
+    """(the install record {"steps", "failed"}, None), (None, None) when there is none, or (None, why it is unreadable).
+    The record sits under the parser home, where PR code runs before the engine in red-first (#107): every field is
+    checked against what `install` writes for this parser (its steps, a step number of them, that step's argv, a
+    failing exit code or reason, text), so a planted or broken record is named, never a crash or nonsense (#108 F1)."""
     try:
         with open(record_path(parser, at), encoding="utf-8") as f:
             got = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return got if isinstance(got, dict) else None
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, e.strerror or str(e)
+    except ValueError:
+        return None, "not JSON"
+    except RecursionError:
+        return None, "not JSON: nested too deep"
+    return _valid_record(got, install_steps(parser, at))
+
+
+def _valid_record(got, steps):
+    """(got, None) when got is a record `install` writes for these steps, else (None, why not)."""
+    if not isinstance(got, dict):
+        return None, "not a JSON object"
+    if got.get("steps") != steps:
+        return None, "its steps are not this parser's install steps"
+    failed = got.get("failed")
+    if failed is None:
+        return got, None
+    if not isinstance(failed, dict):
+        return None, "`failed` is neither null nor an object"
+    step, status = failed.get("step"), failed.get("status")
+    if type(step) is not int or not 1 <= step <= len(steps):
+        return None, f"`failed.step` is no step number of its {len(steps)} steps"
+    if failed.get("argv") != steps[step - 1]:
+        return None, "`failed.argv` is not that step's argv"
+    if not ((type(status) is int and status != 0) or (isinstance(status, str) and status.startswith("cannot run: "))):
+        return None, "`failed.status` is no failing exit code or reason"
+    if not isinstance(failed.get("output"), str):
+        return None, "`failed.output` is not text"
+    return got, None
 
 
 def installed(parser, at):
@@ -135,15 +167,17 @@ def installed(parser, at):
 def _not_installed(parser, at, program):
     """why the program is not there: the install step that failed, as the record says, else what the record shows."""
     what = f"not installed by the declared package ({parser['installer']} {parser['package']} {parser['version']}"
-    rec = record(parser, at)
+    rec, bad = record(parser, at)
+    if bad:
+        return f"{what}: no program at {program}; install record unreadable: {bad})"
     if rec is None:  # the steps ran without `parser-install --run`, or not at all: their log is the job's
         return f"{what}: no program at {program}; no install record: the install step's log says why)"
-    failed = rec.get("failed")
-    if not isinstance(failed, dict):
+    failed = rec["failed"]
+    if failed is None:
         return f"{what}: the install steps ran, no program at {program})"
-    status, out = failed.get("status"), failed.get("output")
-    return (f"{what}): install step {failed.get('step')} of {len(rec.get('steps') or [])} failed "
-            f"({'exit ' if isinstance(status, int) else ''}{status}): `{shlex.join(failed.get('argv') or [])}`"
+    status, out = failed["status"], failed["output"][-400:]
+    return (f"{what}): install step {failed['step']} of {len(rec['steps'])} failed "
+            f"({'exit ' if isinstance(status, int) else ''}{status}): `{shlex.join(failed['argv'])}`"
             + (f": {out}" if out else ""))
 
 
