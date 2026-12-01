@@ -315,7 +315,8 @@ class Readme(unittest.TestCase):
                       "the no-plugin arm reads none of it", "its own copy of the engine",
                       "the first 12 and the last 12 events", "PASS or FAIL",
                       "`--trust-plugin`", "no maven network", "runtime half never runs in an eval",
-                      "roughly $85", "not measured"):
+                      "roughly $85", "not measured",
+                      "`aggregate-result.json` keeps each judge's votes, not its reasons"):  # #142 review
             self.assertIn(words.lower(), self.text, words)
 
     def test_the_run_scripts_comments_point_at_it(self):
