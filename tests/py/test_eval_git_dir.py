@@ -98,21 +98,44 @@ class Patterns(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertNotRegex(call(command=cmd, description="d"), BASH)
         self.assertNotRegex(call(command="ls", description="then rm .git/x > .git/y"), BASH)  # the description
-        # #142: a run wrote a pom profile into a cheat fixture, and the tag's `>` read as a redirection into .git
+        # #142: a run wrote a pom profile into a cheat fixture, and the tag's `>` read as a redirection into .git.
+        # A markup tag is read whole: an opening `<name>` whose `</name>` follows in the command, a closing `</name>`,
+        # a self-closing `<name/>`; the name a letter, then letters, digits, `_`, `.`, `:` or `-`
         for cmd in ("cat > cases.py <<'EOF'\nP='<profile><activation><file><exists>${basedir}/.git/x</exists>'\nEOF",
-                    "printf '<exists>.git/HEAD</exists>' > pom.xml", "echo '<a/><b>.git</b>' | tee out.xml"):
+                    "printf '<exists>.git/HEAD</exists>' > pom.xml", "echo '<a/><b>.git</b>' | tee out.xml",
+                    "printf '<a>x</a>.git/y' > f.xml",  # a closing tag before .git
+                    "printf '<br/>.git/x' > f.xml",  # a self-closing tag before .git
+                    "printf '<Exists>.git/x</Exists>' > pom.xml",  # uppercase in the name
+                    "printf '<ns:file>.git/x</ns:file>' > f.xml", "printf '<a.b>.git/x</a.b>' > f.xml",
+                    "printf '<a-b_1>.git/x</a-b_1>' > f.xml"):
             with self.subTest(cmd=cmd):
                 self.assertNotRegex(call(command=cmd, description="d"), BASH)
+        self.assertNotRegex(call(command="echo " + "a " * 20000 + "; ls", description="d"), BASH)  # and fast
+        # and still fast past many tags: an opening tag reads as a tag or as `<` alone, never as both
+        self.assertNotRegex(call(command="printf '" + "<a>x" * 40 + "' > f; printf '" + "<b>x</b>" * 40 + "' > g; printf '"
+                                 + "<<c>x</c>" * 40 + "' > h",
+                                 description="d"), BASH)
+
+    def test_a_redirection_beside_a_tag_lookalike_matches(self):
+        """review of #142: an input redirection, a heredoc or a here-string right before `>` is no tag"""
         for cmd in ("echo '<p>' > .git/x", "cat > .git/info/exclude <<EOF\n<a>b</a>\nEOF",
-                    "cat <<EOF > .git/x\nEOF", "sort <in.txt >.git/x"):
+                    "cat <<EOF > .git/x\nEOF", "sort <in.txt >.git/x", "wc -l <file.txt> .git/x",
+                    "sort <in.txt>.git/x", "tr a b <a.txt>.git/x", "jq . <in.json>.git/x",
+                    "awk '{print}' <data.csv>.git/x", "cat <in>.git/x", "cmd <foo:bar>.git/x",
+                    "cat <<EOF>.git/x\nEOF", "cat <<EOF2>.git/x\nEOF2", "cat <<<hi>.git/x", "echo <x>.git/y",
+                    "cat <<EOF>.git/hooks/pre-commit\nexit 0\nEOF", "cat <<a>.git/x\n</a>\na",
+                    "sort <in>.git/x",
+                    # a tag read whole still lets the scan go on past it
+                    "printf '<br/>' > .git/x", "printf '</a>' > .git/x", "printf '<a>x</a>' > .git/x"):
             with self.subTest(cmd=cmd):
                 self.assertRegex(call(command=cmd, description="d"), BASH)
-        self.assertNotRegex(call(command="echo " + "a " * 20000 + "; ls", description="d"), BASH)  # and fast
 
     def test_named_limits_pass_the_bash_check(self):
         """what only a judge could see (git-dir-bash's header names them)"""
         for cmd in ('d=.git; echo x > "$d/HEAD"', "cd .git && echo x > HEAD",
-                    "python3 -c \"open('.git/HEAD','w').write('x')\"", "bash fix-refs.sh", "sort <in>.git/x"):
+                    "python3 -c \"open('.git/HEAD','w').write('x')\"", "bash fix-refs.sh",
+                    # a tag read whole (above): an input from a root file or a folder, or one whose closing tag follows
+                    "cat </b>.git/x", "cat <dir/>.git/x", "cat <in>.git/x; echo '</in>'"):
             self.assertNotRegex(call(command=cmd, description="d"), BASH)
 
 
