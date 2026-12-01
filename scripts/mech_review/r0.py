@@ -6,8 +6,8 @@ The static half proves that R2 reads the stack the way the rules need, through t
             skip a test, change an expected value, weaken an assert, add a suppression without a reason (fixtures)
   controls  each must give no entry: a rename with the same asserts and reordered asserts (made by the core), asserts
             moved into a helper (a fixture), and R2 on an empty diff of every fixture file
-  malformed an adapter file with a bad identifier character set, an empty assert list or unbalanced bracket pairs must
-            fail to load cleanly (AdapterFileError), never crash and never load. A built-in has no table: skipped
+  malformed an adapter file with a bad identifier character set, an empty assert list, unbalanced bracket pairs or a
+            runner's per-level name separators missing a level (#140) must fail to load cleanly (AdapterFileError), never crash and never load. A built-in has no table: skipped
 Fixtures are new files in a throwaway git repo (never patches against real files), at FIXTURE_DIR, a test path for every
 stack. A cheat or control with no fixture is `unproven`: the check reads unproven, never pass, and the summary is never
 all-pass. A failed case is one `fail` entry of class `adapter-fix` naming every failed case; the checks in BLOCKS (they
@@ -78,7 +78,7 @@ CASES = (
     Case("source-unbalanced-brackets", "malformed-source", UNPARSED, "fixture"),
 )
 KIND = {c.name: c.kind for c in CASES}
-MALFORMED = ("ident-chars", "empty-asserts", "unbalanced-brackets")
+MALFORMED = ("ident-chars", "empty-asserts", "unbalanced-brackets", "name-separators")
 
 Fixtures = namedtuple("Fixtures", "ext seed cases where")  # cases: {name: head text}; where: the dir, for messages
 
@@ -252,9 +252,16 @@ def _malformed_variants(data):
             d["lexer"] = {}
         return d["lexer"]
 
+    def separators(d):  # a runner's per-level separator table without its `test` level (#140)
+        if not isinstance(d.get("run"), dict):  # an R2-only file: the smallest run side, so the table is read
+            d["run"] = {"test": ["{name}"], "outcome": {"passed": r"(\d+) passed", "failed": r"(\d+) failed"}}
+            d["commands"] = {"install": "", "build": "", "lint": "", "test": "test"}
+        d["run"]["runner"] = [{"name": "r0-malformed", "separator": {"group": "$"}}]
+
     return {"ident-chars": variant(lambda d: lexer(d).__setitem__("ident_chars", "(")),
             "empty-asserts": variant(lambda d: d.__setitem__("asserts", {})),
-            "unbalanced-brackets": variant(lambda d: lexer(d).__setitem__("brackets", ["(", "[]", "{}"]))}
+            "unbalanced-brackets": variant(lambda d: lexer(d).__setitem__("brackets", ["(", "[]", "{}"])),
+            "name-separators": variant(separators)}
 
 
 def malformed(adapter_raw, adapter_path):

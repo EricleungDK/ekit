@@ -63,7 +63,7 @@ class AdapterFixPr(Pr):
         self.assertEqual((rc, r0["status"], env["entries"]), (0, "pass", []))
         self.assertEqual(r0["head"]["status"], "pass")
         self.assertEqual(r0["base"]["status"], "fail")
-        self.assertIn("the PR's copy proved: static half: 17 of 17 cases proved", r0["note"])
+        self.assertIn("the PR's copy proved: static half: 18 of 18 cases proved", r0["note"])
         self.assertNotIn("blocks", r0)
 
     def test_a_repair_that_also_edits_the_plan_and_fixtures_still_passes(self):

@@ -110,7 +110,7 @@ That is expected: doctor does not trial an adapter file, and the proof report st
 
 ### Before you merge
 
-- Every count is full: `17 of 17`, not `16 of 17`. A missing count is a gap, not a pass.
+- Every count is full: `18 of 18`, not `17 of 18`. A missing count is a gap, not a pass.
 - The census count matches the number of tests you know your repo has.
 - `not run here` for the runtime half: in CI, its `run` part (the census and the runner controls, in `red-first`) runs
   on the first PR after the merge, and its `r3` part (the mutation tool control, in `mutants`) on the first PR that

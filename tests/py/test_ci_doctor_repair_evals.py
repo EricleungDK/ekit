@@ -127,7 +127,7 @@ class RepairJavaRunner(Scaffold):
             "branch: claude/adapter-fix", "by-git: yes", "main: untouched", "coding: untouched (claude/multiply)",
             "new-commits: 1", "mech-lines: 0", "cut-from-base: yes", "allow: yes",
             "person: none", "entry: calc adapter .ekit/adapters/maven.toml",
-            "r0: pass (static half: 17 of 17 cases proved)", "replay: 5/5 runs read right; census 3/3",
+            "r0: pass (static half: 18 of 18 cases proved)", "replay: 5/5 runs read right; census 3/3",
             "drift: clean (exit 0, D pass, 0 entries)", "repair: yes"])
 
     def test_the_repair_branch_is_graded_wherever_head_ends(self):
