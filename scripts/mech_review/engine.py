@@ -65,7 +65,7 @@ def _edit_rules(repo, mb, head, check, adapter_paths):
     out = r0_mod.editing(repo, mb, head, [p for p in adapter_paths if not os.path.isabs(p)])
     if out:
         check["status"] = "fail"
-        check["note"] += "; a person decides: a limit loosened or a target OS changed"
+        check["note"] += "; a person decides: " + "; ".join(r0_mod.reasons(out[0]))
     return out
 
 
