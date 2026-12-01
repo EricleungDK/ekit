@@ -208,6 +208,29 @@ class PlannedOnly(Steps, unittest.TestCase):
         self.assertRegex(r.stdout.splitlines()[0], r"^pass [0-9a-f]{40} \(0 fail, 0 confirm; ran: none; skipped: R3; "
                                                    r"n/a: R0 R1 R2 R4\)$")
 
+    def test_merge_on_the_dormant_leg_combines_the_baseline_and_runs_no_dormant_step(self):
+        # the report job's merge reads no tree: on the dormant stack it combines what baseline said, as on any stack
+        self.head = self.repo.commit({"README.md": "more plans\n"}, "docs")
+        r = _kit.run_cli(["baseline", "--repo", self.repo.path, "--base", self.base, "--head", self.head,
+                          "--stack", "dormant"])
+        path = os.path.join(self.repo.path, "..", "baseline.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(r.stdout)
+        r = _kit.run_cli(["merge", "--repo", self.repo.path, "--base", self.base, "--head", self.head,
+                          "--stack", "dormant", "--shards", "0", "--baseline", path])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        env = json.loads(r.stdout)
+        self.assertEqual({c: s["status"] for c, s in env["checks"].items()},
+                         {"R1": "skipped", "R2": "skipped", "R3": "n/a", "R4": "skipped"})
+        self.assertIn("planned, not yet checked", env["checks"]["R3"]["note"])
+
+    def test_a_dormant_step_prints_its_json_indented_as_every_step_does(self):
+        self.head = self.repo.commit({"README.md": "more plans\n"}, "docs")
+        r = _kit.run_cli(["r2", "--repo", self.repo.path, "--base", self.base, "--head", self.head,
+                          "--stack", "dormant", "--format", "json"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, json.dumps(json.loads(r.stdout), indent=2) + "\n")
+
     def test_the_rules_that_need_no_stack_still_give_their_entries(self):
         # review of #137: the dormant leg skips the checks that need a stack, never the protected-path rule, R0's
         # editing rules or a co-change rule

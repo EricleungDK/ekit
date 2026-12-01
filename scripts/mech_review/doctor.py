@@ -606,14 +606,15 @@ def _repo_adapters(repo, head, paths):
 def declared_stacks(repo, ref="HEAD"):
     """the stack names the repo itself declares at ref (#137: doctor's --stack takes them): each
     .ekit/adapters/<name>.toml, and each adapter file the stack plan names (its `name` when it reads, else its file
-    name). A plan that does not read lends none (doctor names it). gitio.Die: a git error."""
+    name). A plan that does not read, also on a python with no TOML reader, lends none (doctor names it). gitio.Die:
+    a git error."""
     head = gitio.resolve(repo, ref)
     names = {p.rpartition("/")[2][:-len(".toml")] for p in gitio.git(repo, "ls-tree", "-r", "--name-only", head,
                                                                        "--", stack_plan.ADAPTERS_DIR).splitlines()
              if p.endswith(".toml") and p.rpartition("/")[0] == stack_plan.ADAPTERS_DIR}
     try:
-        plan = stack_plan.at(repo, head) if _reads_toml() else None
-    except stack_plan.PlanError:
+        plan = stack_plan.at(repo, head)
+    except stack_plan.PlanError:  # no TOML reader (python < 3.11) is one too
         plan = None
     for e in plan.entries if plan else ():
         if e.adapter is not None:
