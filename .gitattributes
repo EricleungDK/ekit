@@ -3,3 +3,6 @@
 * text=auto eol=lf
 # every PR adds lines under `## Unreleased`: a local merge or rebase keeps both sides (GitHub's merge button ignores this)
 CHANGELOG.md merge=union
+# every behaviour change adds or edits an item of the status list (#135): a local merge keeps both sides' items; one
+# item per line and a blank line between items keep edits of different items apart (GitHub's merge button ignores this)
+docs/testing-standard.md merge=union
