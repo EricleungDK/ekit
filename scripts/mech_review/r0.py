@@ -523,6 +523,31 @@ def adapter_only(paths, adapter_path):
     return all(p in (adapter_path, PLAN) or p.startswith((fixtures, stack_plan.ADAPTERS_DIR + "/")) for p in paths)
 
 
+def head_copy(repo, mb, head, stack, path, root):
+    """The PR's copy of the repo's adapter file at path, for the head proof (#136): None when mb..head changes neither
+    the file nor its fixtures. Else the file and its fixtures at head are written under root and the result is
+    {adapter, fixtures (the dir under root), raw (its bytes at head), sole (an adapter-fix PR, adapter_only)}, plus
+    `error` with adapter None when the PR deletes it, it does not read or it names another stack, and `held` when its
+    [parser] is not the base's (its command never runs). The static half (engine) and the runtime half (r0_runtime)
+    both load it here."""
+    paths = pr_paths(repo, mb, head)
+    if not touches(paths, path):
+        return None
+    stack_plan.write_adapter(repo, head, path, root)
+    out = {"adapter": None, "fixtures": adapter_fixtures(os.path.join(root, *path.split("/"))),
+           "raw": _blob(repo, head, path), "sole": adapter_only(paths, path)}
+    if out["raw"] is None:
+        return dict(out, error=f"the PR deletes {path}")
+    try:
+        mine = adapter_file.loads(out["raw"], path)
+    except adapter_file.AdapterFileError as e:
+        return dict(out, error=f"the PR's copy does not read: {e}")
+    if mine.name != stack:
+        return dict(out, error=f"the PR's copy of {path} describes stack `{mine.name}`, not `{stack}`")
+    held = head_parser_hold(repo, mb, mine, path, out["raw"])
+    return dict(out, adapter=mine, held=held) if held else dict(out, adapter=mine)
+
+
 def head_failed(why, name):
     """the static half of a PR's copy that cannot be proved at all (it does not load, or names another stack)."""
     return {"status": "fail", "note": f"static half: {why}", "half": HALF, "adapter": name, "cases": []}

@@ -3,7 +3,7 @@ import os
 
 import copy
 
-from . import adapter_file, cochange, mutants, mutation_tool, r0 as r0_mod, r0_runtime, red, report, stack_plan
+from . import cochange, mutants, mutation_tool, r0 as r0_mod, r0_runtime, red, report, stack_plan
 from . import gitio
 from .gitio import Review, merge_base
 from .r2 import r2
@@ -36,8 +36,8 @@ def prove(stack, test_globs, adapter=None, adapter_path=None, fixtures_dir=None,
 
 def r0(repo, base_ref, head_ref, stack, test_globs, adapter=None, adapter_path=None, fixtures_dir=None, head_copy=None):
     """The `r0` subcommand: R0's static half as an envelope (the other checks skipped, `not run by r0`). head_copy
-    (#136): a dir holding the PR's copy of the repo's adapter file and fixtures at adapter_path (the cwd holds the
-    base's): the PR changed them, so that copy is proved too (r0_mod.with_head)."""
+    (#136): r0_mod.head_copy's result for the repo's adapter file at adapter_path (the cwd holds the base's copy): the
+    PR changed the file or its fixtures, so that copy is proved too (r0_mod.with_head)."""
     base, head, mb = merge_base(repo, base_ref, head_ref)
     # a parser-backed adapter's command runs only when it is the base branch's (#27): never one the PR wrote, and
     # never with a word inside the reviewed checkout, in R0's own throwaway repos too
@@ -46,47 +46,42 @@ def r0(repo, base_ref, head_ref, stack, test_globs, adapter=None, adapter_path=N
     check, raw = prove(stack, test_globs, adapter, adapter_path, fixtures_dir,
                        r0_mod.parser_hold(repo, mb, adapter, adapter_path))
     if head_copy is not None:
-        check, raw = _head_proof(repo, mb, head, stack, test_globs, adapter_path, head_copy, fixtures_dir, (check, raw))
+        check, raw = _head_proof(repo, stack, test_globs, adapter_path, head_copy, fixtures_dir, (check, raw))
     raw += _edit_rules(repo, mb, head, check, [adapter_path] if adapter_path else []) + _rule_proof(repo, head, check)
     checks = {c: {"status": "skipped", "note": "not run by r0"} for c in CHECKS}
     checks["R0"] = check
     return envelope(base, head, finalize(raw), checks)
 
 
-def _head_proof(repo, mb, head, stack, test_globs, path, root, fixtures_dir, base):
+def _head_proof(repo, stack, test_globs, path, h, fixtures_dir, base):
     """(check, raw entries): R0's static half of the base's copy (base) and of the PR's copy of the repo's adapter file
-    (path, written under root with its fixtures), joined by r0_mod.with_head, plus the fixture-loosening entry
+    (h: r0_mod.head_copy's result for path), joined by r0_mod.with_head, plus the fixture-loosening entry
     (r0_mod.loosened). A PR copy that does not load, names another stack or whose fixture dir does not read fails its
     proof, never R0. --fixtures (fixtures_dir) proves the base copy only: the PR's copy is proved on its own fixtures."""
-    full = os.path.join(root, *path.split("/"))
     base_fx = os.path.abspath(fixtures_dir or r0_mod.adapter_fixtures(path))
-    try:
-        with open(full, "rb") as f:
-            raw = f.read()
-        mine = adapter_file.loads(raw, path)
-        if mine.name != stack:
-            raise adapter_file.AdapterFileError(f"adapter file {path} describes stack `{mine.name}`, not `{stack}`")
-        fx = r0_mod.load_fixtures(r0_mod.adapter_fixtures(full))
-    except OSError:
-        got, loose = (r0_mod.head_failed(f"the PR deletes {path}", stack), []), []
-    except (adapter_file.AdapterFileError, r0_mod.FixtureError) as e:
-        got, loose = (r0_mod.head_failed(f"the PR's copy does not read: {e}", stack), []), []
+    loose = []
+    if h["adapter"] is None:
+        got = (r0_mod.head_failed(h["error"], stack), [])
     else:
-        if hasattr(mine, "in_checkout"):
-            mine = mine.in_checkout(repo)
-        hold = r0_mod.head_parser_hold(repo, mb, mine, path, raw)
-        globs = test_paths(test_globs)
-        got = r0_mod.static(mine, fx, globs, adapter_raw=raw, where=path, parser_hold=hold)
-        loose = []
         try:
-            base_fixtures = r0_mod.load_fixtures(base_fx)
-        except r0_mod.FixtureError:
-            base_fixtures = None
-        if hold is None and base_fixtures is not None and fx is not None and fx != base_fixtures._replace(where=fx.where):
-            on_base = r0_mod.static(mine, base_fixtures, globs, adapter_raw=raw, where=path)[0]
-            loose = r0_mod.loosened(got[0], on_base, fx, base_fixtures, r0_mod.adapter_fixtures(path))
-    sole = r0_mod.adapter_only(r0_mod.pr_paths(repo, mb, head), path)
-    check, raw_entries = r0_mod.with_head(base, got, sole, path)
+            fx = r0_mod.load_fixtures(h["fixtures"])
+        except r0_mod.FixtureError as e:
+            got = (r0_mod.head_failed(f"the PR's copy does not read: {e}", stack), [])
+        else:
+            mine, raw, hold = h["adapter"], h["raw"], h.get("held")
+            if hasattr(mine, "in_checkout"):
+                mine = mine.in_checkout(repo)
+            globs = test_paths(test_globs)
+            got = r0_mod.static(mine, fx, globs, adapter_raw=raw, where=path, parser_hold=hold)
+            try:
+                base_fixtures = r0_mod.load_fixtures(base_fx)
+            except r0_mod.FixtureError:
+                base_fixtures = None
+            if hold is None and base_fixtures is not None and fx is not None and \
+                    fx != base_fixtures._replace(where=fx.where):
+                on_base = r0_mod.static(mine, base_fixtures, globs, adapter_raw=raw, where=path)[0]
+                loose = r0_mod.loosened(got[0], on_base, fx, base_fixtures, r0_mod.adapter_fixtures(path))
+    check, raw_entries = r0_mod.with_head(base, got, h["sole"], path)
     if loose:
         check["status"] = "fail"
         check["note"] += "; a person decides: " + r0_mod.FIXTURE

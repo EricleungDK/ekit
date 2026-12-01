@@ -651,12 +651,10 @@ def _r0_repo(args, adapter, path):
             stack_plan.write_adapter(repo, gitio.resolve(repo, args.base), path, tmp)
             # #136: a PR that changes the file or its fixtures has its own copy proved too, written apart
             _, head, mb = gitio.merge_base(repo, args.base, args.head)
-            changed = r0.touches(r0.pr_paths(repo, mb, head), path)
-            if changed:
-                stack_plan.write_adapter(repo, head, path, mine)
+            copy = r0.head_copy(repo, mb, head, args.stack, path, mine)
             os.chdir(tmp)
             env = engine.r0(repo, args.base, args.head, args.stack, args.test_paths, adapter=adapter, adapter_path=path,
-                            fixtures_dir=fixtures, head_copy=mine if changed else None)
+                            fixtures_dir=fixtures, head_copy=copy)
         except (gitio.Die, r0.FixtureError) as e:
             print(f"mech-review: {e}", file=sys.stderr)
             return 2
