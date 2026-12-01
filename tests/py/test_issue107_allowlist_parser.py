@@ -196,6 +196,22 @@ class Records(unittest.TestCase):
         self.assertIsNone(self.why("gem", "rb-facts-core", dep))
         self.assertIn("no install record", self.why("gem", "absent", prog))
 
+    def test_gem_spec_is_the_packages_own_at_the_pinned_version(self):  # review F6
+        prog = self.program("bin/rb-facts")
+        specs = os.path.join(self.prefix, "specifications")
+        os.makedirs(specs)
+
+        def spec(name, exes):
+            with open(os.path.join(specs, name + ".gemspec"), "w") as f:
+                f.write(f"Gem::Specification.new do |s|\n  s.executables = {exes}\nend\n")
+
+        spec("rb-facts-1.0.0", '["rbf"]')
+        spec("rb-facts-2fa-1.0.0", '["rb-facts"]')  # a dependency whose name starts with the package's and a digit
+        spec("rb-facts-0.9.0", '["rb-facts"]')  # another version's
+        self.assertIn("lists no executable rb-facts", self.why("gem", "rb-facts", prog))
+        spec("rb-facts-1.0.0-x86_64-linux", '["rb-facts"]')  # the pinned version, a platform gem
+        self.assertIsNone(self.why("gem", "rb-facts", prog))
+
     def test_go_names_its_one_program_after_the_package_path(self):
         self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts")))
         self.assertIsNone(self.why("go", "example.com/facts/v2", self.program("bin/facts")))

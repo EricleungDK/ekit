@@ -60,7 +60,7 @@ def refused(prefix, installer, package, version, program):
         return (f"`{name}` resolves to {real}, outside the install dir {prefix}: the parser is a program of the package "
                 f"itself")
     try:
-        why = CHECKS[installer](prefix, package, program, name)
+        why = CHECKS[installer](prefix, package, version, program, name)
     except _Missing as e:
         why = f"no install record ({e})"
     except _Unread as e:
@@ -152,7 +152,7 @@ def _pip_key(name):
     return re.sub(r"[-_.]+", "-", name).lower()  # PEP 503's normalized name
 
 
-def _pip(prefix, package, program, name):
+def _pip(prefix, package, version, program, name):
     sites = glob.glob(os.path.join(glob.escape(prefix), "lib", "python*", "site-packages")) + \
         glob.glob(os.path.join(glob.escape(prefix), "Lib", "site-packages"))
     infos = [os.path.join(s, d) for s in sites for d in _listdir(s)
@@ -178,7 +178,7 @@ def _pip(prefix, package, program, name):
     return f"its install record ({', '.join(records)}) does not list {program}"
 
 
-def _npm(prefix, package, program, name):
+def _npm(prefix, package, version, program, name):
     pkg = os.path.join(prefix, "node_modules", *package.split("/"))
     meta = _json(os.path.join(pkg, "package.json"))
     bins = meta.get("bin") if isinstance(meta, dict) else None
@@ -200,7 +200,7 @@ def _npm(prefix, package, program, name):
     return None
 
 
-def _cargo(prefix, package, program, name):
+def _cargo(prefix, package, version, program, name):
     path = os.path.join(prefix, ".crates2.json")
     got = _json(path)
     installs = got.get("installs") if isinstance(got, dict) else None
@@ -218,11 +218,14 @@ EXECUTABLES = re.compile(r"^\s*s\.executables\s*=\s*\[(.*)\]\s*$", re.M)
 QUOTED = re.compile(r'\s*"((?:[^"\\]|\\.)*)"(?:\.freeze)?\s*(?:,|$)')
 
 
-def _gem(prefix, package, program, name):
-    specs = sorted(p for p in glob.glob(os.path.join(glob.escape(prefix), "specifications", "*.gemspec"))
-                   if re.fullmatch(re.escape(package) + r"-[0-9][^/\\]*\.gemspec", os.path.basename(p)))
+def _gem(prefix, package, version, program, name):
+    # review F6: the package's own spec at the pinned version (`<name>-<version>.gemspec`, or a platform gem's
+    # `<name>-<version>-<platform>.gemspec`), never a dependency whose name starts with the package's
+    where = os.path.join(prefix, "specifications")
+    own = re.compile(re.escape(package) + "-" + re.escape(version) + r"(?:-[A-Za-z0-9_.-]+)?\.gemspec")
+    specs = [os.path.join(where, p) for p in _listdir(where) if own.fullmatch(p)] if os.path.lexists(where) else []
     if not specs:
-        return f"no install record (no {package}-<version>.gemspec in {os.path.join(prefix, 'specifications')})"
+        return f"no install record (no {package}-{version}.gemspec in {where})"
     for spec in specs:
         m = EXECUTABLES.search(_text(spec))
         names = [q.group(1) for q in QUOTED.finditer(m.group(1))] if m else []
@@ -239,7 +242,7 @@ def go_name(package):
     return parts[-1]
 
 
-def _go(prefix, package, program, name):
+def _go(prefix, package, version, program, name):
     want = go_name(package) + (".exe" if WIN else "")
     if name == want:
         return None
