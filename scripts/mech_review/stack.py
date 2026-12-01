@@ -680,6 +680,13 @@ def _skip_kind(decorators):
     return "ignore" if "ignore" in kinds else kinds.pop() if kinds else None
 
 
+def _markers(skips, fn):
+    """a python test's markers from the skip kinds on it and around it (skips: _skip_kind's, None left out) and its
+    body: ["ignore"] for a skip of any other kind or one in the body, ["platform"] when every skip is a platform one,
+    else []."""
+    return ["ignore"] if "ignore" in skips or _body_skips(fn) else ["platform"] if skips else []
+
+
 def _body_skips(fn):
     """a test body that skips itself at run time: self.skipTest(), pytest.skip(), skip(), raise SkipTest."""
     for n in ast.walk(fn):
@@ -767,7 +774,7 @@ class _Scan(ast.NodeVisitor):
         for fn, skips in found:
             qname = "::".join(chain + [fn.name])
             skips = (skips | {e[3] for e in self.scope if e[0] == "class"}) - {None}
-            markers = ["ignore"] if "ignore" in skips or _body_skips(fn) else ["platform"] if skips else []
+            markers = _markers(skips, fn)
             self.tests.append(TestFn(qname, node.lineno, markers, (fn.body[0].lineno, fn.end_lineno)))
             self.bodies[qname] = (node.lineno, _ws(ast.unparse(fn)))
             self.asserts += [a._replace(fn=qname, scope=True, owner=qname) for a in self.fn_asserts[fn]]
@@ -796,7 +803,7 @@ class _Scan(ast.NodeVisitor):
             is_test = False
         skips = {e[3] for e in self.scope if e[0] == "class" and e[3]} | {_skip_kind(node.decorator_list)} - {None}
         if is_test:
-            markers = ["ignore"] if "ignore" in skips or _body_skips(node) else ["platform"] if skips else []
+            markers = _markers(skips, node)
             self.tests.append(TestFn(qname, node.lineno, markers, (node.body[0].lineno, node.end_lineno)))
             self.bodies[qname] = (node.lineno, _ws(ast.unparse(node)))
         self.scope.append(("fn", node.name, is_test, qname, None))
