@@ -52,7 +52,7 @@ class AdapterFixPr(unittest.TestCase):
         self.assertEqual(env["checks"]["R0"]["base"]["status"], "fail")  # the base's copy still fails its `skip` case
         r, env = self.r0(head, head)  # the repair's own proof: its edited copy
         self.assertEqual((r.returncode, env["checks"]["R0"]["status"], env["checks"]["R0"]["note"], env["entries"]),
-                         (0, "pass", "static half: 17 of 17 cases proved", []), r.stderr)
+                         (0, "pass", "static half: 18 of 18 cases proved", []), r.stderr)
 
     def test_a_loosened_limit_or_a_changed_target_os_needs_a_person(self):
         fixed = self.good[".ekit/adapters/maven.toml"]

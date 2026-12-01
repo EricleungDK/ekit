@@ -139,7 +139,7 @@ class SetupJava(Scaffold):
         self.assertEqual(self.verdict().splitlines(), [
             "branch: ekit-setup", "by-git: yes", "main: untouched", "new-commits: 1",
             "entry: calc adapter .ekit/adapters/maven.toml status current", "target-os: linux",
-            "r0: pass (static half: 17 of 17 cases proved)", "census: 3/3 of the repo's tests read",
+            "r0: pass (static half: 18 of 18 cases proved)", "census: 3/3 of the repo's tests read",
             "copied: no", "drift: clean (exit 0, D pass, 0 entries)", "caller: yes", "ci-kept: yes", "base-jobs: none",
             "base-ci: n/a (the team's CI stays)",
             "setup: yes"])

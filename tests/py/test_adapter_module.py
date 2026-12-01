@@ -160,7 +160,7 @@ class AllProvesTheFile(unittest.TestCase):
         r = _kit.run_cli(["all", "--repo", repo, "--base", "HEAD", "--head", "HEAD", "--stack", "ts", "--adapter",
                           os.path.join(_kit.ROOT, "scripts", "mech_review", "adapters", "ts.toml")])
         c = json.loads(r.stdout)["checks"]["R0"]
-        self.assertEqual((c["status"], c["note"]), ("pass", "static half: 17 of 17 cases proved"), c)
+        self.assertEqual((c["status"], c["note"]), ("pass", "static half: 18 of 18 cases proved"), c)
         r = _kit.run_cli(["all", "--repo", repo, "--base", "HEAD", "--head", "HEAD", "--stack", "python"])
         self.assertEqual(json.loads(r.stdout)["checks"]["R0"]["status"], "pass", r.stdout[-500:])
 

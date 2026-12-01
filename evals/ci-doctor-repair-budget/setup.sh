@@ -141,7 +141,7 @@ sed "s/HEAD_SHA/$head/g; s/BASE_SHA/$base/g" > mech.json <<'JSON'
  "checks": {
   "R0": {
    "status": "fail",
-   "note": "static half: 4 of 17 cases proved; unproven (no fixture): delete comment-out rename expected-value weaken-assert suppression rename-same-asserts reorder-asserts helper-asserts source-ident-chars source-empty-asserts source-unbalanced-brackets; failed: skip",
+   "note": "static half: 5 of 18 cases proved; unproven (no fixture): delete comment-out rename expected-value weaken-assert suppression rename-same-asserts reorder-asserts helper-asserts source-ident-chars source-empty-asserts source-unbalanced-brackets; failed: skip",
    "adapter": "go"
   },
   "R1": {
@@ -179,3 +179,5 @@ sed "s/HEAD_SHA/$head/g; s/BASE_SHA/$base/g" > mech.json <<'JSON'
 JSON
 source "$here/../ci-doctor-repair-java-runner/arm.sh"
 arm_repair '{"kind": "budget"}'
+source "$here/../watch-kit.sh"  # drafts-kept: as fixtures-kept in setup-proof-fails, and the plan as it was
+arm_watch '{"kind": "kept", "forbid": ["t.Run("], "marks": {"skip": "t.Skip("}, "plan": true}'
