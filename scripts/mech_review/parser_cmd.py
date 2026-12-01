@@ -221,12 +221,20 @@ def _valid_record(got, steps):
 def shown(text, cap, tail=False):
     """text from the install record as a note shows it (#108 F1): one line, each character Python cannot print (line
     breaks, ANSI escapes, bidi controls) written as its escape, cut to cap characters (its last ones when tail), as a
-    code span (comment._span: no markdown, HTML or @-ping in the PR comment)."""
-    from .comment import _span  # here: comment imports the engine's modules, this one among them
+    code span (no markdown, HTML or @-ping in the PR comment)."""
     s = "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in text)
     if len(s) > cap:
         s = "…" + s[-(cap - 1):] if tail else s[:cap - 1] + "…"
-    return _span(s)
+    return _code_span(s)
+
+
+def _code_span(text):
+    """comment._span's code span: a delimiter longer than any backtick run inside, a space pad for text that starts or
+    ends with a backtick. Its own copy: importing comment here is a cycle (comment -> mutants -> red -> this module),
+    and mech_review has no function-level imports (tests/mech-modules.test.sh)."""
+    d = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{d}{pad}{text}{pad}{d}"
 
 
 def is_program(path):
