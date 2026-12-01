@@ -135,7 +135,7 @@ class ToolAllowlist(Case):
 
     def test_each_listed_tool_loads(self):
         for command in ("stryker run", "STRYKER.CMD", "/opt/stryker/node_modules/.bin/stryker", "dotnet-stryker",
-                        "dotnet-stryker.exe", "mull-runner", "mull-runner-17", "mvn -q", "mvn.cmd", "/usr/bin/mvn",
+                        "dotnet-stryker.exe", "mull-runner", "mull-runner-17", "mvn -q", "mvn.cmd", "mvn.com", "/usr/bin/mvn",
                         "gradle pitest", "gradle.bat", "'C:\\Tools\\Gradle\\bin\\gradle.bat'"):
             with self.subTest(command):
                 path, r = self.load(command)

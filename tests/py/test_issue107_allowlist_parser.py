@@ -224,6 +224,49 @@ class Records(unittest.TestCase):
             self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts.exe")))
 
 
+class Pinned(unittest.TestCase):
+    """review F9: each record rule a mutant changed without a test noticing."""
+    setUp, program, why = Records.setUp, Records.program, Records.why
+
+    def test_cargo_matches_the_crate_by_its_whole_name(self):
+        prog = self.program("bin/rs-facts")
+        with open(os.path.join(self.prefix, ".crates2.json"), "w") as f:  # another crate whose name starts with it
+            json.dump({"installs": {"rs-facts-evil 1.0.0 (registry+x)": {"bins": ["rs-facts"]}}}, f)
+        self.assertIn("lists no crate rs-facts", self.why("cargo", "rs-facts", prog))
+
+    def test_a_scoped_npm_packages_string_bin_is_named_after_its_name_without_the_scope(self):
+        pkg = os.path.join(self.prefix, "node_modules", "@ekit", "facts")
+        os.makedirs(os.path.join(pkg, "bin"))
+        open(os.path.join(pkg, "bin", "f.js"), "w").close()
+        with open(os.path.join(pkg, "package.json"), "w") as f:
+            json.dump({"bin": "bin/f.js"}, f)
+        link = os.path.join(self.prefix, "node_modules", ".bin", "facts")
+        os.makedirs(os.path.dirname(link))
+        os.symlink("../@ekit/facts/bin/f.js", link)
+        self.assertIsNone(self.why("npm", "@ekit/facts", link))
+
+    def test_a_gems_windows_wrapper_is_its_executable(self):
+        prog = self.program("bin/rb-facts.bat")
+        os.makedirs(os.path.join(self.prefix, "specifications"))
+        with open(os.path.join(self.prefix, "specifications", "rb-facts-1.0.0.gemspec"), "w") as f:
+            f.write('  s.executables = ["rb-facts".freeze]\n')
+        with mock.patch.object(parser_provenance, "WIN", True):
+            self.assertIsNone(self.why("gem", "rb-facts", prog))
+        self.assertIn("lists no executable rb-facts.bat", self.why("gem", "rb-facts", prog))  # POSIX: another name
+
+    def test_an_unreadable_record_does_not_hide_one_that_lists_the_program(self):
+        """decided: every record of the package is read; one that lists the program is enough, and only when none
+        does is an unreadable one named."""
+        prog = self.program("bin/facts")
+        site = os.path.join(self.prefix, "lib", "python3", "site-packages")
+        os.makedirs(os.path.join(site, "facts-0.9.dist-info", "RECORD"))  # sorts first; a dir, so it does not read
+        self.assertIn("does not read", self.why("pip", "facts", prog))
+        os.makedirs(os.path.join(site, "facts-1.0.0.dist-info"))
+        with open(os.path.join(site, "facts-1.0.0.dist-info", "RECORD"), "w") as f:
+            f.write("../../../bin/facts,,\n")
+        self.assertIsNone(self.why("pip", "facts", prog))
+
+
 class EveryInstaller(unittest.TestCase):
     def test_each_installer_has_a_provenance_check(self):
         self.assertEqual(sorted(parser_provenance.CHECKS), sorted(parser_cmd.INSTALLERS))
