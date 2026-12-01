@@ -19,7 +19,7 @@ from test_parser_cli import parser_home, parser_toml
 # where each installer keeps the record of package `facts` 1.0.0 in its install dir, and a valid one naming bin `facts`
 RECORDS = {
     "pip": ("lib/python3/site-packages/facts-1.0.0.dist-info/RECORD", b"../../../bin/facts,,\n"),
-    "npm": ("node_modules/facts/package.json", b'{"bin": {"facts": "bin/facts.js"}}'),
+    "npm": ("node_modules/facts/package.json", b'{"version": "1.0.0", "bin": {"facts": "bin/facts.js"}}'),
     "cargo": (".crates2.json", b'{"installs": {"facts 1.0.0 (registry+x)": {"bins": ["facts"]}}}'),
     "gem": ("specifications/facts-1.0.0.gemspec", b'Gem::Specification.new do |s|\n  s.executables = ["facts"]\nend\n'),
 }
@@ -147,7 +147,7 @@ class HostileRecords(unittest.TestCase):
     def test_an_unexpected_error_is_a_named_refusal_never_a_pass(self):  # review N1: the check fails closed
         prefix, rec, prog = self.prefix("npm")
         with open(rec, "w") as f:  # a NUL in the bin path: realpath raises ValueError, which no reader expects
-            json.dump({"bin": {"facts": "cli\u0000.js"}}, f)
+            json.dump({"version": "1.0.0", "bin": {"facts": "cli\u0000.js"}}, f)
         why = self.why("npm", prefix, prog)
         self.assertIsInstance(why, str)
         self.assertIn("its install record does not read (ValueError: ", why)
@@ -158,7 +158,7 @@ class HostileRecords(unittest.TestCase):
     def test_a_refusal_is_one_bounded_line(self):  # review N4: hostile names and content never shape the log
         prefix, rec, prog = self.prefix("npm")
         with open(rec, "w") as f:
-            json.dump({"bin": {f"k{i}" + "\n@everyone " * 1000: "x.js" for i in range(100)}}, f)
+            json.dump({"version": "1.0.0", "bin": {f"k{i}" + "\n@everyone " * 1000: "x.js" for i in range(100)}}, f)
         prefix2, _, prog2 = self.prefix("pip")
         site = os.path.join(prefix2, "lib", "python3", "site-packages")
         shutil.rmtree(os.path.join(site, "facts-1.0.0.dist-info"))

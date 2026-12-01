@@ -135,7 +135,8 @@ class Records(unittest.TestCase):
     def test_npm_bin_and_its_link(self):
         pkg = os.path.join(self.prefix, "node_modules", "@ekit", "facts")
         dep = os.path.join(self.prefix, "node_modules", "dep")
-        for d, meta in ((pkg, {"bin": {"facts": "./bin/facts.js"}}), (dep, {"bin": "bin/dep.js"})):
+        for d, meta in ((pkg, {"version": "1.0.0", "bin": {"facts": "./bin/facts.js"}}),
+                         (dep, {"version": "1.0.0", "bin": "bin/dep.js"})):
             os.makedirs(os.path.join(d, "bin"))
             with open(os.path.join(d, "package.json"), "w") as f:
                 json.dump(meta, f)
@@ -170,7 +171,7 @@ class Records(unittest.TestCase):
         for bins in ({"facts": os.path.relpath(outside, pkg)}, {"facts": outside}, outside):
             with self.subTest(bins):
                 with open(os.path.join(pkg, "package.json"), "w") as f:
-                    json.dump({"bin": bins}, f)
+                    json.dump({"version": "1.0.0", "bin": bins}, f)
                 self.assertIn("lies outside the package", self.why("npm", "facts", link))
 
     def test_cargo_crates2(self):
@@ -239,7 +240,7 @@ class Pinned(unittest.TestCase):
         os.makedirs(os.path.join(pkg, "bin"))
         open(os.path.join(pkg, "bin", "f.js"), "w").close()
         with open(os.path.join(pkg, "package.json"), "w") as f:
-            json.dump({"bin": "bin/f.js"}, f)
+            json.dump({"version": "1.0.0", "bin": "bin/f.js"}, f)
         link = os.path.join(self.prefix, "node_modules", ".bin", "facts")
         os.makedirs(os.path.dirname(link))
         os.symlink("../@ekit/facts/bin/f.js", link)
@@ -259,12 +260,66 @@ class Pinned(unittest.TestCase):
         does is an unreadable one named."""
         prog = self.program("bin/facts")
         site = os.path.join(self.prefix, "lib", "python3", "site-packages")
-        os.makedirs(os.path.join(site, "facts-0.9.dist-info", "RECORD"))  # sorts first; a dir, so it does not read
+        os.makedirs(os.path.join(site, "facts-1.0.dist-info", "RECORD"))  # 1.0 == 1.0.0; a dir, so it does not read
         self.assertIn("does not read", self.why("pip", "facts", prog))
         os.makedirs(os.path.join(site, "facts-1.0.0.dist-info"))
         with open(os.path.join(site, "facts-1.0.0.dist-info", "RECORD"), "w") as f:
             f.write("../../../bin/facts,,\n")
         self.assertIsNone(self.why("pip", "facts", prog))
+
+
+class Versions(unittest.TestCase):
+    """review N5: the record is the package's at the pinned version (1.0.0), for pip, npm and cargo as for gem."""
+    setUp, program, why = Records.setUp, Records.program, Records.why
+
+    def pip(self, dist):
+        prog = self.program("bin/facts")
+        info = os.path.join(self.prefix, "lib", "python3", "site-packages", dist + ".dist-info")
+        os.makedirs(info)
+        with open(os.path.join(info, "RECORD"), "w") as f:
+            f.write("../../../bin/facts,,\n")
+        return self.why("pip", "facts", prog)
+
+    def test_pip(self):
+        for dist, ok in (("facts-1.0.0", True), ("facts-1.0", True), ("Facts-1.0.0.0", True), ("facts-9.9.9", False),
+                         ("facts-1.0.0rc1", False), ("facts-1.0.0.post1", False), ("facts-1.0.0+local", False),
+                         ("facts-1!1.0.0", False)):
+            with self.subTest(dist):
+                self.setUp()
+                why = self.pip(dist)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("no install record at version 1.0.0", why)
+
+    def test_npm(self):
+        pkg = os.path.join(self.prefix, "node_modules", "facts")
+        os.makedirs(os.path.join(pkg, "bin"))
+        open(os.path.join(pkg, "bin", "f.js"), "w").close()
+        link = os.path.join(self.prefix, "node_modules", ".bin", "facts")
+        os.makedirs(os.path.dirname(link))
+        os.symlink("../facts/bin/f.js", link)
+        for version, ok in (("1.0.0", True), ("9.9.9", False), (None, False), (1, False)):
+            with self.subTest(version):
+                with open(os.path.join(pkg, "package.json"), "w") as f:
+                    json.dump({"bin": "bin/f.js", **({} if version is None else {"version": version})}, f)
+                why = self.why("npm", "facts", link)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("is not at version 1.0.0", why)
+
+    def test_cargo(self):
+        prog = self.program("bin/facts")
+        for key, ok in (("facts 1.0.0 (registry+x)", True), ("facts 9.9.9 (registry+x)", False)):
+            with self.subTest(key):
+                with open(os.path.join(self.prefix, ".crates2.json"), "w") as f:
+                    json.dump({"installs": {key: {"bins": ["facts"]}}}, f)
+                why = self.why("cargo", "facts", prog)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("lists no crate facts at version 1.0.0", why)
 
 
 class EveryInstaller(unittest.TestCase):

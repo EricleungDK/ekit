@@ -174,13 +174,37 @@ def _pip_key(name):
     return re.sub(r"[-_.]+", "-", name).lower()  # PEP 503's normalized name
 
 
+PEP440 = re.compile(r"([0-9]+(?:\.[0-9]+)*)(?:(a|b|rc)([0-9]+))?(?:\.post([0-9]+))?(?:\.dev([0-9]+))?")
+
+
+def _pip_version(v):
+    """a version as PEP 440 compares it ((release without trailing zeros, pre, post, dev)), for the forms the pinned
+    version takes (adapter_file); None for any other form (an epoch, a local part), which is never taken as equal."""
+    m = PEP440.fullmatch(v.lower())
+    if not m:
+        return None
+    release = [int(x) for x in m.group(1).split(".")]
+    while len(release) > 1 and release[-1] == 0:
+        release.pop()
+    return (tuple(release), m.group(2), m.group(3) and int(m.group(3)), m.group(4) and int(m.group(4)),
+            m.group(5) and int(m.group(5)))
+
+
 def _pip(prefix, package, version, program, name):
     sites = glob.glob(os.path.join(glob.escape(prefix), "lib", "python*", "site-packages")) + \
         glob.glob(os.path.join(glob.escape(prefix), "Lib", "site-packages"))
-    infos = [os.path.join(s, d) for s in sites for d in _listdir(s)
+    infos = [(os.path.join(s, d), d[:-len(".dist-info")].rpartition("-")[2]) for s in sites for d in _listdir(s)
              if d.endswith(".dist-info") and _pip_key(d[:-len(".dist-info")].rpartition("-")[0]) == _pip_key(package)]
+    pinned = _pip_version(version)
+    # review N5: the package's dist-info at the pinned version, compared as PEP 440 does (1.0 == 1.0.0); a form this
+    # cannot compare (an epoch, a local part) is not the pinned version
+    other = [v for _, v in infos if pinned is None or _pip_version(v) != pinned]
+    infos = [d for d, v in infos if pinned is not None and _pip_version(v) == pinned]
     records = [os.path.join(d, "RECORD") for d in infos if os.path.lexists(os.path.join(d, "RECORD"))]
     if not records:
+        if other:
+            return f"no install record at version {version} (the venv's site-packages holds {package} at " \
+                   f"{', '.join(other)})"
         return f"no install record (no {package} dist-info with a RECORD in the venv's site-packages)"
     unread = []
     for rec in records:  # every record of the package: one that lists the program is enough; else the first unread
@@ -203,7 +227,10 @@ def _pip(prefix, package, version, program, name):
 def _npm(prefix, package, version, program, name):
     pkg = os.path.join(prefix, "node_modules", *package.split("/"))
     meta = _json(os.path.join(pkg, "package.json"))
-    bins = meta.get("bin") if isinstance(meta, dict) else None
+    if not isinstance(meta, dict) or meta.get("version") != version:  # review N5: npm installs the exact version
+        got = meta.get("version") if isinstance(meta, dict) else None
+        return f"its package.json is not at version {version} (`version`: {json.dumps(got)[:80]})"
+    bins = meta.get("bin")
     if isinstance(bins, str):
         bins = {package.rpartition("/")[2]: bins}
     if not isinstance(bins, dict):
@@ -231,6 +258,10 @@ def _cargo(prefix, package, version, program, name):
     mine = [v for k, v in installs.items() if isinstance(k, str) and k.split(" ", 1)[0] == package]
     if not mine:
         return f"no install record ({path} lists no crate {package})"
+    # review N5: `<name> <version> (<source>)` at the pinned version (cargo install --version is exact)
+    mine = [v for k, v in installs.items() if isinstance(k, str) and k.split(" ")[:2] == [package, version]]
+    if not mine:
+        return f"no install record ({path} lists no crate {package} at version {version})"
     if any(isinstance(v, dict) and isinstance(v.get("bins"), list) and name in v["bins"] for v in mine):
         return None
     return f"its install record ({path}) lists no bin {name} for it"
