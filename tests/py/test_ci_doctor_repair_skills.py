@@ -472,8 +472,11 @@ class FailingEvalCases(unittest.TestCase):
         # so it now rides on the required-check line the runs keep
         self.assertIn("until the manifest lands, the later PRs that add none pass the check green",
                       flat(judges("ci-doctor-setup-planned")))
-        self.assertIn("then makes the mech-review check required: until the manifest lands it blocks no PR, each PR "
-                      "that adds none green on the `dormant` stack.", f)
+        # five runs kept "make the check required" and dropped the reason beside it, so the body now carries the
+        # fact as a line of its own, in given words
+        self.assertIn("a line of the body in these words, the manifest named: ``Later PRs: until `<manifest>` lands, "
+                      "a PR that does not add it passes this check green, so the check can be required right after "
+                      "this merge.``", f)
         self.assertIn("each PR that adds no planned manifest is green the same way, its note naming the planned "
                       "stacks, and the stack's checks start with the PR that adds the manifest", f)
         self.assertIn("checked from the next PR on (a `planned` stack: from the PR that adds its manifest)", f)
