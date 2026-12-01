@@ -11,8 +11,9 @@ STACK instead of an error, which would leave the workflow's report with no resul
   branch's plan judges, as for every PR.
 
 Every engine step on that leg (r2, r0, red, all, plan, baseline, mutants, parser-install) gives a result whose checks
-are n/a with why(), so the merged check is green and says what ran (the drift check, D, in its own step) and what did
-not. Anywhere else `--stack dormant` stays the usage error any unknown stack is. A repo adapter file named `dormant`
+that need a stack are n/a with why(), so the merged check says what ran (the drift check, D, in its own step) and what
+did not. The rules that need no stack still judge (engine.dormant): R2's protected-path and co-change rules, R0's
+editing rules and co-change proof; a PR they flag is red as on any stack. Anywhere else `--stack dormant` stays the usage error any unknown stack is. A repo adapter file named `dormant`
 wins over this leg (it is the repo's stack). Git only: no PR code runs."""
 from . import doctor, gitio, report, stack_plan
 
@@ -28,19 +29,22 @@ def _has_caller(repo, sha):
                if doctor.WORKFLOW.match(p))
 
 
+BAD = object()  # a plan that does not read: the drift check's to name (D fails), never a dormant leg
+
+
 def _plan(repo, sha):
+    """the stack plan at sha: None when there is none, BAD when it does not read."""
     try:
         return stack_plan.at(repo, sha)
-    except stack_plan.PlanError:  # a bad plan is the drift check's to name (D fails), never a dormant leg
-        return None
+    except stack_plan.PlanError:
+        return BAD
 
 
 def why(repo, base_ref, head_ref):
     """The reason the PR has no stack to check yet (one line), or None when it should have one."""
     base, head, _ = gitio.merge_base(repo, base_ref, head_ref)
-    try:
-        plan = stack_plan.at(repo, base)
-    except stack_plan.PlanError:  # a bad base plan is the drift check's to name (D fails), never a dormant leg
+    plan = _plan(repo, base)
+    if plan is BAD:
         return None
     if plan is not None:  # the base plan judges: dormant only when it holds planned stacks alone, none started
         if plan.entries and all(e.status == "planned" for e in plan.entries) and not \
@@ -51,7 +55,7 @@ def why(repo, base_ref, head_ref):
     if _has_caller(repo, base):
         return None
     own = _plan(repo, head)
-    if own is None or not own.entries:
+    if own is None or own is BAD or not own.entries:
         return None
     return (f"this PR adds the mech-review caller (the base branch has none), so no stack is checked on it: the stacks "
             f"of the stack plan it adds, {_listed(own.entries)}, are checked from the next PR on")
@@ -61,11 +65,11 @@ OWNS = {"r2": ("R2",), "red": ("R1", "R4"), "all": ("R0", "R1", "R2", "R4"), "mu
         "baseline": ("R3",), "r0": ("R0",)}
 
 
-def envelope(base, head, note, step):
-    """the result of a step on the dormant leg: the checks the step runs n/a, with note; the others skipped; no
-    entry."""
+def checks(note, step):
+    """the checks of a step on the dormant leg: those the step runs n/a, with note; the others skipped. The rules that
+    need no stack (engine.dormant) then judge on top of them."""
     own = OWNS[step]
-    checks = {c: {"status": "n/a", "note": note} if c in own else {"status": "skipped", "note": f"not run by {step}"}
-              for c in report.CHECKS}
-    checks.update({c: {"status": "n/a", "note": note} for c in own if c not in checks})
-    return report.envelope(base, head, [], checks)
+    out = {c: {"status": "n/a", "note": note} if c in own else {"status": "skipped", "note": f"not run by {step}"}
+           for c in report.CHECKS}
+    out.update({c: {"status": "n/a", "note": note} for c in own if c not in out})
+    return out

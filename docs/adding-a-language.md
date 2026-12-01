@@ -26,7 +26,7 @@ Other languages go the same way.
 2. Run `/ekit:ci-doctor`. It detects the project, writes and proves an adapter, and opens a setup PR. If the proof
    does not pass within its budget, it opens no PR and reports what failed ([when setup stops](#when-setup-stops)).
 3. Read the PR's proof report and check the points in [before you merge](#before-you-merge). The PR's own mech-review
-   check runs no check of your stack yet: it is green, and says why ([the setup PR's own check](#the-setup-prs-own-check)).
+   check runs no check of your stack yet, and says why ([the setup PR's own check](#the-setup-prs-own-check)).
 4. Merge. From the next PR on, every PR is checked (in an empty repo, from the PR that adds the first manifest), and
    `mech-review report` can become a required check.
 
@@ -162,7 +162,9 @@ branch, and the base has neither, nor a mech-review caller: this PR adds it. So 
 R2 (this PR adds the mech-review caller (the base branch has none), so no stack is checked on it: the stacks of the stack plan it adds, `api` in `.`, are checked from the next PR on)
 ```
 
-The check is green, with no entry. Keep `stack` at `auto`: an explicit `stack: java` reads
+The rules that need no stack still run: the caller this PR adds under `.github/**` is a `needs-human` entry, and so is
+an adapter that declares a `[mutation.tool]` (the kit's Java adapter's PIT) or a target OS other than linux. You
+waive each with the `/mech-waive` line its entry gives; with none of them, the check is green, with no entry. Keep `stack` at `auto`: an explicit `stack: java` reads
 `stack java: want auto, python, rust or ts` at that base. Merge on the proof report, then require `mech-review report`
 in branch protection: the next PR runs your stack's checks.
 
@@ -264,7 +266,8 @@ adapter = ".ekit/adapters/java.toml"
 status = "planned"
 ```
 
-Dormant means no stack's checks run, and the check is green. Until a manifest is there, every PR runs on the `dormant`
+Dormant means no stack's checks run, and the check is green unless a rule that needs no stack (a protected path, the
+plan's `ignore` or target OS, a co-change rule) gives an entry. Until a manifest is there, every PR runs on the `dormant`
 stack (#137): the drift check runs, and the other checks read n/a, the comment's `Did not run:` line naming the
 planned stacks: `` no stack to check yet: the stack plan's stacks are all planned, not yet checked: `api` in `.` (each
 starts with the PR that adds its manifest) ``. Keep `stack` at `auto`. An explicit `stack: java` does resolve to `java`

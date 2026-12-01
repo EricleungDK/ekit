@@ -84,7 +84,8 @@ def no_report(tool, where, why, output=""):
 
 def finalize(entries):
     """id = <check>-<sha1(check+file+key)[:8]>. The n-th entry (line order, n>=1) with the same check+file+key
-    gets key '#n' so repeats are kept; n=0 keeps the plain id. Line numbers never enter an id."""
+    gets key '#n' so repeats are kept; n=0 keeps the plain id. Line numbers never enter an id. The private fields an
+    entry carries until here (`_key`, and `_why`: r0.reasons) are left out."""
     groups = {}
     for e in entries:
         groups.setdefault((e["check"], e["file"], e["_key"]), []).append(e)
@@ -95,6 +96,7 @@ def finalize(entries):
             k = key if n == 0 else f"{key}#{n}"
             e["id"] = f"{check}-" + hashlib.sha1((check + file + k).encode("utf-8", "surrogateescape")).hexdigest()[:8]
             del e["_key"]
+            e.pop("_why", None)
             out.append(e)
     # file-level entries (line 0) sort after line-anchored ones within a file
     return sorted(out, key=lambda e: (e["file"], e["line"] == 0, e["line"], e["id"]))

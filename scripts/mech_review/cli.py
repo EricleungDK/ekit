@@ -463,25 +463,25 @@ def _doctor(argv):
 
 
 def _dormant(args):
-    """a step on the dormant leg (#137): plan answers no R3 run; every other check prints a result whose checks are
-    n/a with the reason (exit 0). None when the PR is not one with no stack to check yet: --stack dormant is then the
-    usage error any unknown stack is. Exit 2 on a git error."""
+    """a step on the dormant leg (#137): plan answers no R3 run; every other check prints a result whose checks that
+    need a stack are n/a with the reason, and the rules that need none judge (engine.dormant): exit 1 on a fail entry,
+    else 0. None when the PR is not one with no stack to check yet: --stack dormant is then the usage error any unknown
+    stack is. Exit 2 on a git error or a rule file that does not read."""
     try:
         note = dormant.why(args.repo, args.base, args.head)
         if note is None:
             return None
-        base, head, _ = gitio.merge_base(args.repo, args.base, args.head)
+        if args.check == "plan":
+            print(json.dumps({"run": False}))
+            return 0
+        env = engine.dormant(args.repo, args.base, args.head, note, args.check, getattr(args, "protected_paths", ()))
     except gitio.Die as e:
         print(f"mech-review: {e}", file=sys.stderr)
         return 2
-    if args.check == "plan":
-        print(json.dumps({"run": False}))
-        return 0
-    env = dormant.envelope(base, head, note, args.check)
     if args.check == "baseline":
         env.update({"run": False, "count": 0, "mutants": 0, "timeout": None})
     print(json.dumps(env, indent=2) if args.format == "json" else render_text(env))
-    return 0
+    return 1 if any(e["severity"] == "fail" for e in env["entries"]) else 0
 
 
 def _tracked(repo, ref):
@@ -695,12 +695,10 @@ def _r0_repo(args, adapter, path):
             stack_plan.write_adapter(repo, gitio.resolve(repo, args.base), path, tmp)
             # #136: a PR that changes the file or its fixtures has its own copy proved too, written apart
             _, head, mb = gitio.merge_base(repo, args.base, args.head)
-            changed = r0.touches(r0.pr_paths(repo, mb, head), path)
-            if changed:
-                stack_plan.write_adapter(repo, head, path, mine)
+            copy = r0.head_copy(repo, mb, head, args.stack, path, mine)
             os.chdir(tmp)
             env = engine.r0(repo, args.base, args.head, args.stack, args.test_paths, adapter=adapter, adapter_path=path,
-                            fixtures_dir=fixtures, head_copy=mine if changed else None)
+                            fixtures_dir=fixtures, head_copy=copy)
         except (gitio.Die, r0.FixtureError) as e:
             print(f"mech-review: {e}", file=sys.stderr)
             return 2

@@ -868,28 +868,10 @@ def sources(repo, base_ref, head_ref, stack, project_dir, adapter, adapter_path,
 
 
 def _head_sources(repo, base_ref, head_ref, stack, path, keep):
-    """the PR's copy of the repo's adapter file for the head proof (#136), or None when the PR changes neither the file
-    nor its fixtures: {adapter, fixtures, raw, sole} (adapter None and `error` when it does not read or names another
-    stack; `held` when its [parser] is not the base's: its command never runs). sole: an adapter-fix PR."""
+    """the PR's copy of the repo's adapter file for the head proof (#136), written to a temp dir keep holds:
+    r0.head_copy's result, or None when the PR changes neither the file nor its fixtures."""
     _, head, mb = gitio.merge_base(repo, base_ref, head_ref)
-    paths = r0.pr_paths(repo, mb, head)
-    if not r0.touches(paths, path):
-        return None
-    tmp = keep.enter_context(tempfile.TemporaryDirectory())
-    stack_plan.write_adapter(repo, head, path, tmp)
-    full = os.path.join(tmp, *path.split("/"))
-    out = {"adapter": None, "fixtures": r0.adapter_fixtures(full), "raw": r0._blob(repo, head, path),
-           "sole": r0.adapter_only(paths, path)}
-    if out["raw"] is None:
-        return dict(out, error=f"the PR deletes {path}")
-    try:
-        mine = adapter_file.loads(out["raw"], path)
-    except adapter_file.AdapterFileError as e:
-        return dict(out, error=f"the PR's copy does not read: {e}")
-    if mine.name != stack:
-        return dict(out, error=f"the PR's copy of {path} describes stack `{mine.name}`, not `{stack}`")
-    held = r0.head_parser_hold(repo, mb, mine, path, out["raw"])
-    return dict(out, adapter=mine, held=held) if held else dict(out, adapter=mine)
+    return r0.head_copy(repo, mb, head, stack, path, keep.enter_context(tempfile.TemporaryDirectory()))
 
 
 def run_cmds(adapter, cmd, crate):

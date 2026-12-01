@@ -69,6 +69,9 @@ class SetupPr(Steps, unittest.TestCase):
                                               "target_os": "linux"}))
 
     def test_every_step_gives_a_named_result_and_the_check_is_green(self):
+        # a built-in adapter in the plan: no mutation tool for R0's editing rules to name, so nothing a person decides
+        self.head = self.repo.commit({".ekit/stack-plan.toml": PLAN_MAVEN.replace(".ekit/adapters/maven.toml", "ts")},
+                                     "the plan names a built-in")
         got = self.leg("dormant", ".")
         for job in ("r2", "r0", "red", "drift"):
             self.assertIn(got[job][0], (0,), job)
@@ -85,6 +88,19 @@ class SetupPr(Steps, unittest.TestCase):
             self.assertIn("`api` in `.`", env["checks"][c]["note"])
         self.assertEqual(env["checks"]["D"]["status"], "pass")  # what ran: the drift check, on the PR's own plan
         self.assertIn("Did not run: R0 (this PR adds the mech-review caller", body)
+
+    def test_a_setup_pr_still_meets_the_rules_that_need_no_stack(self):
+        # review of #137: an adapter that declares a mutation tool is R0's editing rules' needs-human entry, and the
+        # caller workflow it adds is the protected-path rule's, as wherever R0 and R2 run; the other checks stay n/a
+        rc, env = self.step("r0", "--stack", "dormant")
+        self.assertEqual(rc, 1)
+        [one] = env["entries"]
+        self.assertEqual((one["class"], one["file"]), ("needs-human", ".ekit/adapters/maven.toml"))
+        self.assertIn("[mutation.tool]", one["problem"])
+        rc, env = self.step("r2", "--stack", "dormant", "--protected-paths", ".github/**")
+        self.assertEqual((rc, [e["file"] for e in env["entries"]]), (1, [".github/workflows/mech-review.yml"]))
+        rc, env = self.step("red", "--stack", "dormant")
+        self.assertEqual((rc, env["entries"], env["checks"]["R1"]["status"]), (0, [], "n/a"))
 
     def test_a_base_that_has_the_caller_is_no_setup_pr(self):
         repo = Repo(self.repo.path + "-caller")
@@ -191,6 +207,39 @@ class PlannedOnly(Steps, unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertRegex(r.stdout.splitlines()[0], r"^pass [0-9a-f]{40} \(0 fail, 0 confirm; ran: none; skipped: R3; "
                                                    r"n/a: R0 R1 R2 R4\)$")
+
+    def test_the_rules_that_need_no_stack_still_give_their_entries(self):
+        # review of #137: the dormant leg skips the checks that need a stack, never the protected-path rule, R0's
+        # editing rules or a co-change rule
+        rule = ('format = 1\n\n[[rule]]\nid = "doc"\ntrigger = ["README.md"]\nrequire = ["docs/**"]\n'
+                'reason = "a README change updates docs"\nincident = "%s"\nseverity = "fail"\n'
+                'flagged = ["README.md"]\ncontrol = ["README.md", "docs/x.md"]\n' % self.base)
+        self.base = self.repo.commit({".ekit/co-change.toml": rule}, "a rule")
+        self.head = self.repo.commit({".github/workflows/mech-review.yml": CALLER + "# edited\n",
+                                      ".ekit/stack-plan.toml": 'ignore = ["vendor/**"]\n\n' + PLAN_PLANNED.replace(
+                                          'adapter = "ts"\n', 'adapter = "ts"\ntarget-os = "windows"\n'),
+                                      "README.md": "more plans\n"}, "loosen and edit CI")
+        self.assertEqual(self.resolve()[1]["stack"], "dormant")
+        rc, env = self.step("r2", "--stack", "dormant", "--protected-paths", ".github/**")
+        self.assertEqual(rc, 1)
+        self.assertEqual(sorted((e["file"], e["problem"].split(":")[0]) for e in env["entries"]),
+                         [(".ekit/co-change.toml", "co-change rule `doc`"),
+                          (".github/workflows/mech-review.yml", "protected path changed")])
+        self.assertEqual(env["checks"]["R2"]["status"], "fail")
+        self.assertIn("planned, not yet checked", env["checks"]["R2"]["note"])
+        rc, env = self.step("r0", "--stack", "dormant")
+        self.assertEqual(rc, 1)
+        [one] = env["entries"]
+        self.assertIn("target-os linux -> windows", one["problem"])
+        self.assertIn("`ignore` gains `vendor/**`", one["problem"])
+        self.assertNotIn("_why", one)
+        self.assertEqual(env["checks"]["R0"]["status"], "fail")
+        self.assertIn("a person decides: the plan ignores a new path", env["checks"]["R0"]["note"])
+        rc, env = self.step("all", "--stack", "dormant", "--protected-paths", ".github/**")
+        self.assertEqual((rc, len(env["entries"])), (1, 3))
+        self.assertEqual((env["checks"]["R1"]["status"], env["checks"]["R4"]["status"]), ("n/a", "n/a"))
+        rc, env = self.step("red", "--stack", "dormant")
+        self.assertEqual((rc, env["entries"]), (0, []))
 
     def test_a_plan_with_no_stack_at_all_still_errs(self):
         repo = Repo(self.repo.path + "-empty")

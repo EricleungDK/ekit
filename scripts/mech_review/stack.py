@@ -515,6 +515,7 @@ PY_ASSERT_NE = {"assertNotEqual", "assertNotEquals"}
 PY_SKIP = {"skip", "skipIf", "skipUnless", "skipif", "xfail"}
 PY_NOQA = re.compile(r"#\s*noqa\b(?::\s*([A-Za-z]+\d+(?:\s*,\s*[A-Za-z]+\d+)*))?", re.I)
 PY_TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[([^\]]*)\])?")
+PY_NO_TESTS = re.compile(r"^(?:=+ )?no tests ran\b", re.M)  # pytest's summary: alone on its line, or in ===
 PY_BUILD = re.compile(r"Failed to import test module|ERROR collecting|during collection|^ERROR \S+\.py\s*$", re.M)
 PY_PASSED = re.compile(r"\b[1-9]\d* passed\b")
 PY_LISTED = re.compile(r"^(\S+?\.py)::(\S.*?)\s*$", re.M)
@@ -584,7 +585,91 @@ def _platform_skip(d):
     reason = next((k.value for k in d.keywords if k.arg == "reason"), d.args[1] if len(d.args) > 1 else None)
     if not (isinstance(reason, ast.Constant) and isinstance(reason.value, str) and reason.value.strip()):
         return False
-    return len(d.args) <= 2 and bool(_platform_only(d.args[0]))
+    return len(d.args) <= 2 and bool(_platform_only(d.args[0])) and not _decided(d.args[0])
+
+
+# the values Python documents for each OS read (#138 review): os.name's registered names, sys.platform's table (FreeBSD
+# with its major version appended, or none) and platform.system()'s. A comparison with any other string is decided by
+# its text.
+PY_PLATFORM_VALUES = {"os.name": ("posix", "nt", "java"),
+                      "sys.platform": ("aix", "android", "cygwin", "darwin", "emscripten", "freebsd", "ios", "linux",
+                                       "wasi", "win32"),
+                      "platform.system()": ("Android", "Darwin", "iOS", "iPadOS", "Java", "Linux", "Windows")}
+PY_VERSIONED = ("freebsd",)  # documented with the major version appended (freebsd8)
+PY_CASE = ("lower", "upper", "casefold")
+
+
+def _os_values(node):
+    """the documented values an OS read, or a case method on one, can take, each (value, versioned); None for any
+    other node."""
+    d = _dotted(node)
+    if d in PY_PLATFORM_VALUES:
+        return [(v, v in PY_VERSIONED) for v in PY_PLATFORM_VALUES[d]]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PY_CASE \
+            and not node.args and not node.keywords:
+        got = _os_values(node.func.value)
+        return got and [(getattr(v, node.func.attr)(), ver) for v, ver in got]
+    return None
+
+
+def _can_be(values, s, how):
+    """True when a documented value (values: _os_values) can match the string s: equal to it (`eq`), starting (`start`)
+    or ending (`end`) with it, or holding it (`in`). A versioned value may carry digits after its name."""
+    for v, ver in values:
+        versioned = ver and s.startswith(v) and s[len(v):].isdigit()
+        bare = s.rstrip("0123456789")
+        if how == "eq" and (s == v or versioned) or how == "start" and (v.startswith(s) or versioned):
+            return True
+        if how == "end" and (v.endswith(s) or ver and (not bare or v.endswith(bare))) or how == "in" and s in v:
+            return True
+    return False
+
+
+def _strs(node):
+    """the strings of a string constant or of a tuple, list or set of them; None for anything else."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
+        return [e.value for e in node.elts]
+    return None
+
+
+def _compare_decided(left, op, right):
+    """True when one comparison of a platform condition is decided by its text (_decided)."""
+    if ast.dump(left) == ast.dump(right) or isinstance(left, ast.Constant) and isinstance(right, ast.Constant):
+        return True
+    lv, rv = _os_values(left), _os_values(right)
+    if isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
+        vals, other = (lv, _strs(right)) if lv else (rv, _strs(left))
+        return bool(vals and other) and not all(_can_be(vals, x, "eq") for x in other)
+    if not isinstance(op, (ast.In, ast.NotIn)):
+        return False
+    if lv and isinstance(right, ast.Constant) and isinstance(right.value, str):  # `read in "..."`: a substring of it
+        return not any(v in right.value for v, _ in lv)
+    if lv and _strs(right):  # `read in (...)`: each item a value
+        return not all(_can_be(lv, x, "eq") for x in _strs(right))
+    if rv and _strs(left):  # `"..." in read`: part of a value
+        return not all(_can_be(rv, x, "in") for x in _strs(left))
+    return False
+
+
+def _decided(cond):
+    """True when a part of a platform condition is decided by its text: an operand compared with itself, two constants
+    compared, or an OS read compared (==, !=, in, startswith, endswith) with a string no documented value of that read
+    can match (PY_PLATFORM_VALUES). Such a skip never turns with the OS: it is unconditional."""
+    for node in ast.walk(cond):
+        if isinstance(node, ast.Compare):
+            if any(_compare_decided(left, op, right)
+                   for left, op, right in zip([node.left] + node.comparators, node.ops, node.comparators)):
+                return True
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr in ("startswith", "endswith") and node.args:
+            vals, got = _os_values(node.func.value), _strs(node.args[0])
+            how = "start" if node.func.attr == "startswith" else "end"
+            if vals and got and not all(_can_be(vals, x, how) for x in got):
+                return True
+    return False
 
 
 def _skip_kind(decorators):
@@ -593,6 +678,13 @@ def _skip_kind(decorators):
     kinds = {"platform" if _platform_skip(d) else "ignore" for d in decorators
              if _last(d.func if isinstance(d, ast.Call) else d) in PY_SKIP}
     return "ignore" if "ignore" in kinds else kinds.pop() if kinds else None
+
+
+def _markers(skips, fn):
+    """a python test's markers from the skip kinds on it and around it (skips: _skip_kind's, None left out) and its
+    body: ["ignore"] for a skip of any other kind or one in the body, ["platform"] when every skip is a platform one,
+    else []."""
+    return ["ignore"] if "ignore" in skips or _body_skips(fn) else ["platform"] if skips else []
 
 
 def _body_skips(fn):
@@ -682,7 +774,7 @@ class _Scan(ast.NodeVisitor):
         for fn, skips in found:
             qname = "::".join(chain + [fn.name])
             skips = (skips | {e[3] for e in self.scope if e[0] == "class"}) - {None}
-            markers = ["ignore"] if "ignore" in skips or _body_skips(fn) else ["platform"] if skips else []
+            markers = _markers(skips, fn)
             self.tests.append(TestFn(qname, node.lineno, markers, (fn.body[0].lineno, fn.end_lineno)))
             self.bodies[qname] = (node.lineno, _ws(ast.unparse(fn)))
             self.asserts += [a._replace(fn=qname, scope=True, owner=qname) for a in self.fn_asserts[fn]]
@@ -711,7 +803,7 @@ class _Scan(ast.NodeVisitor):
             is_test = False
         skips = {e[3] for e in self.scope if e[0] == "class" and e[3]} | {_skip_kind(node.decorator_list)} - {None}
         if is_test:
-            markers = ["ignore"] if "ignore" in skips or _body_skips(node) else ["platform"] if skips else []
+            markers = _markers(skips, node)
             self.tests.append(TestFn(qname, node.lineno, markers, (node.body[0].lineno, node.end_lineno)))
             self.bodies[qname] = (node.lineno, _ws(ast.unparse(node)))
         self.scope.append(("fn", node.name, is_test, qname, None))
@@ -931,7 +1023,8 @@ class PythonAdapter(Adapter):
             return "build"
         if "_FailedTest" in out:
             return "error"  # unittest: the named test does not exist
-        if "no tests ran" in out or re.search(r"^Ran 0 tests?\b", out, re.M) or rc == 5:
+        # pytest's own summary line, never the same words a failing test's traceback quotes from its source
+        if PY_NO_TESTS.search(out) or re.search(r"^Ran 0 tests?\b", out, re.M) or rc == 5:
             return "none"
         if rc == 0:
             if PY_PASSED.search(out) or (PY_OK.search(out) and PY_RAN.search(out) and "skipped=" not in out):

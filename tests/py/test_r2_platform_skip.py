@@ -82,6 +82,29 @@ class PlatformSkip(unittest.TestCase):
             with self.subTest(deco):
                 self.assertEqual(self.entries(BASE, on_class(deco)), skip_fails("Shim::test_a", "Shim::test_b"))
 
+    def test_a_platform_condition_decided_by_its_text_is_a_fail(self):
+        # review of #138: an OS read compared with itself, or with a value Python documents for no platform, never
+        # turns: the skip is unconditional
+        for deco in ('@unittest.skipIf(sys.platform == sys.platform, "x")',
+                     '@unittest.skipIf(sys.platform != "plan9", "x")',
+                     '@unittest.skipIf(os.name == "windows", "x")',
+                     '@unittest.skipUnless(platform.system() == "linux", "x")',
+                     '@unittest.skipIf(platform.system().lower() != "Windows", "x")',
+                     '@unittest.skipIf(sys.platform in ("win32", "win64"), "x")',
+                     '@unittest.skipUnless(sys.platform.startswith("plan"), "x")',
+                     '@unittest.skipIf("x" == "x" or os.name == "nt", "x")'):
+            with self.subTest(deco):
+                self.assertEqual(self.entries(BASE, on_class(deco)), skip_fails("Shim::test_a", "Shim::test_b"))
+
+    def test_each_documented_platform_value_is_a_confirm(self):
+        for deco in ('@unittest.skipIf(os.name == "java", "x")',
+                     '@unittest.skipIf(sys.platform in ("darwin", "cygwin", "freebsd14"), "x")',
+                     '@unittest.skipUnless(sys.platform.startswith("win"), "x")',
+                     '@unittest.skipIf(platform.system().lower() == "windows", "x")',
+                     '@unittest.skipIf(platform.system() == "iOS", "x")'):
+            with self.subTest(deco):
+                self.assertEqual(self.entries(BASE, on_class(deco)), platform_entries("Shim::test_a", "Shim::test_b"))
+
     def test_a_platform_skip_already_on_the_base_gives_no_entry(self):
         both = on_class('@unittest.skipIf(os.name == "nt", "POSIX only")')
         self.assertEqual(self.entries(both, both.replace("assertEqual(2, 2)", "assertEqual(2, 2)  # same")), [])
