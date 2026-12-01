@@ -272,11 +272,13 @@ def _left_out(run, a):
     left = [n for n, _ in STEPS if a.step and n not in a.step]
     if not left:
         return None
-    rc, out, err = run(["git", "-C", a.repo, "diff", "--no-ext-diff", "--no-renames", "-z", "--name-only",
-                        f"{a.base_sha}...{a.head_sha}"])
+    # quotePath on, no -z: git quotes a name that is not ASCII (`"scripts/caf\351.py"`), so a name that is not UTF-8
+    # never reaches run's decoding, whatever the user's git config says
+    rc, out, err = run(["git", "-c", "core.quotePath=true", "-C", a.repo, "diff", "--no-ext-diff", "--no-renames",
+                        "--name-only", f"{a.base_sha}...{a.head_sha}"])
     if rc != 0:
         why = f"the change could not be read ({_last(err, f'git exit {rc}')}), so it may be under scripts/"
-    elif any(p.startswith("scripts/") for p in out.split("\0")):
+    elif any(p.startswith(("scripts/", '"scripts/')) for p in out.splitlines()):
         why = "a change under scripts/ runs every step"
     else:
         return None

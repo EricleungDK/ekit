@@ -46,7 +46,7 @@ class Fake:
         # "real": the scenario runner really runs (on a fixture repo the test made)
         self.scenarios = scenarios or (0, "PASS a\nPASS a/b\nPASS: 2/2 scenarios\n", "")
         self.dirty, self.branch, self.leave = dirty, branch, leave
-        self.diff = diff  # git diff --name-only -z of base...head: (rc, NUL-separated paths, stderr)
+        self.diff = diff  # git diff --name-only of base...head: (rc, one path a line, stderr)
 
     def __call__(self, argv, cwd=None):
         self.calls.append((list(argv), cwd))
@@ -58,7 +58,7 @@ class Fake:
             return (0, known[ref] + "\n", "") if ref in known else (128, "", f"fatal: bad revision '{ref}'\n")
         if argv[:2] == ["git", "-C"] and argv[3] == "status":
             return 0, self.dirty, ""
-        if argv[:2] == ["git", "-C"] and argv[3] == "diff":
+        if argv[:3] == ["git", "-c", "core.quotePath=true"] and argv[5] == "diff":
             return self.diff
         if argv[1:3] == ["-I", ENGINE]:
             self.kinds.append("mech")
@@ -769,7 +769,7 @@ class LeftOut(Tmp):
     The exit code stays what the steps that ran give."""
 
     def changed(self, *paths):
-        return 0, "".join(p + "\0" for p in paths), ""
+        return 0, "".join(p + "\n" for p in paths), ""
 
     def test_mech_and_suite_on_a_scripts_change_end_naming_r3_and_scenarios_as_not_run_here(self):
         fake = Fake(diff=self.changed("README.md", "scripts/ci-local.py"))
@@ -804,9 +804,9 @@ class LeftOut(Tmp):
     def test_the_change_read_is_base_to_head_from_their_merge_base_as_mech_and_r3_see_it(self):
         fake = Fake(diff=self.changed("scripts/x.py"))
         self.main(fake, "--step", "mech")
-        diffs = [a for a, _ in fake.calls if a[:2] == ["git", "-C"] and a[3] == "diff"]
-        self.assertEqual(diffs, [["git", "-C", self.tmp, "diff", "--no-ext-diff", "--no-renames", "-z", "--name-only",
-                                  f"{BASE}...{HEAD}"]])
+        diffs = [a for a, _ in fake.calls if "diff" in a]
+        self.assertEqual(diffs, [["git", "-c", "core.quotePath=true", "-C", self.tmp, "diff", "--no-ext-diff",
+                                  "--no-renames", "--name-only", f"{BASE}...{HEAD}"]])
 
     def test_every_step_run_has_no_such_line_whatever_changed(self):
         for extra in ((), ("--step", "mech", "--step", "suite", "--step", "r3", "--step", "scenarios")):
@@ -836,6 +836,45 @@ class LeftOut(Tmp):
     def test_the_tests_workflows_scenarios_job_exits_as_before_on_a_scripts_change(self):
         fake = Fake(diff=self.changed("scripts/x.py"))
         r = self.main(fake, "--step", "scenarios", "--unrunnable-ok")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2:], [
+            "scenarios: passed: 2/2 scenarios",
+            "not run here for this base: mech, suite, r3 (left out by --step; a change under scripts/ runs every step: "
+            "verification debt)"])
+
+
+class LeftOutRealGit(Tmp):
+    """#156 on a real repo: git answers the git calls (run_cmd, as a run with no fake does), the fake every step."""
+
+    def git(self, *argv):
+        subprocess.run(["git", "-C", self.tmp, "-c", "user.name=t", "-c", "user.email=t@t", *argv], check=True,
+                       capture_output=True)
+
+    def head_adds(self, *names):
+        """main holds one file; HEAD, a branch off it, adds each name (bytes: any name the file system takes)"""
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "core.quotePath", "false")  # a user's config that has git print such a name raw
+        open(os.path.join(self.tmp, "README.md"), "w").close()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.git("checkout", "-q", "-b", "claude/x")
+        for name in names:
+            path = os.path.join(os.fsencode(self.tmp), name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").close()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "head")
+        fake = Fake()
+        return lambda argv, cwd=None: ci.run_cmd(argv, cwd) if argv[0] == "git" else fake(argv, cwd)
+
+    def test_a_name_that_is_not_utf8_outside_scripts_runs_every_step_named_and_prints_no_line(self):
+        r = self.main(self.head_adds(b"docs/caf\xe9.md"), "--step", "mech", "--step", "suite")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "suite: passed: Ran 4 tests in 0.1s (Python 3.14)")
+        self.assertNotIn("not run here", r.stdout)
+
+    def test_a_name_that_is_not_utf8_under_scripts_ends_naming_the_left_out_steps(self):
+        r = self.main(self.head_adds(b"scripts/caf\xe9.py"), "--step", "scenarios", "--unrunnable-ok")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], [
             "scenarios: passed: 2/2 scenarios",
