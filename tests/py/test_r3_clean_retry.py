@@ -538,6 +538,15 @@ class TestFailingTestsNamed(Repo):
                          "failing tests: tests/t.py::test_x[a, tests/t.py::test_y]a[ - b], tests/t.py::test_z], "
                          "tests/t.py::test_w[x], tests/t.py::test_v, tests/t.py::test_u[a - b], tests/t.py::test_k[a]]")
 
+    def test_a_node_id_inside_a_longer_one_is_not_where_the_output_shows_it(self):
+        # test_a is a prefix of test_a2, and tests/t.py::test_b a suffix of sub/tests/t.py::test_b
+        self.assertEqual(self.named(SUMMARY + "FAILED tests/t.py::test_a2 - E\nFAILED sub/tests/t.py::test_b - E\n"
+                                              "FAILED tests/t.py::test_a - E\nFAILED tests/t.py::test_b\n",
+                                    recorded=dict.fromkeys(["tests/t.py::test_b", "tests/t.py::test_a",
+                                                            "sub/tests/t.py::test_b", "tests/t.py::test_a2"], True)),
+                         "failing tests: tests/t.py::test_a2, sub/tests/t.py::test_b, tests/t.py::test_a, "
+                         "tests/t.py::test_b")
+
     def test_lines_that_only_hold_the_word_are_no_test(self):
         self.assertEqual(self.named(SUMMARY + "FAILED\nFAILED  \nERROR: file or directory not found: z\n"),
                          "pytest recorded no failing test")

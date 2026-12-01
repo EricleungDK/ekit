@@ -1399,8 +1399,9 @@ def failed_tests(crate, text):
     """the tests that failed in the `mutmut run` just ended in crate (#155), as pytest recorded them (LASTFAILED: each
     node id whose report failed, a failure or an error in a fixture, and each file whose collection failed): exact
     names, whatever the output shows (a message of several lines under CI=true, an inner run's output, a captured log).
-    In the order mutmut's output (text) first shows them, those it does not show after, in pytest's order. None when
-    pytest wrote no record (its cache off or moved: `-p no:cacheprovider`, `cache_dir`) or it cannot be read."""
+    In the order mutmut's output (text) first shows them (a node id alone between blanks, never inside a longer one),
+    those it does not show after, in pytest's order. None when pytest wrote no record (its cache off or moved:
+    `-p no:cacheprovider`, `cache_dir`) or it cannot be read."""
     try:
         with open(os.path.join(crate, *LASTFAILED), encoding="utf-8") as f:
             record = json.load(f)
@@ -1408,7 +1409,13 @@ def failed_tests(crate, text):
         return []
     if not isinstance(record, dict):
         return []
-    return sorted(record, key=lambda node: (node not in text, text.find(node)))
+    return sorted(record, key=lambda node: _shown_at(node, text))
+
+
+def _shown_at(node, text):
+    """where the output first shows node: (False, its offset), or (True,) when it does not"""
+    at = re.search(r"(?<!\S)" + re.escape(node) + r"(?!\S)", text)
+    return (False, at.start()) if at else (True,)
 
 
 def _named(tests):
