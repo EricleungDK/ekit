@@ -30,8 +30,9 @@ def git(repo, *args):
 def pytest_records(cwd, record):
     """pytest's record of failed tests (its cacheprovider's `lastfailed`, the `--lf` data) at the end of a session that
     mutmut runs in cwd/mutants (`--rootdir=.`), as pytest keeps it: the record it found, updated by record ({node id:
-    True for a test that failed, None for one that passed: pytest drops it}); entries of tests the session did not run
-    stay. Written only when it changed, as pytest does."""
+    True for a test that failed, None for one that passed: pytest drops it; for a file whose collection passed, the list
+    of its tests: they take its place, but only when the record holds the file}); entries of tests the session did not
+    run stay. Written only when it changed, as pytest does."""
     path = os.path.join(cwd, "mutants", ".pytest_cache", "v", "cache", "lastfailed")  # pytest's cache dir: rootdir's
     try:
         with open(path, encoding="utf-8") as f:
@@ -40,7 +41,10 @@ def pytest_records(cwd, record):
         found = {}
     kept = dict(found)
     for node, failed in record.items():
-        if failed:
+        if isinstance(failed, list):  # pytest's LFPlugin.pytest_collectreport on a collection that passed
+            if kept.pop(node, None):
+                kept.update(dict.fromkeys(failed, True))
+        elif failed:
             kept[node] = True
         else:
             kept.pop(node, None)

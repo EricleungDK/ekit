@@ -290,7 +290,7 @@ class TestRetryThatDidNotPass(Repo):
         # recorded in its place). The mutants run's clean run then fails on test_sub alone
         listing = (1, SUMMARY + "ERROR tests/test_io.py\nfailed to collect stats. runner returned 2\n",
                    {"tests/test_io.py": True})
-        retry = (1, f"AssertionError: {mutants.NO_MATCH}\n", {"tests/test_io.py": None, "tests/test_io.py::test_read": True})
+        retry = (1, f"AssertionError: {mutants.NO_MATCH}\n", {"tests/test_io.py": ["tests/test_io.py::test_read"]})
         fake = Ends({SUB1: "killed", SUB2: "killed"}, {1: listing, 2: retry, 3: (1, FakeMutmut.FAILED + "Failed to run "
                                                                                 "clean test\n", FakeMutmut.RECORDED)})
         with mock.patch.object(mutants, "default_runner", lambda: fake), \
@@ -301,6 +301,23 @@ class TestRetryThatDidNotPass(Repo):
         self.assertEqual((r3["status"], len(fake.runs)), ("pass", 4))
         self.assertTrue(r3["note"].endswith("; the listing's clean run failed (tests/test_io.py), its retry passed"
                                             + MUTANTS_FAILED + "its retry passed"), r3["note"])
+
+    def test_a_retry_never_names_what_the_first_runs_record_left(self):
+        # the first clean run fails on a collection error in tests/test_io.py; its retry collects that file and stops
+        # (-x) on tests/test_a.py::test_y before test_io.py's tests run: from the first run's record, pytest would
+        # record those tests in the file's place, though they never ran
+        first = (1, SUMMARY + "ERROR tests/test_io.py\nfailed to collect stats. runner returned 2\n",
+                 {"tests/test_io.py": True})
+        retry = (1, SUMMARY + "FAILED tests/test_a.py::test_y - assert 0\nfailed to collect stats. runner returned 1\n",
+                 {"tests/test_io.py": ["tests/test_io.py::test_f1", "tests/test_io.py::test_f2"],
+                  "tests/test_a.py::test_y": True})
+        fake = Ends({SUB1: "killed", SUB2: "killed"}, {1: first, 2: retry})
+        with mock.patch.object(mutants, "default_runner", lambda: fake), \
+                mock.patch.object(mutants, "time", types.SimpleNamespace(monotonic=fake.clock.monotonic)):
+            r = _kit.run_cli(["mutants", "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
+                              "--test-paths", "tests/**", "--shard", "0/1"])
+        self.assertEqual([e["problem"] for e in json.loads(r.stdout)["entries"]],
+                         [PREFIX + " (shard 0/1; failing tests: tests/test_io.py, tests/test_a.py::test_y)"])
 
 
 SUMMARY = "=========================== short test summary info ============================\n"
