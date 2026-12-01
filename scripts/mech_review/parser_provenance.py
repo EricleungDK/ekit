@@ -48,6 +48,17 @@ def refused(prefix, installer, package, version, program):
     """None when program (a path in the install dir prefix) is one the declared package installed, as installer's record
     says; else why not, naming the program, the package and the record read. Never raises."""
     name = os.path.basename(program)
+    from . import adapter_file  # here: adapter_file imports parser_cmd, which imports this module
+    real = os.path.realpath(program)
+    # review F4: the deny list is a second check for the parser too: by the resolved program and where its links lead
+    if adapter_file.launcher(name) or adapter_file.launcher(real):
+        return (f"`{name}` resolves to {real}, an interpreter, shell or launcher: it runs what it is given; the parser is "
+                f"a program of the package itself")
+    # a link may lead within the install dir (npm's .bin link into the package), never out of it (/bin/sh, a venv's
+    # python linked to the system's)
+    if not _under(real, os.path.realpath(prefix)):
+        return (f"`{name}` resolves to {real}, outside the install dir {prefix}: the parser is a program of the package "
+                f"itself")
     try:
         why = CHECKS[installer](prefix, package, program, name)
     except _Missing as e:

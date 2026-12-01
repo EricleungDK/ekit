@@ -69,6 +69,38 @@ class ParserProvenanceR2(unittest.TestCase):
             f.write("../../../bin/mini-facts,,\n")
         self.refused(f"its install record ({os.path.join(self.info, 'RECORD')}) does not list {program}")
 
+    def relink(self, target_name):
+        """bin/mini-facts made a link to a copy of itself named target_name outside the install dir: the RECORD still
+        lists bin/mini-facts."""
+        program = parser_cmd.program_path(self.parser, self.home)
+        where = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(where, exist_ok=True)
+        real = os.path.join(where, target_name)
+        shutil.copy(program, real)
+        os.chmod(real, 0o755)
+        os.remove(program)
+        os.symlink(real, program)
+        return real
+
+    def test_a_record_listed_program_that_links_to_a_launcher_is_refused(self):  # review F4
+        for name in ("bash", "python3.12", "setsid", "SH.exe"):
+            with self.subTest(name):
+                real = self.relink(name)
+                ents = self.entries()
+                self.assertEqual([(e["check"], e["class"], e["severity"]) for e in ents], [("CI", "adapter-fix", "fail")])
+                self.assertEqual(ents[0]["problem"], "the adapter's parser failed: parser `mini-facts` on "
+                                 f"tests/calc.mini: `mini-facts` resolves to {real}, an interpreter, shell or launcher: it "
+                                 "runs what it is given; the parser is a program of the package itself")
+                self.assertFalse(os.path.exists(self.record), "a launcher ran")
+
+    def test_a_record_listed_program_that_links_out_of_the_install_dir_is_refused(self):  # review F4
+        real = self.relink("facts")
+        ents = self.entries()
+        self.assertEqual(ents[0]["problem"], "the adapter's parser failed: parser `mini-facts` on tests/calc.mini: "
+                         f"`mini-facts` resolves to {real}, outside the install dir {self.prefix}: the parser is a "
+                         "program of the package itself")
+        self.assertFalse(os.path.exists(self.record), "a program outside the install dir ran")
+
 
 class Records(unittest.TestCase):
     """each installer's record, read by parser_provenance.refused; None is ok, else the reason."""
@@ -96,8 +128,8 @@ class Records(unittest.TestCase):
         with open(os.path.join(info, "RECORD"), "w") as f:
             f.write("../../Scripts/facts.exe,sha256=x,12\n")
         self.assertIsNone(self.why("pip", "facts-kit", prog))
-        python = self.program("Scripts/python.exe")
-        self.assertIn("does not list", self.why("pip", "facts-kit", python))
+        pip = self.program("Scripts/pip.exe")  # the venv's own pip: in Scripts/, not in the package's RECORD
+        self.assertIn("does not list", self.why("pip", "facts-kit", pip))
         self.assertIn("no install record", self.why("pip", "other", prog))
 
     def test_npm_bin_and_its_link(self):
@@ -154,13 +186,13 @@ class Records(unittest.TestCase):
 
     def test_gem_specification(self):
         prog = self.program("bin/rb-facts")
-        dep = self.program("bin/rake")
+        dep = self.program("bin/rbf-core")
         os.makedirs(os.path.join(self.prefix, "specifications"))
-        for name, exes in (("rb-facts-1.0.0", '["rb-facts".freeze, "rbf".freeze]'), ("rb-facts-core-1.0.0", '["rake"]')):
+        for name, exes in (("rb-facts-1.0.0", '["rb-facts".freeze, "rbf".freeze]'), ("rb-facts-core-1.0.0", '["rbf-core"]')):
             with open(os.path.join(self.prefix, "specifications", name + ".gemspec"), "w") as f:
                 f.write(f"Gem::Specification.new do |s|\n  s.executables = {exes}\nend\n")
         self.assertIsNone(self.why("gem", "rb-facts", prog))
-        self.assertIn("lists no executable rake", self.why("gem", "rb-facts", dep))  # rb-facts-core's, not rb-facts'
+        self.assertIn("lists no executable rbf-core", self.why("gem", "rb-facts", dep))  # rb-facts-core's, not rb-facts'
         self.assertIsNone(self.why("gem", "rb-facts-core", dep))
         self.assertIn("no install record", self.why("gem", "absent", prog))
 
