@@ -357,7 +357,7 @@ class DataAdapter(Adapter):
     def test_argv(self, cmd, path, name):
         """the command's words (the runner's subcommand put in when missing), then [run].test with {path} and {name}:
         the test's qualified name split at tests.separator, each part quoted by [run.name], joined by the runner's
-        separator."""
+        separator (a table: one per level, #140)."""
         argv = shlex.split(cmd)
         runner = self._runner(argv) or {}
         sub = runner.get("subcommand")
@@ -366,7 +366,7 @@ class DataAdapter(Adapter):
             at = next((i for i, a in enumerate(argv) if after and after in a), len(argv) - 1)
             argv = argv[:at + 1] + [sub["word"]] + argv[at + 1:]
         own = self.tests.get("separator", " > ")
-        joined = runner.get("separator", own).join(self._quote(seg) for seg in name.split(own))
+        joined = _join([self._quote(seg) for seg in name.split(own)], runner.get("separator", own))
         return argv + [w.format(path=path, name=joined) for w in self.run["test"]]
 
     @property
@@ -414,7 +414,7 @@ class DataAdapter(Adapter):
         for m in _matches(self._rx["list"], out):
             name = m.group("name").strip()
             path = m.groupdict().get("file")
-            got.append((path.strip() if path else None, own.join(p.strip() for p in name.split(sep))))
+            got.append((path.strip() if path else None, own.join(p.strip() for p in _split(name, sep))))
         return got
 
     def _quote(self, seg):
@@ -502,6 +502,23 @@ def _matches(rx, text):
     """rx's matches in text that hold text: a zero-width match (a lookaround, `x?`) never counts, so a pattern the load
     probes let through still cannot read a run with no such output as build, env, none or a count."""
     return (m for m in rx.finditer(text) if m.end() > m.start()) if rx else iter(())
+
+
+def _join(parts, sep):
+    """a name's parts as the runner writes them: sep a string joins every part; a table (#140) joins the groups with
+    `group` and puts `test` before the test (the last part): `Outer$Inner#method`."""
+    if isinstance(sep, str):
+        return sep.join(parts)
+    return sep["group"].join(parts[:-1]) + sep["test"] + parts[-1] if len(parts) > 1 else parts[0]
+
+
+def _split(name, sep):
+    """a runner's name split into its parts, _join undone: a table splits at the last `test`, then the groups at
+    `group`; a name without `test` is the test alone."""
+    if isinstance(sep, str):
+        return name.split(sep)
+    groups, at, test = name.rpartition(sep["test"])
+    return groups.split(sep["group"]) + [test] if at else [name]
 
 
 def _first(rx, text):
