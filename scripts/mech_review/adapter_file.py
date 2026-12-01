@@ -800,8 +800,13 @@ INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|t
                           r"runghc|clojure|clj|sbcl|guile|racket|node-repl|" + "|".join(SHELLS))
 # programs that run the program they are given (#107): process and namespace wrappers, a tracer, make (its recipe is a
 # shell line) and the dynamic loaders (`ld-linux-x86-64.so.2 /bin/sh` runs sh). Any case, `.exe` or not
-LAUNCHERS = re.compile(r"setsid|stdbuf|unshare|chroot|flock|strace|script|watch|make|"
-                       r"ld(?:[0-9]*|-linux(?:-[a-z0-9_-]+)?|-musl-[a-z0-9_-]+)\.so(?:\.[0-9]+)*")
+LAUNCHERS = re.compile(r"setsid|stdbuf|unshare|chroot|flock|strace|script|watch|"
+                       # every make (#107 review F7: gmake, bmake, mingw32-make, make-4.3) and the same kind of wrapper
+                       r"(?:[gb]|mingw32-)?make(?:-[0-9][0-9.]*)?|ionice|chrt|taskset|numactl|nsenter|setpriv|runuser|"
+                       r"fakeroot|proot|ltrace|gdb|valgrind|systemd-run|eatmydata|faketime|catchsegv|parallel|find|ssh|"
+                       r"docker|"
+                       # the dynamic loaders, glibc's own `ld-2.31.so` (before 2.34) among them
+                       r"ld(?:[0-9]*|-linux(?:-[a-z0-9_-]+)?|-musl-[a-z0-9_-]+|-[0-9][0-9.]*)\.so(?:\.[0-9]+)*")
 PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a bare name: no path, so it resolves in the package's prefix
 # `--name` or `--name=value`: a value of plain characters, not starting with / ~ or -, with no `..` segment (between
 # `=`, `/` or `:` and the next of those or the end)

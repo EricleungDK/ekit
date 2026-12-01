@@ -20,7 +20,11 @@ from test_parser_cli import parser_toml
 # the issue's list: each program runs the program (or the make recipe) it is given
 LAUNCHERS = ("setsid", "stdbuf", "unshare", "chroot", "flock", "strace", "script", "watch", "make",
              "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1", "ld-linux.so.2", "ld.so", "ld-musl-x86_64.so.1",
-             "ld-musl-aarch64.so.1", "ld-linux-armhf.so.3")
+             "ld-musl-aarch64.so.1", "ld-linux-armhf.so.3",
+             # review F7: glibc's own loader before 2.34, the other makes, and the same kind of wrapper
+             "ld-2.31.so", "gmake", "bmake", "mingw32-make", "make-4.3", "ionice", "chrt", "taskset", "numactl", "nsenter",
+             "setpriv", "runuser", "fakeroot", "proot", "ltrace", "gdb", "valgrind", "systemd-run", "eatmydata",
+             "faketime", "catchsegv", "parallel", "find", "ssh", "docker")
 
 
 def forms(prog):
