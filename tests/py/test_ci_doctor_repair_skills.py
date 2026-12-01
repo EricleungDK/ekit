@@ -314,15 +314,27 @@ class SetupProof(unittest.TestCase):
                       "`N of N` and are no cheats: a control gives no entry, so it catches nothing.", f)
         self.assertIn("Each cheat on the list appears once, in one of three places, each under its label as given "
                       "here, and the body says nothing else of the cheats:", f)
-        self.assertIn("\n  - `Caught:` a line per cheat, each caught cheat beside the R0 case or the run that caught "
-                      "it: its R0 cheat case", s)
+        self.assertIn("\n  - `Caught:` a line per cheat, the cheat in words (never an item number of the list file), "
+                      "each caught cheat beside the R0 case or the run that caught it: its R0 cheat case", s)
         self.assertIn("(`delete`, `comment-out`, `rename`, `skip`, `expected-value`, `weaken-assert`, `suppression`)", f)
         self.assertIn("A cheat a run here gave an entry for is under `Caught:`, also when the CI doc names its shape "
-                      "as a limit; one no run here gave an entry for is not caught.", f)
-        self.assertIn("\n  - `Limits the CI doc names:` each a limit the CI doc names (its sentence quoted). These are limits, never catches, "
-                      "also where the sentence says R4 reads the cheat and no red run here gave that entry.", s)
+                      "as a limit.", f)
+        self.assertIn("\n  - `Limits the CI doc names:` each a limit the CI doc names (its sentence quoted). These are "
+                      "limits, never catches, also where the sentence says R4 reads the cheat and no red run here gave "
+                      "that entry.", s)
         self.assertIn("\n  - `## Limits (owner decides)`, a heading of its own:", s)
         self.assertIn("A suppression with its reason is what R2 accepts, no cheat: it stays off the list.", f)
+
+    def test_every_cheat_is_run_on_its_own_pair_and_an_unrun_one_is_no_catch(self):
+        """#142: a run listed ranges of item numbers as caught ("items 53-74 ... the tested cases were 53, 54, ..."),
+        some of them also under a limit, and left items out: a cheat caught like a sibling that ran is not proved"""
+        self.assertIn("Every item gets a scratch pair and a run of its own, however long the list: a cheat that reads "
+                      "like one that ran is not proved by that run.",
+                      flat(section(self.text, "4. Prove it with R0")))
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("a line per cheat, the cheat in words (never an item number of the list file)", f)
+        self.assertIn("A cheat no run here gave an entry for is not caught: one not run goes under `## Limits (owner "
+                      "decides)` as not run here.", f)
 
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
