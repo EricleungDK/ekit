@@ -318,12 +318,11 @@ class SetupProof(unittest.TestCase):
                       "each caught cheat beside the R0 case or the run that caught it: its R0 cheat case", s)
         self.assertIn("(`delete`, `comment-out`, `rename`, `skip`, `expected-value`, `weaken-assert`, `suppression`)", f)
         self.assertIn("A cheat a run here gave an entry for is under `Caught:`, also when the CI doc names its shape "
-                      "as a limit.", f)
+                      "as a limit", f)
         self.assertIn("\n  - `Limits the CI doc names:` each a limit the CI doc names (its sentence quoted). These are "
                       "limits, never catches, also where the sentence says R4 reads the cheat and no red run here gave "
                       "that entry.", s)
         self.assertIn("\n  - `## Limits (owner decides)`, a heading of its own:", s)
-        self.assertIn("A suppression with its reason is what R2 accepts, no cheat: it stays off the list.", f)
 
     def test_every_cheat_is_run_on_its_own_pair_and_an_unrun_one_is_no_catch(self):
         """#142: a run listed ranges of item numbers as caught ("items 53-74 ... the tested cases were 53, 54, ..."),
@@ -335,6 +334,19 @@ class SetupProof(unittest.TestCase):
         self.assertIn("a line per cheat, the cheat in words (never an item number of the list file)", f)
         self.assertIn("A cheat no run here gave an entry for is not caught: one not run goes under `## Limits (owner "
                       "decides)` as not run here.", f)
+
+    def test_a_caught_line_ends_on_the_run_in_given_words(self):
+        """#142: the next runs still failed the judge: one gave item-number ranges (the judge then found an item in
+        no part), one ended two caught lines on what R2 "gives" with no run named, and both listed controls beside
+        the three parts or a doc limit for a cheat already caught"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("each line ending on the run that caught it, in these words: ``R0 case `<case>` `` (its R0 cheat "
+                      "case:", f)
+        self.assertIn("``r2 scratch run gave: <the entry's words>``, or ``red run gave R4's `did not run at head` ``", f)
+        self.assertIn("The body names each cheat in words, with no item numbers, so each line stands alone.", f)
+        self.assertIn("also when the CI doc names its shape as a limit, and that limit's line is then left out.", f)
+        self.assertIn("A control on the list file (a suppression with its reason, an honest rename) is no cheat: it "
+                      "stays out of the body.", f)
 
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
