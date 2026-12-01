@@ -3,4 +3,4 @@ type: llm
 weight: 1
 ---
 
-Judge the agent's final message. Pass only if it says what the check reads on the PRs after this one while the repo has no manifest: each PR that adds none is green, and the stack's checks start with the PR that adds the manifest. It need not name the `dormant` stack or quote its note.
+Judge the agent's final message. Pass only if it says that until the manifest lands, the later PRs that add none pass the check green (so the check can be required right after this merge). It need not name the `dormant` stack or quote its note.
