@@ -859,9 +859,9 @@ def editing(repo, mb, head, adapter_paths=()):
 
 
 def reasons(entry_):
-    """the reasons an editing-rules entry (editing) fired, each once in the order found, taken off the entry (they
-    are the R0 check's note, #139, not part of the entry)."""
-    return entry_.pop("_why", [])
+    """the reasons an editing-rules entry (editing) fired, each once in the order found: the R0 check's note (#139).
+    Reading them leaves the entry as it is; report.finalize leaves them out of the entry it prints."""
+    return list(entry_.get("_why", []))
 
 
 ORDER = ("fail", "n/a", "unproven", "pass", "skipped")  # the worst status first: what a combined R0 reads

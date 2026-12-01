@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 import _kit
-from scripts.mech_review import cli, r0_runtime, red
+from scripts.mech_review import cli, r0 as r0_mod, r0_runtime, red, report
 from test_ci_doctor_repair_r0_departed import AD, RUN, entry, fixture
 from test_r0 import caller, wf
 from test_r0_runtime import Case, adapter_text
@@ -114,7 +114,6 @@ class EditingRuleReasonsOfAnAdapterPath(unittest.TestCase):
     """the adapter file `r0 --adapter` names, compared as is: each rule's reason, as the note gets it."""
 
     def reasons(self, base, head):
-        from scripts.mech_review import r0 as r0_mod
         repo = Repo(self)
         mb, h = repo.commit({AD: base}), repo.commit({AD: head})
         [e] = r0_mod.editing(repo.path, mb, h, [AD])
@@ -131,7 +130,8 @@ class EditingRuleReasonsOfAnAdapterPath(unittest.TestCase):
             with self.subTest(want[0]):
                 got, e = self.reasons(mini, head)
                 self.assertEqual(got, want)
-                self.assertNotIn("_why", e)  # taken off: the entry is printed as it was
+                self.assertEqual(r0_mod.reasons(e), want)  # reading them twice gives them twice: no side effect
+                self.assertNotIn("_why", report.finalize([e])[0])  # the entry is printed without them
 
 
 class DoctorNoProject(unittest.TestCase):
