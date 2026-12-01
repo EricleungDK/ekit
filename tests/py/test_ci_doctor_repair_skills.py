@@ -465,6 +465,16 @@ class FailingEvalCases(unittest.TestCase):
         self.assertIn("merges on the proof report below (green on the `dormant` stack proves nothing of the adapter)", f)
         self.assertIn("\n  - After the merge, while every plan entry is `planned`", s)
         self.assertIn("each caught cheat beside the R0 case or the run that caught it", f)
+        # both runs said later PRs stay green, and every judge failed them for not naming the dormant stack and its
+        # note: the owner acts on green and unchecked until the manifest, which skill and judge now both say
+        later = "each PR that adds none is green, and the stack's checks start with the PR that adds the manifest"
+        self.assertIn(later, flat(judges("ci-doctor-setup-planned")))
+        self.assertIn("each PR that adds no planned manifest is green the same way, its note naming the planned "
+                      "stacks, and the stack's checks start with the PR that adds the manifest", f)
+        self.assertIn("checked from the next PR on (a `planned` stack: from the PR that adds its manifest)", f)
+        # the next run still wrote "merge on green", the built-in repo's words in SKILL.md step 5
+        self.assertIn("the owner merges on the proof report (a setup PR's green comes from the waivers alone, so the "
+                      "body says to merge on the proof report)", flat(section(read("ci-doctor"), "5. Open the PR")))
 
     def test_a_runtime_pattern_is_read_from_this_runners_output_only(self):
         """from-output (ci-doctor-repair-java-runner) fails a read of the kit's Java adapter"""

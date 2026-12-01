@@ -69,10 +69,10 @@ On a new branch, commit it all, then prove the committed files the way CI reads 
 Push and open it, as SKILL.md step 5. Its body, beside step 5's:
 
 - How its own check reads, each item a line of the body:
-  - The base resolves no stack (no built-in project there): the `dormant` stack; `D` runs on the plan this PR adds, the stack's checks read n/a, and the `Did not run:` line names the plan's stacks, checked from the next PR on.
+  - The base resolves no stack (no built-in project there): the `dormant` stack; `D` runs on the plan this PR adds, the stack's checks read n/a, and the `Did not run:` line names the plan's stacks, checked from the next PR on (a `planned` stack: from the PR that adds its manifest).
   - The rules that need no stack still run there: red `needs-human` for `.github/**`, and for the new stack when its adapter declares a `[mutation.tool]` or its target OS is not linux. With none of those, it is green with no entry.
   - The owner waives those entries, as SKILL.md step 5 says, merges on the proof report below (green on the `dormant` stack proves nothing of the adapter), then makes the mech-review check required.
-  - After the merge, while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is green the same way, its note naming the planned stacks; the PR that adds one gets that stack's checks.
+  - After the merge, while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is green the same way, its note naming the planned stacks, and the stack's checks start with the PR that adds the manifest.
   - The base resolves one (a built-in project beside the new one): the check runs and reads red `needs-human` for `.github/**`, and also for the new stack when its adapter declares a `[mutation.tool]` or its target OS is not linux (R0 compares a folder new to the plan with the defaults: linux, the default limits, no mutation tool); the owner waives those entries, as SKILL.md step 5 says, and merges. Later PRs compare with the merged entry and give none.
 
 - Files: the adapter and its fixtures, the stack plan entry, the callers, the base CI jobs or why none (`own_ci` names the team's), and the mutation tool's wiring in the repo's build, or that `[mutation.tool]` is left out (step 3).
