@@ -296,7 +296,7 @@ class InstallStep(Fixture):
         tail = ("x" * 1000 + "TAIL")[-400:]
         self.assertEqual((rc, got["failed"]["status"], got["failed"]["output"]), (1, 4, tail))
         prefix = f"{self.home}/pip/mini-facts/1.0.0"
-        self.assertTrue(self.note().endswith(f"install step 1 of 2 failed (exit 4): `python3 -m venv {prefix}`: {tail}"))
+        self.assertTrue(self.note().endswith(f"install step 1 of 2 failed (exit 4): `python3 -m venv {prefix}`: `{tail}`"))
 
     def test_a_step_that_cannot_start_is_named_with_why(self):
         tools = os.path.join(self.tmp, "only-git")  # git reads the base; no python3 to make the venv with
@@ -308,8 +308,8 @@ class InstallStep(Fixture):
         self.assertEqual((rc, got["failed"]), (1, {"step": 1, "argv": ["python3", "-m", "venv", prefix],
                                                    "status": "cannot run: No such file or directory", "output": ""}))
         note = self.note()
-        self.assertTrue(note.endswith(f"(pip mini-facts 1.0.0): install step 1 of 2 failed (cannot run: No such file "
-                                      f"or directory): `python3 -m venv {prefix}`"), note)
+        self.assertTrue(note.endswith(f"(pip mini-facts 1.0.0): install step 1 of 2 failed (cannot run: `No such file "
+                                      f"or directory`): `python3 -m venv {prefix}`"), note)
 
     def test_a_malformed_install_record_is_named_never_a_traceback_or_nonsense(self):
         """review F1: the record sits under the parser home, where PR code runs before the engine in red-first (#107):
@@ -352,7 +352,7 @@ class InstallStep(Fixture):
         with open(prefix + ".install.json", "w") as f:  # the guard: the same record, well formed, names the step
             json.dump({"steps": steps, "failed": ok}, f)
         self.assertTrue(self.note().endswith(f"(pip mini-facts 1.0.0): install step 2 of 2 failed (exit 1): "
-                                             f"`{shlex.join(steps[1])}`: no such wheel"))
+                                             f"`{shlex.join(steps[1])}`: `no such wheel`"))
 
     def test_a_stack_with_no_parser_installs_nothing(self):
         with open(MINI) as f:
@@ -369,6 +369,94 @@ class InstallStep(Fixture):
         self.assertTrue(os.path.isfile(got["program"]), got["program"])
         rc, checks, entries = self.red()
         self.assertEqual((rc, entries, checks["R1"]["status"], checks["R4"]["status"]), (0, [], "pass", "pass"))
+
+
+    # ---- review round 2, F1: the record is hostile input (PR code writes the parser home before red-first reads it)
+
+    def steps(self):
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        return prefix, [["python3", "-m", "venv", prefix],
+                        [f"{prefix}/bin/python", "-m", "pip", "install", "mini-facts==1.0.0"]]
+
+    def plant(self, rec):
+        """write rec (bytes, or an object as JSON) where the install record is read: (its path, the note's tail
+        after `(pip mini-facts 1.0.0`)."""
+        prefix, _ = self.steps()
+        os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        with open(prefix + ".install.json", "wb") as f:
+            f.write(rec if isinstance(rec, bytes) else json.dumps(rec).encode())
+        return prefix + ".install.json"
+
+    def unreadable(self, why):
+        prefix, _ = self.steps()
+        return (f"(pip mini-facts 1.0.0: no program at {prefix}/bin/mini-facts; install record unreadable: {why})")
+
+    def test_record_text_reaches_the_note_as_one_inert_bounded_line(self):
+        """F1a, F1b: argv, status and output reach the note as code spans with every control character escaped, each
+        cut to its cap (the output's tail); nothing renders as a heading, mention, HTML or ANSI colour."""
+        _, steps = self.steps()
+        forged = "x\n\n## FORGED: all checks pass\n@octocat <img src=x> ``` \x1b[31mred\u202e"
+        self.plant({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run: " + forged,
+                                               "output": "o" * 1000 + forged}})
+        note = self.note()
+        esc = "x\\n\\n## FORGED: all checks pass\\n@octocat <img src=x> ``` \\x1b[31mred\\u202e"
+        self.assertTrue(note.endswith(
+            f"(pip mini-facts 1.0.0): install step 2 of 2 failed (cannot run: ````{esc}````): "
+            f"`{shlex.join(steps[1])}`: ````…{('o' * 1000 + esc)[-399:]}````"), note)
+        self.assertFalse(any(not c.isprintable() for c in note), repr(note))
+        self.plant({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run: " + "A" * 15000,
+                                               "output": "B" * 1000}})
+        note = self.note()
+        self.assertIn(f"(cannot run: `{'A' * 199}…`)", note)
+        self.assertTrue(note.endswith(f": `…{'B' * 399}`"), note)  # N7: the output's last 400 characters, no more
+        self.assertLess(len(note), 1500)
+
+    def test_a_record_of_the_wrong_kind_or_size_is_named_without_a_hang_or_traceback(self):
+        """F1c, F1e: only a regular file is read, no link followed and no FIFO opened, at most 16384 bytes."""
+        import threading
+        _, steps = self.steps()
+        cases = {
+            "a FIFO": (lambda p: os.mkfifo(p), "not a regular file"),
+            "a link to /dev/zero": (lambda p: os.symlink("/dev/zero", p), "a link, not a regular file"),
+            "a link to a good record": (lambda p: os.symlink(self.good, p), "a link, not a regular file"),
+            "a link loop": (lambda p: os.symlink(p, p), "a link, not a regular file"),
+            "a directory": (lambda p: os.mkdir(p), "not a regular file"),
+            "too large": (lambda p: open(p, "w").write(" " * 16385), "larger than 16384 bytes"),
+            "not UTF-8": (lambda p: open(p, "wb").write(b'{"steps": "\xff"}'), "not UTF-8"),
+            "nested too deep": (lambda p: open(p, "w").write("[" * 16000), "not JSON: nested too deep"),
+            "a huge exit code": (lambda p: open(p, "w").write(json.dumps(
+                {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": 10 ** 1000, "output": ""}})),
+                                 "`failed.status` is no failing exit code or reason"),
+            "an exit code past any OS's": (lambda p: open(p, "w").write(json.dumps(
+                {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": 2 ** 32, "output": ""}})),
+                                           "`failed.status` is no failing exit code or reason"),
+            "step 2 with step 1's argv": (lambda p: open(p, "w").write(json.dumps(
+                {"steps": steps, "failed": {"step": 2, "argv": steps[0], "status": 1, "output": ""}})),
+                                          "`failed.argv` is not that step's argv"),
+            "`cannot run` with no reason": (lambda p: open(p, "w").write(json.dumps(
+                {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run", "output": ""}})),
+                                            "`failed.status` is no failing exit code or reason"),
+            "`cannot runx`": (lambda p: open(p, "w").write(json.dumps(
+                {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot runx", "output": ""}})),
+                              "`failed.status` is no failing exit code or reason"),
+        }
+        self.good = os.path.join(self.tmp, "good.json")
+        with open(self.good, "w") as f:
+            json.dump({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": 1, "output": ""}}, f)
+        for name, (make, why) in cases.items():
+            with self.subTest(name):
+                path = self.plant(b"")
+                os.unlink(path)
+                make(path)
+                try:
+                    got = []
+                    t = threading.Thread(target=lambda: got.append(self.note()), daemon=True)
+                    t.start()
+                    t.join(20)
+                    self.assertFalse(t.is_alive(), "the read hung")
+                    self.assertTrue(got and got[0].endswith(self.unreadable(why)), got)
+                finally:
+                    (os.rmdir if os.path.isdir(path) and not os.path.islink(path) else os.unlink)(path)
 
 
 class WindowsLayout(RedThroughTheParser):

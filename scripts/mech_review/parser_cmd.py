@@ -20,11 +20,13 @@ The command is argv (split at load, never a shell string). It runs with the file
 as its cwd and HOME (no project config, no checkout), a minimal environment (PATH and a UTF-8 locale: no token, no
 secret) and a timeout. A command that cannot run, exits non-zero, times out, or prints what the schema refuses is a
 ParserError: R2 turns it into one blocking CI entry. Nothing falls back to patterns."""
+import errno
 import json
 import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -125,23 +127,67 @@ def record_path(parser, at):
     return prefix(parser, at) + ".install.json"
 
 
+RECORD_MAX = 16384  # bytes: a record `install` writes is far smaller (its steps, 400 characters of output)
+NOTE_FIELD = {"argv": 300, "status": 200, "output": 400}  # characters of each record field a note shows (#108 F1)
+
+
 def record(parser, at):
     """(the install record {"steps", "failed"}, None), (None, None) when there is none, or (None, why it is unreadable).
-    The record sits under the parser home, where PR code runs before the engine in red-first (#107): every field is
-    checked against what `install` writes for this parser (its steps, a step number of them, that step's argv, a
-    failing exit code or reason, text), so a planted or broken record is named, never a crash or nonsense (#108 F1)."""
+    The record is hostile input: it sits under the parser home, where PR code runs before the engine in red-first
+    (#107). Only a regular file is read (no link followed, no FIFO opened, at most RECORD_MAX bytes), and every field
+    is checked against what `install` writes for this parser (its steps, a step number of them, that step's argv, a
+    failing exit code or reason, text), so a planted or broken record is named, never a hang, a crash or nonsense
+    (#108 F1)."""
+    raw, why = _record_bytes(record_path(parser, at))
+    if raw is None:
+        return None, why
     try:
-        with open(record_path(parser, at), encoding="utf-8") as f:
-            got = json.load(f)
-    except FileNotFoundError:
-        return None, None
-    except OSError as e:
-        return None, e.strerror or str(e)
-    except ValueError:
+        got = json.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None, "not UTF-8"
+    except ValueError:  # a number past Python's digit limit too
         return None, "not JSON"
     except RecursionError:
         return None, "not JSON: nested too deep"
     return _valid_record(got, install_steps(parser, at))
+
+
+def _record_bytes(path):
+    """(the bytes of the regular file at path, None), (None, None) when there is none, or (None, why not)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, e.strerror or str(e)
+    if stat.S_ISLNK(st.st_mode):
+        return None, "a link, not a regular file"
+    if not stat.S_ISREG(st.st_mode):
+        return None, "not a regular file"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)  # no link followed, no FIFO waited on, if one took the file's place since lstat
+    except FileNotFoundError:
+        return None, None
+    except OSError as e:
+        return None, "a link, not a regular file" if e.errno == errno.ELOOP else (e.strerror or str(e))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, "not a regular file"
+        chunks, size = [], 0
+        while size <= RECORD_MAX:
+            chunk = os.read(fd, RECORD_MAX + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError as e:
+        return None, e.strerror or str(e)
+    finally:
+        os.close(fd)
+    if size > RECORD_MAX:
+        return None, f"larger than {RECORD_MAX} bytes"
+    return b"".join(chunks), None
 
 
 def _valid_record(got, steps):
@@ -160,11 +206,23 @@ def _valid_record(got, steps):
         return None, f"`failed.step` is no step number of its {len(steps)} steps"
     if failed.get("argv") != steps[step - 1]:
         return None, "`failed.argv` is not that step's argv"
-    if not ((type(status) is int and status != 0) or (isinstance(status, str) and (status == UNFINISHED or status.startswith("cannot run: ")))):
+    if not (type(status) is int and status != 0 and -2 ** 31 <= status < 2 ** 32  # an exit code, on any OS
+            or isinstance(status, str) and (status == UNFINISHED or status.startswith(CANNOT_RUN))):
         return None, "`failed.status` is no failing exit code or reason"
     if not isinstance(failed.get("output"), str):
         return None, "`failed.output` is not text"
     return got, None
+
+
+def shown(text, cap, tail=False):
+    """text from the install record as a note shows it (#108 F1): one line, each character Python cannot print (line
+    breaks, ANSI escapes, bidi controls) written as its escape, cut to cap characters (its last ones when tail), as a
+    code span (comment._span: no markdown, HTML or @-ping in the PR comment)."""
+    from .comment import _span  # here: comment imports the engine's modules, this one among them
+    s = "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in text)
+    if len(s) > cap:
+        s = "…" + s[-(cap - 1):] if tail else s[:cap - 1] + "…"
+    return _span(s)
 
 
 def is_program(path):
@@ -192,10 +250,12 @@ def _not_installed(parser, at, program):
     failed = rec["failed"]
     if failed is None:
         return f"{what}: the install steps ran, no program at {program})"
-    status, out = failed["status"], failed["output"][-400:]
-    return (f"{what}): install step {failed['step']} of {len(rec['steps'])} failed "
-            f"({'exit ' if isinstance(status, int) else ''}{status}): `{shlex.join(failed['argv'])}`"
-            + (f": {out}" if out else ""))
+    status, out = failed["status"], failed["output"]
+    how = (f"exit {status}" if isinstance(status, int) else status if status == UNFINISHED
+           else CANNOT_RUN + shown(status[len(CANNOT_RUN):], NOTE_FIELD["status"]))
+    return (f"{what}): install step {failed['step']} of {len(rec['steps'])} failed ({how}): "
+            f"{shown(shlex.join(failed['argv']), NOTE_FIELD['argv'])}"
+            + (f": {shown(out, NOTE_FIELD['output'], tail=True)}" if out else ""))
 
 
 def install(parser, at, log):
@@ -216,7 +276,7 @@ def install(parser, at, log):
                 r = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 status, out = r.returncode, r.stdout.decode("utf-8", "replace")
             except OSError as e:
-                status, out = f"cannot run: {e.strerror or e}", ""
+                status, out = f"{CANNOT_RUN}{e.strerror or e}", ""
             log.write(out)
             if status != 0:
                 failed = {"step": i, "argv": argv, "status": status, "output": out.strip()[-400:]}
@@ -225,6 +285,7 @@ def install(parser, at, log):
 
 
 UNFINISHED = "did not finish"  # a step's status in the record while it runs (#108 F7)
+CANNOT_RUN = "cannot run: "  # a step's status when the OS could not start it, before why
 
 
 def _write_record(parser, at, steps, failed):
