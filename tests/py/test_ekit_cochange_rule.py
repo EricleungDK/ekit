@@ -1,5 +1,5 @@
 """ekit's own co-change rules (#86): `.ekit/co-change.toml` in this repo says a behaviour change (a change under
-`scripts/`) updates each of the changelog, the testing standard's status line and the CI doc: three rules, one per doc.
+`scripts/`) updates each of the changelog, the testing standard's status list and the CI doc: three rules, one per doc.
 The rule file is this checkout's, put on the base of a PR-shaped fixture repo (R2 reads the rules at the base) and run
 through `cli.main` in-process."""
 import json
@@ -14,7 +14,8 @@ RULE_FILE = os.path.join(_kit.ROOT, ".ekit", "co-change.toml")
 DOCS = ("CHANGELOG.md", "docs/testing-standard.md", "docs/mech-review-ci.md")
 CHANGELOG_REASON = ("a behaviour change (a change under scripts/) adds its line to the ## Unreleased section of "
                     "CHANGELOG.md")
-STATUS_REASON = "a behaviour change (a change under scripts/) updates the status line of docs/testing-standard.md"
+STATUS_REASON = ("a behaviour change (a change under scripts/) adds or edits its item in the status list of "
+                 "docs/testing-standard.md")
 CI_DOC_REASON = ("a behaviour change (a change under scripts/) updates docs/mech-review-ci.md, which describes the "
                  "engine's CI inputs and per-stack behaviour")
 
