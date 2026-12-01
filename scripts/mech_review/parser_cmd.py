@@ -160,7 +160,7 @@ def _valid_record(got, steps):
         return None, f"`failed.step` is no step number of its {len(steps)} steps"
     if failed.get("argv") != steps[step - 1]:
         return None, "`failed.argv` is not that step's argv"
-    if not ((type(status) is int and status != 0) or (isinstance(status, str) and status.startswith("cannot run: "))):
+    if not ((type(status) is int and status != 0) or (isinstance(status, str) and (status == UNFINISHED or status.startswith("cannot run: ")))):
         return None, "`failed.status` is no failing exit code or reason"
     if not isinstance(failed.get("output"), str):
         return None, "`failed.output` is not text"
@@ -201,13 +201,16 @@ def _not_installed(parser, at, program):
 def install(parser, at, log):
     """run the install steps in order, as argv (never a shell), each in a fresh empty dir (not a checkout, whose files
     `python -m pip` would import), and record how they went (record_path): {"steps", "failed": null or {step (from 1),
-    argv, status (the exit code, or `cannot run: <why>`), output (its last 400 characters)}}. Stops at the first step
-    that fails. Each step's output goes to log. Returns the record."""
+    argv, status (the exit code, `cannot run: <why>`, or `did not finish`), output (its last 400 characters)}}. Stops
+    at the first step that fails. The record is written before each step too, naming it as `did not finish` (#108 F7):
+    a run killed in a hung step (the workflow step's timeout bounds it) still names that step. Each step's output goes
+    to log. Returns the record."""
     steps = install_steps(parser, at)
     failed = None
     os.makedirs(os.path.dirname(record_path(parser, at)), exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ekit-parser-install-") as cwd:
         for i, argv in enumerate(steps, 1):
+            _write_record(parser, at, steps, {"step": i, "argv": argv, "status": UNFINISHED, "output": ""})
             print(f"install: {shlex.join(argv)}", file=log, flush=True)
             try:
                 r = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -218,6 +221,13 @@ def install(parser, at, log):
             if status != 0:
                 failed = {"step": i, "argv": argv, "status": status, "output": out.strip()[-400:]}
                 break
+    return _write_record(parser, at, steps, failed)
+
+
+UNFINISHED = "did not finish"  # a step's status in the record while it runs (#108 F7)
+
+
+def _write_record(parser, at, steps, failed):
     rec = {"steps": steps, "failed": failed}
     with open(record_path(parser, at), "w", encoding="utf-8") as f:
         json.dump(rec, f)

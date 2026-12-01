@@ -240,6 +240,22 @@ class InstallStep(Fixture):
         os.chmod(os.path.join(tools, name), 0o755)
         return tools
 
+    def test_a_step_stopped_before_it_finished_is_named(self):
+        """review F7: the record is written before each step, so a run killed in a hung step (the workflow's timeout)
+        still names the step that was running, never "no install record"."""
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        during = os.path.join(self.tmp, "during.json")
+        tools = self.fake_python3(f"open({during!r}, 'w').write(open({prefix + '.install.json'!r}).read())\n")
+        with mock.patch.dict(os.environ, {"PATH": tools}):
+            self.install()
+        with open(during) as f:
+            killed = f.read()  # the record as a run killed in step 1 leaves it
+        with open(prefix + ".install.json", "w") as f:
+            f.write(killed)
+        note = self.note()
+        self.assertTrue(note.endswith(f"(pip mini-facts 1.0.0): install step 1 of 2 failed (did not finish): "
+                                      f"`python3 -m venv {prefix}`"), note)
+
     def test_go_installs_on_windows_with_no_env_program(self):
         """review F4: go's step sets GOBIN through `env`, which Windows lacks; there the engine's own Python sets it and
         starts go (argv, no shell), and the program lands where program_path looks (`<prefix>/bin/<name>.exe`)."""
