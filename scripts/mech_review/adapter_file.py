@@ -431,9 +431,15 @@ def _program(word, field):
 
 def launcher(word):
     """True when a program word (a bare name or a path, any case, `.exe` `.cmd` `.bat` `.com` or not) is one of
-    INTERPRETERS (#27's list, the shells in it): a program that runs the code it is given, never a tool's program."""
-    name = re.split(r"[\\/]", word)[-1].lower()
-    return bool(INTERPRETERS.fullmatch(re.sub(r"\.(?:exe|cmd|bat|com)$", "", name)))
+    INTERPRETERS (#27's list, the shells in it) or LAUNCHERS (#107): a program that runs the code or the program it is
+    given, never a tool's program."""
+    name = _name(word)
+    return bool(INTERPRETERS.fullmatch(name) or LAUNCHERS.fullmatch(name))
+
+
+def _name(word):
+    """a program word's name as the rules compare it: its last path part, lower case, no `.exe` `.cmd` `.bat` `.com`."""
+    return re.sub(r"\.(?:exe|cmd|bat|com)$", "", re.split(r"[\\/]", word)[-1].lower())
 
 
 def _lines_format(d, f):
@@ -752,6 +758,10 @@ INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|t
                           r"ipython|ptpython|bpython|ts-node|tsx|py|npx|pnpx|bunx|yarn|pnpm|npm|uvx|pipx|pdm|poetry|"
                           r"hatch|rye|cargo|go|gem|bundle|rake|mix|elixir|iex|erl|escript|julia|swift|dotnet|mono|ghci|"
                           r"runghc|clojure|clj|sbcl|guile|racket|node-repl|" + "|".join(SHELLS))
+# programs that run the program they are given (#107): process and namespace wrappers, a tracer, make (its recipe is a
+# shell line) and the dynamic loaders (`ld-linux-x86-64.so.2 /bin/sh` runs sh). Any case, `.exe` or not
+LAUNCHERS = re.compile(r"setsid|stdbuf|unshare|chroot|flock|strace|script|watch|make|"
+                       r"ld(?:[0-9]*|-linux(?:-[a-z0-9_-]+)?|-musl-[a-z0-9_-]+)\.so(?:\.[0-9]+)*")
 PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a bare name: no path, so it resolves in the package's prefix
 # `--name` or `--name=value`: a value of plain characters, not starting with / ~ or -, with no `..` segment (between
 # `=`, `/` or `:` and the next of those or the end)
@@ -775,6 +785,9 @@ def _parser(data):
     if INTERPRETERS.fullmatch(re.sub(r"\.exe$", "", argv[0].lower())):
         _err(f + ".command", f"`{argv[0]}` is an interpreter or shell: want the parser program the package installs "
                              f"(it would run code it is given)")
+    if LAUNCHERS.fullmatch(re.sub(r"\.exe$", "", argv[0].lower())):
+        _err(f + ".command", f"`{argv[0]}` is a launcher: it runs the program it is given; want the parser program the "
+                             f"package installs")
     for w in argv[1:]:
         if not OPTION.fullmatch(w):
             _err(f + ".command", f"`{w}`: want a long option, `--name` or `--name=value` (name: a-z, 0-9, -; value: "
