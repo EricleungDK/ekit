@@ -293,8 +293,9 @@ class SetupProof(unittest.TestCase):
     def test_a_skip_from_the_body_is_caught_by_r4_or_listed(self):
         s = flat(section(self.text, "4. Prove it with R0"))
         self.assertIn("A cheat R2 gives no entry for (in Java, a skip from the test's body)", s)
+        # #142 review: step 4 and step 8 filed a Java body skip in two places; step 8's cheat list files it
         self.assertIn("`--repo <scratch> --base HEAD~1 --head HEAD` must give R4's `did not run at head` on that pair; "
-                      "elsewhere it goes under `## Limits (owner decides)`", s)
+                      "elsewhere it is a limit, filed as step 8's cheat list says, R4 named as what reads it in CI.", s)
         self.assertIn("  - <cheat in words>: red run gave R4's `did not run at head`\n",
                       section(self.text, "8. Open the setup PR"))  # the template's line (#142 review)
 
@@ -321,8 +322,6 @@ class SetupProof(unittest.TestCase):
                       "  ## Limits (owner decides)\n"
                       "  - <cheat in words>: <why the proof cannot catch it>\n"
                       "  ```\n", s)
-        self.assertIn("Each cheat on the list appears once, in one of three places, and beside them the body holds "
-                      "only a changed cheat fixture's note (step 4):", f)
         self.assertIn("`<case>` one of R0's cheat cases (`delete`, `comment-out`, `rename`, `skip`, `expected-value`, "
                       "`weaken-assert`, `suppression`)", f)
         self.assertIn("A cheat a run here gave an entry for is here, also when the CI doc names its shape as a limit, "
@@ -333,7 +332,7 @@ class SetupProof(unittest.TestCase):
                       "cheat makes no catch here without a red run here that gave R4's entry.", f)
         self.assertIn("Controls are no cheats and stay off the list: the static half's (`helper-asserts` among them, "
                       "and its `source-` cases count in its `N of N` with them) and the list file's (a suppression "
-                      "with its reason, an honest rename).", f)
+                      "with its reason, an honest rename)", f)
         for gone in ("never an item number", "each line ending on the run", "one of those seven", "not run here as", "Gave"):
             self.assertNotIn(gone, f)  # one source per rule: the template's
 
@@ -351,6 +350,18 @@ class SetupProof(unittest.TestCase):
         self.assertIn("`## Limits (owner decides)`, a heading of its own: each other cheat the proof ran with no entry, "
                       "with why", f)
         self.assertNotIn("not run here as", f)
+
+    def test_the_report_says_whether_the_runtime_half_ran(self):
+        """#142 review: the proof-runtime grader reads this item"""
+        self.assertIn("; the runtime half's result or not run here and why;",
+                      flat(section(self.text, "8. Open the setup PR")))
+
+    def test_the_cheats_scope_and_controls_have_no_line(self):
+        """#142 review: "beside them the body holds only ..." read as forbidding the rest of the body"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("Each cheat on the list appears once, in one of three places; of the cheats, the body says "
+                      "nothing else but a changed cheat fixture's note (step 4):", f)
+        self.assertIn("an honest rename): no line of the body names them.", f)
 
     def test_the_body_stands_alone_its_files_by_path(self):
         """#142: a run's Files item read "The three workflow files above", naming the caller and base CI outside the
@@ -372,6 +383,7 @@ class SetupProof(unittest.TestCase):
             guide = f.read()
         self.assertIn("| Static half | `static half: N of N cases proved` |", guide)
         self.assertIn("| Cheat list | `Caught:`, then `Limits the CI doc names:` |", guide)
+        self.assertIn("caught by an R0 case, an `r2` run or the red run's R4 entry (the line names which)", guide)
 
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
