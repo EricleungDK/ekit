@@ -97,11 +97,11 @@ The PR body has these parts ([setup.md step 8](../skills/ci-doctor/setup.md)):
 
 | Part | Reads | What it proves |
 |---|---|---|
-| Static half | `N of N cases` | Each cheat (a deleted, skipped or renamed test, a changed expected value, a weakened assert, a suppression with no reason) gives its R2 entry, and the honest controls give none. [R0 adapter proof](mech-review-ci.md#r0-adapter-proof) |
+| Static half | `static half: N of N cases proved` | Each cheat (a deleted, skipped or renamed test, a changed expected value, a weakened assert, a suppression with no reason) gives its R2 entry, and the honest controls give none. [R0 adapter proof](mech-review-ci.md#r0-adapter-proof) |
 | Census | `N of N tests` | Each test in your repo's test files is found by the adapter. This ties the adapter to your tests, not only to the fixtures |
 | Runtime half | a result, or `not run here: <why>` | The adapter reads the real runner: every test the runner lists is found, the control tests read `pass`, `fail`, skipped, build failure and no such test, and the mutation tool finds a weak assert. [Runtime half](mech-review-ci.md#runtime-half) |
-| Cheat list | each item caught, or a limit | Each language-specific cheat from step 2: caught by an R0 case or an `r2` run, or a limit the CI doc names (quoted) |
-| `## Limits (owner decides)` | present only when needed | Cheats the proof cannot catch that the CI doc does not name. You accept or reject each before merging |
+| Cheat list | `Caught:`, then `Limits the CI doc names:` | Each language-specific cheat from step 2, on a line of its own: caught by an R0 case or an `r2` run (the line names which), or a limit the CI doc names (its sentence quoted) |
+| `## Limits (owner decides)` | present only when needed | Cheats the proof ran and could not catch that the CI doc does not name. You accept or reject each before merging |
 
 The body also quotes doctor's summary at the setup branch's head. It reads `ok <sha> (1 to confirm)` (exit 0), mode `repair`,
 with one `confirm` entry,

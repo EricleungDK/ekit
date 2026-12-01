@@ -363,6 +363,16 @@ class SetupProof(unittest.TestCase):
         self.assertIn("a cheat fixture changes only when it is not valid code in the language, and the report (the PR "
                       "body, step 8) says which and why.", flat(section(self.text, "4. Prove it with R0")))
 
+    def test_the_report_format_has_one_source(self):
+        """#142 review: repair.md and the adding-a-language guide restated setup.md step 8's report format, and went
+        stale when it changed"""
+        self.assertIn("- Proof report: as setup.md's Open the setup PR words it (its Proof report item; the cheat list "
+                      "for a new adapter only), drift, and The PR on the fix.", read("ci-doctor", "repair.md"))
+        with open(os.path.join(_kit.ROOT, "docs", "adding-a-language.md"), encoding="utf-8") as f:
+            guide = f.read()
+        self.assertIn("| Static half | `static half: N of N cases proved` |", guide)
+        self.assertIn("| Cheat list | `Caught:`, then `Limits the CI doc names:` |", guide)
+
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
         failed the proof-static judge 2 of 3: the count had no verb and no revision it was for"""
