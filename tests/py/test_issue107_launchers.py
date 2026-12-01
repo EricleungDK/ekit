@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts.mech_review import adapter_file
+from scripts.mech_review import adapter_file, programs
 from test_adapter_cli import BASE, Repo, r2
 from test_adapter_mutation_cli import ELEMENTS, STUB, Case, adapter_text
 from test_parser_cli import parser_toml
@@ -201,7 +201,7 @@ class ToolAllowlistAtRun(Case):
                 self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
         self.assertNotEqual(self.calls(), "", "the listed tool did not run")
         mvn = self.program("maven/bin/mvn.cmd")  # Windows' form, by an absolute path, on a Windows host (review F5)
-        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
+        with mock.patch.object(programs, "WINDOWS_HOST", True):
             r, env = self.cli("mutants", self.adapter(tool_toml("mvn")), "--mutants-cmd", mvn)
         self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
 
@@ -217,7 +217,7 @@ class ToolAllowlistAtRun(Case):
         prog = self.program("maven/bin/mvn.bat")
         path = self.adapter(tool_toml("mvn.bat"))
         self.refused("--mutants-cmd", prog, command="mvn.bat")
-        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
+        with mock.patch.object(programs, "WINDOWS_HOST", True):
             r, env = self.cli("mutants", path, "--mutants-cmd", prog)
         self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
 

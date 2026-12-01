@@ -28,14 +28,15 @@ import os
 import re
 import stat
 
+from . import programs
+
+SHIM = re.compile(r"\.(?:exe|cmd|bat|ps1)$", re.I)  # Windows' forms of a program a package installs
 
 
 def _win():
-    """the host is Windows (npm writes shims there, not links; programs end in `.exe`): adapter_file.WINDOWS_HOST, the
-    one seam the tool rule asks too (review N8). Imported here: adapter_file imports parser_cmd, which imports this."""
-    from . import adapter_file
-    return adapter_file.WINDOWS_HOST
-SHIM = re.compile(r"\.(?:exe|cmd|bat|ps1)$", re.I)  # Windows' forms of a program a package installs
+    """the host is Windows (npm writes shims there, not links; programs end in `.exe`): programs.WINDOWS_HOST, the one
+    seam the tool rule asks too (review N8)."""
+    return programs.WINDOWS_HOST
 
 
 # a record opens read-only, never blocking (a FIFO swapped in after the check), never as a controlling terminal
@@ -78,10 +79,9 @@ def refused(prefix, installer, package, version, program):
 
 def _refused(prefix, installer, package, version, program):
     name = os.path.basename(program)
-    from . import adapter_file  # here: adapter_file imports parser_cmd, which imports this module
     real = os.path.realpath(program)
     # review F4: the deny list is a second check for the parser too: by the resolved program and where its links lead
-    if adapter_file.launcher(name) or adapter_file.launcher(real):
+    if programs.launcher(name) or programs.launcher(real):
         return (f"`{name}` resolves to {real}, an interpreter, shell or launcher: it runs what it is given; the parser is "
                 f"a program of the package itself")
     # a link may lead within the install dir (npm's .bin link into the package), never out of it (/bin/sh, a venv's

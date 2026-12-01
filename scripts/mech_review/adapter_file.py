@@ -8,10 +8,11 @@ import os
 import re
 import shlex
 import string
-import sys
 import unicodedata
 
-from . import parser_cmd, tomlfile
+from . import parser_cmd, programs, tomlfile
+from .programs import INTERPRETERS, LAUNCHERS, SHELLS, launcher  # noqa: F401 - the rules' names here
+from .programs import name as _name
 from .data_adapter import DataAdapter, ParserAdapter
 from .scan import Lexer, ShapeError
 
@@ -442,9 +443,6 @@ TOOLS = {"stryker": ("stryker", r"stryker(?:\.js)?"), "dotnet-stryker": ("dotnet
          "gradle": ("gradle", "gradle")}
 
 
-WINDOWS_HOST = sys.platform.startswith(("win", "cygwin"))  # the OS the engine runs on: a seam the tests set
-
-
 def tool(word, windows=True):
     """the TOOLS entry a program word (a bare name or a path) names, else None. windows: Windows' `.exe` `.cmd` `.bat`
     `.com` name the same tool (at load, where the file is read on any OS for a run on its target's)."""
@@ -455,9 +453,9 @@ def listed(word, prog):
     """True when the program word, the path it resolves to (prog: found on PATH, or the absolute word) and the file prog's
     links lead to are one TOOLS entry's: the name the command gives, the name it is found by, the real file's name. At
     run, on this host: Windows' suffixes name the tool only on a Windows host (on POSIX `mvn.bat` is another program)."""
-    t = tool(word, WINDOWS_HOST)
-    return (t is not None and tool(prog, WINDOWS_HOST) == t
-            and bool(re.fullmatch(TOOLS[t][1], _name(os.path.realpath(prog), WINDOWS_HOST))))
+    t = tool(word, programs.WINDOWS_HOST)
+    return (t is not None and tool(prog, programs.WINDOWS_HOST) == t
+            and bool(re.fullmatch(TOOLS[t][1], _name(os.path.realpath(prog), programs.WINDOWS_HOST))))
 
 
 def unlisted(word):
@@ -465,21 +463,6 @@ def unlisted(word):
     return (f"`{word}` is not a mutation tool the engine lists ({', '.join(TOOLS)}): R3 runs only a tool whose report it "
             "reads; to add one, open an ekit issue naming the tool and its report format (the engine's list: "
             "adapter_file.TOOLS)")
-
-
-def launcher(word):
-    """True when a program word (a bare name or a path, any case, `.exe` `.cmd` `.bat` `.com` or not) is one of
-    INTERPRETERS (#27's list, the shells in it) or LAUNCHERS (#107): a program that runs the code or the program it is
-    given, never a tool's program."""
-    name = _name(word)
-    return bool(INTERPRETERS.fullmatch(name) or LAUNCHERS.fullmatch(name))
-
-
-def _name(word, windows=True):
-    """a program word's name as the rules compare it: its last path part, lower case, without `.exe` `.cmd` `.bat`
-    `.com` (windows) or as it is."""
-    name = re.split(r"[\\/]", word)[-1].lower()
-    return re.sub(r"\.(?:exe|cmd|bat|com)$", "", name) if windows else name
 
 
 def _lines_format(d, f):
@@ -788,29 +771,6 @@ def target_os(v, field="target-os"):
 # [parser] (#27): one command in place of the patterns. These tables describe source as patterns: not with [parser]
 PATTERN_TABLES = ("lexer", "tests", "functions", "asserts", "suppressions")
 PARSER_TIMEOUT = (1, 600, 30)  # seconds per file: min, max, default
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "pwsh", "powershell", "cmd", "ash", "mksh", "yash")
-# programs that run code they are given (a script, stdin, an option): never the parser, which is a program the package
-# installs. With SHELLS; any case, `.exe` or not
-INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|tclsh|wish)[0-9.]*|nodejs|deno|bun|irb|"
-                          r"rscript|r|java|jshell|kotlin|scala|groovy|osascript|env|busybox|[gmn]?awk|sed|xargs|nohup|"
-                          r"timeout|nice|time|sudo|doas|su|exec|"
-                          # REPLs, script runners and package managers: each evaluates what it is given
-                          r"ipython|ptpython|bpython|ts-node|tsx|py|npx|pnpx|bunx|yarn|pnpm|npm|uvx|pipx|pdm|poetry|"
-                          r"hatch|rye|cargo|go|gem|bundle|rake|mix|elixir|iex|erl|escript|julia|swift|dotnet|mono|ghci|"
-                          r"runghc|clojure|clj|sbcl|guile|racket|node-repl|"
-                          # the shells, versioned too (`bash-5.2`, review N2)
-                          r"(?:" + "|".join(SHELLS) + r")(?:-?[0-9][0-9.]*)?")
-# programs that run the program they are given (#107): process and namespace wrappers, tracers and debuggers, makes
-# (a recipe is a shell line) and the dynamic loaders (`ld-linux-x86-64.so.2 /bin/sh` runs sh). Any case, `.exe` or not.
-# A deny list names programs, so it misses the ones nobody named: it is the second check, behind the allowlists (ADR 0002)
-LAUNCHERS = re.compile(r"setsid|stdbuf|unshare|chroot|flock|strace|script|watch|"
-                       # makes (#107 review F7, N2: gmake, bmake, nmake, pmake, dmake, remake, mingw32-make, make-4.3)
-                       r"(?:[gbnpd]|re|mingw32-)?make(?:-[0-9][0-9.]*)?|"
-                       r"ionice|chrt|taskset|numactl|nsenter|setpriv|runuser|fakeroot|proot|ltrace|gdb|lldb|valgrind|"
-                       r"systemd-run|systemd-nspawn|eatmydata|faketime|catchsegv|parallel|find|ssh|docker|podman|bwrap|"
-                       r"firejail|prlimit|xvfb-run|perf|rr|tini|rlwrap|torsocks|ccache|"
-                       # the dynamic loaders, glibc's own `ld-2.31.so` (before 2.34) among them
-                       r"ld(?:[0-9]*|-linux(?:-[a-z0-9_-]+)?|-musl-[a-z0-9_-]+|-[0-9][0-9.]*)\.so(?:\.[0-9]+)*")
 PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a bare name: no path, so it resolves in the package's prefix
 # `--name` or `--name=value`: a value of plain characters, not starting with / ~ or -, with no `..` segment (between
 # `=`, `/` or `:` and the next of those or the end)
