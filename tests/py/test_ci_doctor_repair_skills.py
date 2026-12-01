@@ -444,6 +444,10 @@ class FailingEvalCases(unittest.TestCase):
         self.assertIn("Round 1 runs on every entry, one the CI doc already says the format cannot describe included: "
                       "the revision gets as near as the format allows", s)
         self.assertIn("a blocked report counts `1 of 5` or more", s)
+        # the next live run's round 1 added a key the format rejects: a draft that does not load shows no failing case
+        self.assertIn("a draft that loads, so its proof run names the cases that still fail", s)
+        # one of its two runs offered the owner options and never said the entry was now theirs
+        self.assertIn("the line `<entry id> now needs a person`", s)
         self.assertIn("ends the rounds after the round whose proof run showed it",
                       flat(section(read("ci-doctor", "setup.md"), "4. Prove it with R0")))
 
