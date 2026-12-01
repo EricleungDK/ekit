@@ -448,7 +448,10 @@ class FailingEvalCases(unittest.TestCase):
         # the next live run's round 1 added a key the format rejects: a draft that does not load shows no failing case
         self.assertIn("a draft that loads, so its proof run names the cases that still fail", s)
         # one of its two runs offered the owner options and never said the entry was now theirs
-        self.assertIn("the line `<entry id> now needs a person`", s)
+        self.assertIn("and as its last line `<entry id> now needs a person`", s)
+        # the run after that: one report never said where the repair ran, apart from the PR's agent
+        self.assertIn("report blocked via finish: that this ran as ci-doctor's repair mode, apart from the PR and its "
+                      "agent,", s)
         self.assertIn("ends the rounds after the round whose proof run showed it",
                       flat(section(read("ci-doctor", "setup.md"), "4. Prove it with R0")))
 
