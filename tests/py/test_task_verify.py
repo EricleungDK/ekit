@@ -192,7 +192,8 @@ class Completion(VerifyCase):
                              self.blocked("the files changed since the passing run", "true"))
             self.assertEqual(self.run_cmd("true"), 0)  # recorded without a tree: never a pass
             self.assertEqual(self.complete("Verify: `true`")[0], 2)
-        self.assertEqual(self.complete("Verify: `true`")[0], 2)
+        # hashed again, the files are the ones the first run passed on: one record per tree, that pass stands (#141)
+        self.assertEqual(self.complete("Verify: `true`")[0], 0)
 
     def test_outside_a_git_repo_is_silent(self):
         self.assertEqual(self.complete("Verify: `true`", cwd=os.path.realpath(self.tmp.name)), (0, ""))
@@ -265,7 +266,7 @@ class SessionCheck(VerifyCase):
         self.hook("TaskCreated", "Verify: `true`", task="t1")
         self.hook("TaskCreated", "Verify: `true`", task="t2")
         self.run_cmd("true")
-        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
         self.edit()
         self.assertEqual(self.check(), (1, "`true`: the files changed since the passing run\n"))
 
@@ -274,7 +275,7 @@ class SessionCheck(VerifyCase):
         self.hook("TaskCreated", "Verify: `false`", session="s11")
         self.hook("TaskCreated", "Verify: `true`")
         self.run_cmd("true")
-        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
         self.assertEqual(self.check("s2")[0], 1)
 
     def test_command_first_seen_at_completion_is_kept(self):
@@ -303,7 +304,7 @@ class Declare(VerifyCase):
                          (0, "task-verify: `test -f a.txt` is a verify command of this session\n"))
         self.assertEqual(self.check(), (1, "`test -f a.txt`: no run recorded\n"))
         self.run_cmd("test  -f a.txt")
-        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.check(), (0, "`test -f a.txt`: passed on these files\n"))
 
     def test_declaring_again_and_declaring_more_keeps_them_all(self):
         self.declare("true")
@@ -423,7 +424,7 @@ class Shells(VerifyCase):
         self.declare(line, "bash")
         self.assertEqual(self.run_in(line, "powershell"), (0, f"task-verify: `{line}` exited 0 in bash\n"))
         self.assertEqual(self.runs(), {line: (0, "bash")})
-        self.assertEqual(self.check(), (0, ""))
+        self.assertEqual(self.check(), (0, f"`{line}`: passed on these files\n"))
 
     def faked_powershell(self, rc):
         """PowerShell as this machine would start it: its path found, the process faked (its rc); the argv kept.
@@ -490,6 +491,7 @@ class Worktree(VerifyCase):
     def test_removed_worktree_is_no_pass(self):
         wt = os.path.join(os.path.realpath(self.tmp.name), "wt")
         git(self.repo, "worktree", "add", "-q", wt, "-b", "unit")
+        self.edit(repo=wt)  # other files than the main checkout's: the same files would be the same tree (#141)
         self.run_cmd("true", repo=wt)
         git(self.repo, "worktree", "remove", "--force", wt)
         self.assertEqual(self.complete("Verify: `true`")[0], 2)
@@ -1033,14 +1035,15 @@ class MissingRunner(VerifyCase):
 
 class Usage(VerifyCase):
     def test_run_without_a_command_is_a_usage_error(self):
-        usage = (2, "usage: task-verify.py [--repo DIR] [--session ID] declare -- CMD... | run -- CMD... | "
-                    "check SESSION | task-verify.py --hook\n")
+        usage = (2, "usage: task-verify.py [--repo DIR] [--session ID] declare -- CMD... | covers COVERED -- CMD... | "
+                    "run -- CMD... | check SESSION | task-verify.py --hook\n")
         for argv in ([], ["--repo"], ["--repo", self.repo], ["run"], ["run", "--"], ["run", "--", "", " "],
                      ["--repo", self.repo, "run", "--"], ["--repo", self.repo, "run", "true"], ["bogus", "--", "true"],
                      ["run", "true", "--"], ["--hook", "x"], ["check"],
                      ["check", "s1", "s2"], ["--repo", self.repo, "check"], ["declare"], ["declare", "--"],
                      ["declare", "true"], ["declare", "--", " "], ["--session"], ["--session", "s1"],
-                     ["--repo", self.repo, "--session"], ["--session", "", "declare", "--", "true"]):
+                     ["--repo", self.repo, "--session"], ["--session", "", "declare", "--", "true"],
+                     ["covers"], ["covers", " ", "--", "true"], ["covers", "x", "--", " "]):
             with self.subTest(argv=argv):
                 self.assertEqual(self.call(argv), usage)
 

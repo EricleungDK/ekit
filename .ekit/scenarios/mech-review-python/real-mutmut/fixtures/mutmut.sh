@@ -17,14 +17,20 @@ export PATH="$PWD/v/bin:$PATH"
 [[ "$(command -v mutmut)" == "$PWD/v/bin/mutmut" ]] || fail "mutmut does not resolve to the venv"
 
 # mech-review with a hard limit (macOS has no `timeout`): kills the whole process group, exit 124 on timeout.
-# usage: mr <subcommand> <args...>; stdout = the JSON, stderr kept in $PWD/mr.err
+# usage: mr <subcommand> <args...>; stdout = the JSON, stderr kept in $PWD/mr.err, and in $PWD/mr.cpu the whole
+# seconds of CPU (user + system) mech-review and every child it waited for used: what a loop or a copy that never
+# ends burns, whatever the load. Wall time on a busy machine is the load's, not mech-review's (#141).
 mr() { python3 - "$MR" "$@" 2>"$PWD/mr.err" <<'PY'
-import os, signal, subprocess, sys
+import math, os, resource, signal, subprocess, sys
 p = subprocess.Popen([sys.executable, *sys.argv[1:]], start_new_session=True)
 try:
-    sys.exit(p.wait(timeout=float(os.environ.get("MR_LIMIT", "150"))))
+    rc = p.wait(timeout=float(os.environ.get("MR_LIMIT", "150")))
 except subprocess.TimeoutExpired:
-    os.killpg(p.pid, signal.SIGKILL); p.wait(); print("mech-review timed out", file=sys.stderr); sys.exit(124)
+    os.killpg(p.pid, signal.SIGKILL); p.wait(); print("mech-review timed out", file=sys.stderr); rc = 124
+used = resource.getrusage(resource.RUSAGE_CHILDREN)
+with open("mr.cpu", "w") as f:
+    f.write(f"{math.ceil(used.ru_utime + used.ru_stime)}\n")
+sys.exit(rc)
 PY
 }
 # a mutants run on base..head of repo $R: mutants_run <base> <head> [extra args]

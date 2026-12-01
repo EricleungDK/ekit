@@ -1,4 +1,9 @@
-"""Scenario runner: `scenarios.py [--repo DIR] run [ID]|tree-hash|check|can-fail REF|seeded ID`.
+"""Scenario runner: `scenarios.py [--repo DIR] run [ID] [--by WHO]|tree-hash|check|can-fail REF|seeded ID`.
+
+One record per tree (#141): a full `run` (no ID) that passes is recorded against the tree it ran on, with who ran it
+(--by: `scenarios.py run` by default; ci-local's scenarios step names itself). `check` is green when a recorded full
+pass is for the files as they are, whichever worktree of the repo ran it, and names that run on its first line. A
+filtered run never records one, and any change to the files makes the record stale.
 
 can-fail: exit 0 every scenario fails on REF, 1 one passes there, 4 none passes but one could not run here (n/a),
 2 a scenario folder holds more than one run file (or no worktree at REF).
@@ -116,6 +121,50 @@ def outdir(repo):
         return os.path.join(env("STATE"), "scenarios", key)
     gd = git(repo, "rev-parse", "--absolute-git-dir").strip()
     return os.path.join(gd or os.path.join(repo, ".git"), "ekit")
+
+
+PASSES = "passes"  # <passes dir>/<tree>.json: the full passes, one record per tree
+
+
+def passes_dir(repo):
+    """Where the full passes sit, shared by the repo's worktrees (the same files are the same tree in any of them):
+    <common git dir>/ekit/passes, or $EKIT_STATE/scenarios/passes/<common dir key>."""
+    common = git(repo, "rev-parse", "--git-common-dir").strip()  # relative to repo, or absolute (join keeps it)
+    common = os.path.realpath(os.path.join(repo, common or ".git"))
+    if env("STATE"):
+        return os.path.join(env("STATE"), "scenarios", PASSES, hashlib.sha1(common.encode()).hexdigest()[:12])
+    return os.path.join(common, "ekit", PASSES)
+
+
+def record_pass(repo, tree, by, count, features):
+    """Keep the full pass of `count` scenarios on `tree`, whole or not at all (a parallel run may write it too)."""
+    rec = {"tree": tree, "by": by, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "repo": os.path.realpath(repo), "scenarios": count, "features": features}
+    keep(passes_dir(repo), tree + ".json", json.dumps(rec).encode())
+
+
+def recorded_pass(repo, tree):
+    """The recorded full pass for `tree`, or None."""
+    try:
+        with open(os.path.join(passes_dir(repo), tree + ".json")) as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) and rec.get("tree") == tree else None
+
+
+def any_pass(repo):
+    """True when a full pass is recorded for some tree: only then is the tree hashed to look for one."""
+    try:
+        return any(n.endswith(".json") for n in os.listdir(passes_dir(repo)))
+    except OSError:
+        return False
+
+
+def backing(rec):
+    """The line that names the run behind a green check."""
+    return (f"fresh PASS: {rec.get('scenarios')} scenarios, a full run by {rec.get('by')} at {rec.get('at')} in "
+            f"{rec.get('repo')} (tree {str(rec.get('tree'))[:12]})")
 
 
 def root(repo):
@@ -347,7 +396,7 @@ def features_line(results, valid=True):
     return f"{sum(works.values())} of {len(works)} features working" if works else None
 
 
-def cmd_run(repo, only=None):
+def cmd_run(repo, only=None, by=None):
     ids = known = find(repo)
     if not ids:
         print(f"no scenarios found. expected layout: {LAYOUT}")
@@ -391,6 +440,8 @@ def cmd_run(repo, only=None):
     line = features_line(results, valid="reason" not in doc)
     if line and not only:  # a filtered run sees only some of a feature's scenarios
         print(line)
+    if doc["verdict"] == "PASS" and not only:
+        record_pass(repo, th, by or "scenarios.py run", len(results), line)
     return doc["verdict"] != "PASS"
 
 
@@ -400,12 +451,12 @@ REPO_NOTE = "%repo.log"  # the last repo change; quote() writes no % that two he
 
 
 def prune(out, keep):
-    """Drop transcript dirs of other trees once they are older than KEEP_DAYS; the current tree's and the kept
-    failures stay."""
+    """Drop transcript dirs of other trees once they are older than KEEP_DAYS; the current tree's, the kept
+    failures and the recorded passes stay."""
     cutoff = time.time() - KEEP_DAYS * 86400
     for name in os.listdir(out):
         d = os.path.join(out, name)
-        if name not in (keep, FAILED) and os.path.isdir(d) and not os.path.islink(d) and os.path.getmtime(d) < cutoff:
+        if name not in (keep, FAILED, PASSES) and os.path.isdir(d) and not os.path.islink(d) and os.path.getmtime(d) < cutoff:
             shutil.rmtree(d, ignore_errors=True)
 
 
@@ -538,6 +589,21 @@ def cmd_check(repo):
     if not os.path.isdir(root(repo)):
         print(f"no scenarios. expected layout: {LAYOUT}")
         return 2
+    seen = []
+
+    def now():
+        """the tree hash of the files as they are: once, and only when an answer needs it (the Stop gate calls check
+        on every stop)"""
+        if not seen:
+            seen.append(tree_hash(repo))
+        return seen[0]
+
+    rec = recorded_pass(repo, now()) if any_pass(repo) else None
+    if rec:  # a recorded full pass for these files, whoever ran it
+        print(backing(rec))
+        if rec.get("features"):
+            print(rec["features"])
+        return 0
     try:
         with open(os.path.join(outdir(repo), "results.json")) as f:
             res = json.load(f)
@@ -549,14 +615,10 @@ def cmd_check(repo):
     # every failure is what this host lacks: the Stop gate takes a blocked report naming it. Said only of a full run
     # on the files as they are: else the scenarios that did run prove nothing about them now
     env_only = res.get("verdict") != "PASS" and failed and not res.get("reason") and all(not_here(r) for r in failed)
-    seen = []
 
     def fresh():
-        """a full run on the files as they are; the tree is hashed once, and only when an answer needs it (the Stop
-        gate calls check on every stop)"""
-        if not seen:
-            seen.append(not res.get("filter") and res.get("tree") == tree_hash(repo))
-        return seen[0]
+        """a full run on the files as they are"""
+        return not res.get("filter") and res.get("tree") == now()
 
     rc = 1
     if res.get("verdict") != "PASS" and not env_only:
@@ -576,7 +638,7 @@ def cmd_check(repo):
 
 
 def usage():
-    print("usage: scenarios.py [--repo DIR] run [ID]|tree-hash|check|can-fail REF|seeded ID", file=sys.stderr)
+    print("usage: scenarios.py [--repo DIR] run [ID] [--by WHO]|tree-hash|check|can-fail REF|seeded ID", file=sys.stderr)
     sys.exit(2)
 
 
@@ -591,6 +653,13 @@ def main(argv=None):
             usage()
         repo = a[i + 1]
         del a[i:i + 2]
+    by = None
+    if "--by" in a:  # who runs it, named in the pass it records: run only
+        i = a.index("--by")
+        if i + 1 >= len(a) or not a[i + 1].split() or a[:1] != ["run"]:
+            usage()
+        by = " ".join(a[i + 1].split())
+        del a[i:i + 2]
     if not os.path.isdir(repo):  # not "no scenarios found": the path itself is wrong
         print(f"scenarios.py: no such directory: {repo}", file=sys.stderr)
         sys.exit(2)
@@ -599,7 +668,9 @@ def main(argv=None):
     cmds = {"run": cmd_run, "tree-hash": cmd_hash, "check": cmd_check, "can-fail": cmd_can_fail, "seeded": cmd_seeded}
     if not a or a[0] not in cmds:
         usage()
-    sys.exit(cmds[a[0]](repo, *a[1:2]) if a[0] in ("run", "can-fail", "seeded") else cmds[a[0]](repo))
+    if a[0] == "run":
+        sys.exit(cmd_run(repo, *a[1:2], by=by))
+    sys.exit(cmds[a[0]](repo, *a[1:2]) if a[0] in ("can-fail", "seeded") else cmds[a[0]](repo))
 
 
 if __name__ == "__main__":
