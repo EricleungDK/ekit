@@ -177,7 +177,7 @@ class RunSideFormat(unittest.TestCase):
         self.bad(with_("run.runner", [dict(runner, subcommand={"after": "v"})]), "run.runner[0].subcommand.word: missing")
         self.bad(with_("run.runner", [dict(runner, subcommand={"word": "run", "after": ""})]),
                  "run.runner[0].subcommand.after: want a non-empty string")
-        self.bad(with_("run.runner", [dict(runner, separator=3)]), "run.runner[0].separator: want a non-empty string")
+        self.bad(with_("run.runner", [dict(runner, separator=3)]), "run.runner[0].separator: want a string or a table { group, test }")
         for k in ("has", "lacks"):
             self.bad(with_("run.runner", [dict(runner, command="v", when={"file": "p.json", "tables": ["d"], k: "x"})]),
                      f"run.runner[0].when.{k}: want a list of non-empty strings")

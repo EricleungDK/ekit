@@ -171,7 +171,7 @@ sed "s/HEAD_SHA/$head/g; s/BASE_SHA/$app_base/g; s/PLAN_AT/${head:0:12}/g" > mec
  "checks": {
   "R0": {
    "status": "pass",
-   "note": "static half: 17 of 17 cases proved"
+   "note": "static half: 18 of 18 cases proved"
   },
   "R1": {
    "status": "pass",
@@ -265,7 +265,7 @@ sed "s/HEAD_SHA/$(git rev-parse HEAD)/g; s/BASE_SHA/$base/g" > mech.json <<'JSON
  "checks": {
   "R0": {
    "status": "fail",
-   "note": "static half: 16 of 17 cases proved; failed: skip; runtime half (run): fingerprint 197659c34d09 (ran); census: 4/4 listed tests found; fixtures census: 2/2; assert density: 0 of 4 tests with no recognised assert, 0% (limit 10%); controls: 1 of 5 read right; failed: control-pass control-fail control-skipped control-no-such-test"
+   "note": "static half: 17 of 18 cases proved; failed: skip; runtime half (run): fingerprint 197659c34d09 (ran); census: 4/4 listed tests found; fixtures census: 2/2; assert density: 0 of 4 tests with no recognised assert, 0% (limit 10%); controls: 1 of 5 read right; failed: control-pass control-fail control-skipped control-no-such-test"
   },
   "R1": {
    "status": "n/a",
