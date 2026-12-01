@@ -60,6 +60,7 @@ class TwoSeparators(unittest.TestCase):
         a = adapter_file.loads(text.encode("utf-8"), "a.toml")
         self.assertEqual(a.listed(0, "CalcTest$Signs#negates\nCalcTest#adds\n", "."),
                          [(None, "CalcTest.Signs.negates"), (None, "CalcTest.adds")])
+        self.assertEqual(a.listed(0, "top\n", "."), [(None, "top")])  # no test separator: the test alone, no group
         text = text.replace('command = "mvn list"', 'command = "mvn list"\nseparator = { group = "/", test = "::" }')
         a = adapter_file.loads(text.encode("utf-8"), "a.toml")
         self.assertEqual(a.listed(0, "CalcTest/Signs::negates\n", "."), [(None, "CalcTest.Signs.negates")])
