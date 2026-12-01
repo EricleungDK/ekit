@@ -514,6 +514,7 @@ PY_ASSERT_NE = {"assertNotEqual", "assertNotEquals"}
 PY_SKIP = {"skip", "skipIf", "skipUnless", "skipif", "xfail"}
 PY_NOQA = re.compile(r"#\s*noqa\b(?::\s*([A-Za-z]+\d+(?:\s*,\s*[A-Za-z]+\d+)*))?", re.I)
 PY_TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[([^\]]*)\])?")
+PY_NO_TESTS = re.compile(r"^(?:=+ )?no tests ran\b", re.M)  # pytest's summary: alone on its line, or in ===
 PY_BUILD = re.compile(r"Failed to import test module|ERROR collecting|during collection|^ERROR \S+\.py\s*$", re.M)
 PY_PASSED = re.compile(r"\b[1-9]\d* passed\b")
 PY_LISTED = re.compile(r"^(\S+?\.py)::(\S.*?)\s*$", re.M)
@@ -835,7 +836,8 @@ class PythonAdapter(Adapter):
             return "build"
         if "_FailedTest" in out:
             return "error"  # unittest: the named test does not exist
-        if "no tests ran" in out or re.search(r"^Ran 0 tests?\b", out, re.M) or rc == 5:
+        # pytest's own summary line, never the same words a failing test's traceback quotes from its source
+        if PY_NO_TESTS.search(out) or re.search(r"^Ran 0 tests?\b", out, re.M) or rc == 5:
             return "none"
         if rc == 0:
             if PY_PASSED.search(out) or (PY_OK.search(out) and PY_RAN.search(out) and "skipped=" not in out):
