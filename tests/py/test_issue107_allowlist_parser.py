@@ -1,0 +1,172 @@
+"""#107, the owner's decision (docs/adr/0002): the parser is a program its declared, pinned package itself installed, as
+the installer's own record says. A program the install dir holds that the package did not install (the venv's
+`python`, a dependency's script) is refused, one blocking CI entry naming it, and never runs. R2 through cli.main in
+this process; each installer's record at parser_provenance's interface (install dir, installer, package, version,
+program), bin/ and Windows' Scripts/ layouts."""
+import json
+import os
+import shlex
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import _kit  # noqa: F401 - the import puts the repo root on sys.path
+from scripts.mech_review import adapter_file, parser_cmd, parser_provenance
+from test_adapter_cli import BASE, Repo, r2
+from test_parser_cli import parser_home, parser_toml
+
+WHY = ("`{name}` is not a program the declared package installed ({installer} {package} {version}): {why}; the parser "
+       "is a program of the package itself, never a dependency's or the environment's")
+
+
+class ParserProvenanceR2(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.repo = Repo(os.path.join(tmp.name, "repo"))
+        self.base = self.repo.commit({"tests/calc.mini": BASE}, "base")
+        self.head = self.repo.commit({"tests/calc.mini": BASE.replace("assertEquals(3,", "assertEquals(4,")}, "head")
+        self.home = parser_home(self)
+        self.record = os.path.join(self.tmp, "ran.jsonl")
+        path = os.path.join(self.tmp, "p.toml")
+        with open(path, "w") as f:
+            f.write(parser_toml("--record " + shlex.quote(self.record)))
+        self.path = path
+        self.parser = adapter_file.load(path).parser
+        self.prefix = parser_cmd.prefix(self.parser, self.home)
+        self.info = os.path.join(self.prefix, "lib", "python3", "site-packages", "mini_facts-1.0.0.dist-info")
+
+    def entries(self):
+        r = r2(self.repo, self.base, self.head, adapter=self.path)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return json.loads(r.stdout)["entries"]
+
+    def refused(self, why):
+        ents = self.entries()
+        self.assertEqual([(e["check"], e["class"], e["severity"]) for e in ents], [("CI", "adapter-fix", "fail")])
+        self.assertEqual(ents[0]["problem"], "the adapter's parser failed: parser `mini-facts` on tests/calc.mini: "
+                         + WHY.format(name="mini-facts", installer="pip", package="mini-facts", version="1.0.0",
+                                      why=why))
+        self.assertFalse(os.path.exists(self.record), "a program the package did not install ran")
+
+    def test_the_packages_own_program_runs(self):
+        self.assertEqual([e["check"] for e in self.entries()], ["R2"])
+        self.assertTrue(os.path.exists(self.record))
+
+    def test_a_program_no_record_lists_is_refused(self):  # the venv's own `python`, a file planted in bin/
+        shutil.rmtree(self.info)
+        self.refused("no install record (no mini-facts dist-info with a RECORD in the venv's site-packages)")
+
+    def test_a_dependencys_script_is_refused(self):
+        program = parser_cmd.program_path(self.parser, self.home)
+        with open(os.path.join(self.info, "RECORD"), "w") as f:
+            f.write("mini_facts/__init__.py,,\n")
+        dep = os.path.join(os.path.dirname(self.info), "facts_core-2.0.dist-info")
+        os.makedirs(dep)
+        with open(os.path.join(dep, "RECORD"), "w") as f:  # what the dependency's install wrote
+            f.write("../../../bin/mini-facts,,\n")
+        self.refused(f"its install record ({os.path.join(self.info, 'RECORD')}) does not list {program}")
+
+
+class Records(unittest.TestCase):
+    """each installer's record, read by parser_provenance.refused; None is ok, else the reason."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.prefix = tmp.name
+
+    def program(self, rel):
+        path = os.path.join(self.prefix, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def why(self, installer, package, program):
+        return parser_provenance.refused(self.prefix, installer, package, "1.0.0", program)
+
+    def test_pip_windows_layout(self):  # a Windows venv: Lib/site-packages, Scripts/<name>.exe
+        prog = self.program("Scripts/facts.exe")
+        info = os.path.join(self.prefix, "Lib", "site-packages", "Facts.Kit-1.0.0.dist-info")
+        os.makedirs(info)
+        with open(os.path.join(info, "RECORD"), "w") as f:
+            f.write("../../Scripts/facts.exe,sha256=x,12\n")
+        self.assertIsNone(self.why("pip", "facts-kit", prog))
+        python = self.program("Scripts/python.exe")
+        self.assertIn("does not list", self.why("pip", "facts-kit", python))
+        self.assertIn("no install record", self.why("pip", "other", prog))
+
+    def test_npm_bin_and_its_link(self):
+        pkg = os.path.join(self.prefix, "node_modules", "@ekit", "facts")
+        dep = os.path.join(self.prefix, "node_modules", "dep")
+        for d, meta in ((pkg, {"bin": {"facts": "./bin/facts.js"}}), (dep, {"bin": "bin/dep.js"})):
+            os.makedirs(os.path.join(d, "bin"))
+            with open(os.path.join(d, "package.json"), "w") as f:
+                json.dump(meta, f)
+            for js in ("facts.js", "dep.js"):
+                open(os.path.join(d, "bin", js), "w").close()
+        bin_dir = os.path.join(self.prefix, "node_modules", ".bin")
+        os.makedirs(bin_dir)
+        os.symlink("../@ekit/facts/bin/facts.js", os.path.join(bin_dir, "facts"))
+        os.symlink("../dep/bin/dep.js", os.path.join(bin_dir, "dep"))
+        os.symlink("../dep/bin/facts.js", os.path.join(bin_dir, "other"))
+        self.assertIsNone(self.why("npm", "@ekit/facts", os.path.join(bin_dir, "facts")))
+        self.assertIsNone(self.why("npm", "dep", os.path.join(bin_dir, "dep")))  # a string bin: the package's name
+        self.assertEqual(self.why("npm", "@ekit/facts", os.path.join(bin_dir, "dep")),
+                         WHY.format(name="dep", installer="npm", package="@ekit/facts", version="1.0.0",
+                                    why="its package.json names no such bin (facts)"))
+        os.remove(os.path.join(bin_dir, "facts"))
+        os.symlink("../dep/bin/facts.js", os.path.join(bin_dir, "facts"))  # the name, linked elsewhere
+        self.assertIn("is not npm's link to the package's bin `./bin/facts.js`",
+                      self.why("npm", "@ekit/facts", os.path.join(bin_dir, "facts")))
+        self.assertIn("no install record", self.why("npm", "absent", os.path.join(bin_dir, "facts")))
+        with mock.patch.object(parser_provenance, "WIN", True):  # Windows: npm's .cmd shim, by its name
+            shim = self.program("node_modules/.bin/facts.cmd")
+            self.assertIsNone(self.why("npm", "@ekit/facts", shim))
+
+    def test_cargo_crates2(self):
+        prog = self.program("bin/rs-facts")
+        dep = self.program("bin/helper")
+        with open(os.path.join(self.prefix, ".crates2.json"), "w") as f:
+            json.dump({"installs": {"rs-facts 1.0.0 (registry+x)": {"bins": ["rs-facts"]},
+                                    "helper 0.1.0 (registry+x)": {"bins": ["helper"]}}}, f)
+        self.assertIsNone(self.why("cargo", "rs-facts", prog))
+        self.assertIn("lists no bin helper for it", self.why("cargo", "rs-facts", dep))
+        os.remove(os.path.join(self.prefix, ".crates2.json"))
+        self.assertIn("no install record", self.why("cargo", "rs-facts", prog))
+
+    def test_gem_specification(self):
+        prog = self.program("bin/rb-facts")
+        dep = self.program("bin/rake")
+        os.makedirs(os.path.join(self.prefix, "specifications"))
+        for name, exes in (("rb-facts-1.0.0", '["rb-facts".freeze, "rbf".freeze]'), ("rb-facts-core-1.0.0", '["rake"]')):
+            with open(os.path.join(self.prefix, "specifications", name + ".gemspec"), "w") as f:
+                f.write(f"Gem::Specification.new do |s|\n  s.executables = {exes}\nend\n")
+        self.assertIsNone(self.why("gem", "rb-facts", prog))
+        self.assertIn("lists no executable rake", self.why("gem", "rb-facts", dep))  # rb-facts-core's, not rb-facts'
+        self.assertIsNone(self.why("gem", "rb-facts-core", dep))
+        self.assertIn("no install record", self.why("gem", "absent", prog))
+
+    def test_go_names_its_one_program_after_the_package_path(self):
+        self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts")))
+        self.assertIsNone(self.why("go", "example.com/facts/v2", self.program("bin/facts")))
+        self.assertIsNone(self.why("go", "example.com/x/v1", self.program("bin/v1")))  # v1 is no major suffix
+        self.assertEqual(self.why("go", "example.com/x/cmd/facts", self.program("bin/gofmt")),
+                         WHY.format(name="gofmt", installer="go", package="example.com/x/cmd/facts", version="1.0.0",
+                                    why="go install builds one program for it, `facts` (go keeps no install record: "
+                                        "its name is the package path's)"))
+        with mock.patch.object(parser_provenance, "WIN", True):
+            self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts.exe")))
+
+
+class EveryInstaller(unittest.TestCase):
+    def test_each_installer_has_a_provenance_check(self):
+        self.assertEqual(sorted(parser_provenance.CHECKS), sorted(parser_cmd.INSTALLERS))
+
+
+if __name__ == "__main__":
+    unittest.main()

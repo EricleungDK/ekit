@@ -27,6 +27,8 @@ import signal
 import subprocess
 import tempfile
 
+from . import parser_provenance
+
 FORMAT = 1
 MAX_OUTPUT = 16 * 1024 * 1024  # bytes of stdout: more is refused, not read
 MAX_ITEMS = 100000  # entries per list
@@ -96,6 +98,10 @@ def installed(parser, at):
     if not (os.path.isfile(program) and os.access(program, os.X_OK)):
         raise ParserError(f"not installed by the declared package ({parser['installer']} {parser['package']} "
                           f"{parser['version']}: no program at {program})")
+    why = parser_provenance.refused(prefix(parser, at), parser["installer"], parser["package"], parser["version"],
+                                    program)  # #107: a program the package itself installed, by its install record
+    if why:
+        raise ParserError(why)
     return [program] + list(parser["command"][1:])
 
 
