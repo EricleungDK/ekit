@@ -824,6 +824,13 @@ class LeftOut(Tmp):
         self.assertEqual(r.stdout.splitlines()[-1], "suite: passed: Ran 4 tests in 0.1s (Python 3.14)")
         self.assertNotIn("not run here", r.stdout)
 
+    def test_a_name_that_only_starts_with_scripts_is_not_under_scripts(self):
+        for name in ("scriptsX/a.py", "scripts", '"scripts\\351/a.py"'):  # the last: git's quoting of scripts\xe9/
+            with self.subTest(name=name):
+                r = self.main(Fake(diff=self.changed(name)), "--step", "mech", "--step", "suite")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.splitlines()[-1], "suite: passed: Ran 4 tests in 0.1s (Python 3.14)")
+
     def test_the_line_leaves_a_failed_partial_runs_exit_1(self):
         fake = Fake(diff=self.changed("scripts/x.py"), suite=(1, "", "boom\n"))
         r = self.main(fake, "--step", "mech", "--step", "suite")
