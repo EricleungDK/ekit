@@ -274,6 +274,42 @@ class ToolShells(Case):
     refused = ToolLaunchers.refused
 
 
+# review G3: names that start like a launcher or a shell but are other programs: the deny list matches whole names only
+NOT_LAUNCHERS = ("perf-lint", "rr-facts", "make-facts", "tini-check", "ash-facts", "sh-lint", "bash-language-server",
+                 "dash-facts", "cmake", "shellcheck", "shfmt")
+
+
+class DenyListWholeNames(unittest.TestCase):
+    setUp = ParserLaunchers.setUp
+
+    def test_the_parser_rule_lets_them_load(self):
+        text = parser_toml()
+        line = next(ln for ln in text.splitlines() if ln.startswith("command = "))
+        for word in NOT_LAUNCHERS:
+            with self.subTest(word):
+                path = os.path.join(self.tmp, "p.toml")
+                with open(path, "w") as f:
+                    f.write(text.replace(line, f'command = "{word} --stub=none"'))
+                self.assertEqual(adapter_file.load(path).parser["command"][0], word)
+                r = r2(self.repo, self.base, self.head, adapter=path)
+                self.assertNotEqual(r.returncode, 2, r.stderr)
+
+
+class ToolDenyListWholeNames(Case):
+    def test_the_tool_rule_refuses_them_as_unlisted_not_as_launchers(self):
+        self.pr()
+        for word in NOT_LAUNCHERS:
+            with self.subTest(word):
+                path = self.adapter(tool_toml(word))
+                r, _ = self.cli("plan", path)
+                self.assertEqual(r.stderr.strip(), f"mech-review: adapter file {path}: " + UNLISTED.format(word=word))
+        with mock.patch.dict(adapter_file.TOOLS, {"x": ("|".join(map(re.escape, NOT_LAUNCHERS)), ".*")}):
+            for word in NOT_LAUNCHERS:  # listed, they load: no deny list stops them
+                with self.subTest(listed=word):
+                    r, _ = self.cli("plan", self.adapter(tool_toml(word)))
+                    self.assertEqual(r.returncode, 0, r.stderr)
+
+
 def _per_program(cls, names=None):
     for prog in names or LAUNCHERS:
         name = "test_" + prog.replace("-", "_").replace(".", "_") + "_is_refused"
