@@ -230,6 +230,13 @@ class ToolAllowlistAtRun(Case):
                     self.assertEqual(got, f"{prog} --version: {line}")
                 else:  # the listed one is asked (the stub, in the probe's minimal environment, answers what it can)
                     self.assertTrue(got.startswith(f"{prog} --version: ") and "not probed" not in got, got)
+        # review F8: a bare name found on PATH is held by where its link leads, not by the name alone
+        self.on_path("stryker", self.program("bin2/tsc"))
+        with mock.patch.dict(os.environ, self.env):
+            r = _kit.run_cli(["r0", "--repo", self.repo, "--base", self.head, "--head", self.head, "--stack", "ts",
+                              "--adapter", ts, "--fingerprint", "r3", "--mutants-cmd", "stryker"])
+        self.assertEqual(json.loads(r.stdout)["probes"],
+                         ["stryker --version: not probed (not a mutation tool the engine lists)"], r.stderr)
 
 
 def _per_program(cls):
