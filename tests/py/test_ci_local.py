@@ -199,7 +199,7 @@ class Inputs(Tmp):
         fake = Fake()
         self.main(fake)
         (argv, _), = fake.step("scenarios")
-        self.assertEqual(argv, [sys.executable, "-I", RUNNER, "--repo", self.tmp, "run"])
+        self.assertEqual(argv, [sys.executable, "-I", RUNNER, "--repo", self.tmp, "run", "--by", "ci-local scenarios step"])
 
     def test_the_default_repo_and_base_are_this_checkout_and_origin_main(self):
         a = ci.parse([])

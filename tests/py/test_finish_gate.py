@@ -774,7 +774,7 @@ class TestVerifierProcess(unittest.TestCase):
                 self.assertEqual(fg.verifier(repo, "s1"), (1, "`true`: no run recorded"))
                 self.assertEqual(fg.verifier(repo, "s2"), (4, "no verify command was declared for this session"))
                 subprocess.run([sys.executable, "-I", tv, "--repo", repo, "run", "--", "true"], capture_output=True, check=True)
-                self.assertEqual(fg.verifier(repo, "s1"), (0, ""))
+                self.assertEqual(fg.verifier(repo, "s1"), (0, "`true`: passed on these files"))
 
 
 class TestReport(unittest.TestCase):

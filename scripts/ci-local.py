@@ -18,7 +18,8 @@ scenarios:
   r3     scripts/r3-local.py with the same inputs, --mutation-budget 30 and --max-mutants 160: a fail entry or an
          unconfirmed survivor fails the step.
   scenarios  every .ekit/scenarios scenario (scenarios.py run, the one beside this file; #115), as the tests
-         workflow's scenarios job runs it (#116): a FAIL fails the step, naming each; one this machine cannot run
+         workflow's scenarios job runs it (#116), named as `--by ci-local scenarios step`: a pass is recorded
+         for the tree, and the Stop gate's scenarios check reads it with no second run (#141). A FAIL fails the step, naming each; one this machine cannot run
          is not run here, naming it and what is missing: the runner's NOT-RUN (no shell for its run file), or a
          scenario that exits non-zero with its own one fail message on stderr, `ASSERT FAILED: unrunnable here: <what>`
          (lib.sh: fail "unrunnable here: ..."), as its last stderr line and its only ASSERT FAILED line. A timeout or a
@@ -59,6 +60,7 @@ CI_PYTHON = "3.14"
 UV = ["uv", "run", "--no-project", "--python", CI_PYTHON]
 LEFT_BEHIND = ("uv.lock", ".venv")  # what a uv run with a project writes into the repo
 SUITE = ["bash", "tests/run.sh"]  # the tests workflow's suite job (.github/workflows/tests.yml)
+BY = "ci-local scenarios step"  # who the runner's recorded pass names: the Stop gate reuses it for the tree (#141)
 RAN = re.compile(r"\bRan \d+ tests?\b.*")
 
 PASSED, FAILED, NOT_RUN = "passed", "failed", "not run here"
@@ -204,7 +206,7 @@ def _missing_tool(transcript):
 
 
 def scenarios(run, a):
-    rc, out, err = run([sys.executable, "-I", RUNNER, "--repo", a.repo, "run"])
+    rc, out, err = run([sys.executable, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY])
     _show(out, err)
     verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
     if not verdict:  # no scenarios, or the runner stopped before its verdict
