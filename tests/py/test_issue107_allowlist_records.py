@@ -240,6 +240,26 @@ class Boundaries(_Prefixes):
         shutil.rmtree(os.path.dirname(rec))
         self.assertIn("is not a RECORD", self.why("pip", prefix, prog))
 
+    def test_at_most_4_records_are_read_per_check(self):  # review G5: the cost of a check is bounded
+        prefix, rec, prog = self.prefix("pip")
+        site = os.path.dirname(os.path.dirname(rec))
+        for v in ("1", "1.0", "1.0.0.0"):  # each equals 1.0.0: with the fixture's, 4 records; only the last lists it
+            os.makedirs(os.path.join(site, f"facts-{v}.dist-info"))
+            open(os.path.join(site, f"facts-{v}.dist-info", "RECORD"), "w").close()
+        self.assertIsNone(self.why("pip", prefix, prog))
+        os.makedirs(os.path.join(site, "facts-1.0.0.0.0.dist-info"))
+        open(os.path.join(site, "facts-1.0.0.0.0.dist-info", "RECORD"), "w").close()
+        self.assertIn("5 install records of facts 1.0.0, more than 4 (an install writes one)",
+                      self.why("pip", prefix, prog))
+        prefix, rec, prog = self.prefix("gem")
+        with open(rec, "rb") as f:
+            body = f.read()
+        for plat in ("a", "b", "c", "d"):
+            with open(rec.replace(".gemspec", f"-{plat}.gemspec"), "wb") as f:
+                f.write(body)
+        self.assertIn("5 install records of facts 1.0.0, more than 4 (an install writes one)",
+                      self.why("gem", prefix, prog))
+
     def test_a_gemspec_backup_is_no_record(self):
         prefix, rec, prog = self.prefix("gem")
         os.rename(rec, rec + ".bak")

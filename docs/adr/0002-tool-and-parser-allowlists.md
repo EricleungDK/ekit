@@ -29,7 +29,7 @@ Limits, stated plainly:
 - go keeps no install record: its check is cmd/go's name for the one program `go install` builds.
 - npm on Windows writes `.cmd`/`.ps1` shims, not links: a shim is accepted by its name in the package's `bin`, its target not read.
 - Record forms the check does not read are refused, not guessed: an npm package's `directories.bin`, cargo's older `.crates.toml` without `.crates2.json`, a gemspec with no `s.executables = [...]` line.
-- The provenance check runs each time the parser runs (once per file R2 reads), with no cache: a verdict kept for the process would outlive a change to the install dir during the job. A real record reads in milliseconds; a record near the 16 MiB cap costs about a second per file, which only a hostile or broken install dir pays.
+- The provenance check runs each time the parser runs (once per file R2 reads), with no cache: a verdict kept for the process would outlive a change to the install dir during the job. A real record reads in milliseconds. A check reads at most 4 records (pip dist-infos or gem specs at the pinned version; an install writes one; more is refused unread), each at most 16 MiB: measured, a 16 MiB pip RECORD takes about 0.3 s and a 16 MiB package.json about 0.6 s, so a hostile or broken install dir costs at most a few seconds per file the parser reads.
 - R0's version probe of an adapter file's R3 tool (`probes()` marks it `"tool"`) is held to the tool list, so an unlisted `--mutants-cmd` is named `not probed`, never run with `--version`.
 
 Consequences: a new mutation tool needs an engine change (a `TOOLS` entry and a test), and an adopter asks for one in an ekit issue naming the tool and its report format. See #107.

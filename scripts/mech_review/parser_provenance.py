@@ -43,6 +43,7 @@ def _win():
 # a record opens read-only, never blocking (a FIFO swapped in after the check), never as a controlling terminal
 OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
 MAX_RECORD = 16 * 1024 * 1024  # bytes: a record past this is refused unread (numpy's RECORD is about 1 MiB)
+MAX_RECORDS = 4  # records read per check: an install writes one; more (many forms of one version) is refused unread
 MAX_DEPTH = 64  # nested arrays and objects in a JSON record (package.json, .crates2.json nest about 4 deep)
 
 
@@ -165,6 +166,10 @@ def _json(path):
         raise _Unread(f"{path} is not JSON ({e})") from None
 
 
+def _too_many(n, package, version):
+    return f"{n} install records of {package} {version}, more than {MAX_RECORDS} (an install writes one)"
+
+
 def _listdir(path):
     try:
         return sorted(os.listdir(path))
@@ -218,6 +223,8 @@ def _pip(prefix, package, version, program, name):
             return f"no install record at version {version} (the venv's site-packages holds {package} at " \
                    f"{', '.join(other)})"
         return f"no install record (no {package} dist-info with a RECORD in the venv's site-packages)"
+    if len(records) > MAX_RECORDS:
+        return _too_many(len(records), package, version)
     unread = []
     for rec in records:  # every record of the package: one that lists the program is enough; else the first unread
         site = os.path.dirname(os.path.dirname(rec))
@@ -293,6 +300,8 @@ def _gem(prefix, package, version, program, name):
     specs = [os.path.join(where, p) for p in _listdir(where) if own.fullmatch(p)] if os.path.lexists(where) else []
     if not specs:
         return f"no install record (no {package}-{version}.gemspec in {where})"
+    if len(specs) > MAX_RECORDS:
+        return _too_many(len(specs), package, version)
     other = []
     for spec in specs:
         text = _text(spec)
