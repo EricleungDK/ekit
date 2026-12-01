@@ -163,7 +163,7 @@ class Records(unittest.TestCase):
         self.assertIn("is not npm's link to the package's bin `./bin/facts.js`",
                       self.why("npm", "@ekit/facts", os.path.join(bin_dir, "facts")))
         self.assertIn("no install record", self.why("npm", "absent", os.path.join(bin_dir, "facts")))
-        with mock.patch.object(parser_provenance, "WIN", True):  # Windows: npm's .cmd shim, by its name
+        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):  # Windows: npm's .cmd shim, by its name
             shim = self.program("node_modules/.bin/facts.cmd")
             self.assertIsNone(self.why("npm", "@ekit/facts", shim))
 
@@ -238,7 +238,7 @@ class Records(unittest.TestCase):
                          WHY.format(name="gofmt", installer="go", package="example.com/x/cmd/facts", version="1.0.0",
                                     why="go install builds one program for it, `facts` (go keeps no install record: "
                                         "its name is the package path's)"))
-        with mock.patch.object(parser_provenance, "WIN", True):
+        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
             self.assertIsNone(self.why("go", "example.com/x/cmd/facts", self.program("bin/facts.exe")))
 
 
@@ -268,7 +268,7 @@ class Pinned(unittest.TestCase):
         os.makedirs(os.path.join(self.prefix, "specifications"))
         with open(os.path.join(self.prefix, "specifications", "rb-facts-1.0.0.gemspec"), "w") as f:
             f.write(gemspec("rb-facts", "1.0.0", '["rb-facts".freeze]'))
-        with mock.patch.object(parser_provenance, "WIN", True):
+        with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
             self.assertIsNone(self.why("gem", "rb-facts", prog))
         self.assertIn("lists no executable rb-facts.bat", self.why("gem", "rb-facts", prog))  # POSIX: another name
 
@@ -337,6 +337,38 @@ class Versions(unittest.TestCase):
                     self.assertIsNone(why)
                 else:
                     self.assertIn("lists no crate facts at version 1.0.0", why)
+
+
+class OneHostSeam(unittest.TestCase):
+    """review N8: the tool rule and the parser rule ask the same seam whether the host is Windows."""
+
+    def test_the_parser_rule_follows_adapter_file_windows_host(self):
+        self.assertFalse(hasattr(parser_provenance, "WIN"), "a second host seam")
+        with tempfile.TemporaryDirectory() as prefix:
+            prog = os.path.join(prefix, "bin", "facts.exe")
+            os.makedirs(os.path.dirname(prog))
+            open(prog, "w").close()
+            with mock.patch.object(adapter_file, "WINDOWS_HOST", True):
+                self.assertIsNone(parser_provenance.refused(prefix, "go", "example.com/facts", "1.0.0", prog))
+            with mock.patch.object(adapter_file, "WINDOWS_HOST", False):
+                self.assertIn("builds one program for it, `facts`",
+                              parser_provenance.refused(prefix, "go", "example.com/facts", "1.0.0", prog))
+
+    def test_a_record_opens_with_no_controlling_terminal_and_without_blocking(self):
+        with tempfile.TemporaryDirectory() as prefix:
+            path = os.path.join(prefix, ".crates2.json")
+            with open(path, "w") as f:
+                f.write("{}")
+            flags = []
+            real = os.open
+
+            def spy(p, fl, *a, **k):
+                flags.append(fl)
+                return real(p, fl, *a, **k)
+
+            with mock.patch.object(parser_provenance.os, "open", spy):
+                parser_provenance.refused(prefix, "cargo", "facts", "1.0.0", os.path.join(prefix, "bin", "facts"))
+            self.assertTrue(flags and all(f & os.O_NOCTTY and f & os.O_NONBLOCK for f in flags), flags)
 
 
 class EveryInstaller(unittest.TestCase):

@@ -28,10 +28,18 @@ import os
 import re
 import stat
 
-WIN = os.name == "nt"  # npm writes shims, not links, on Windows; a seam the tests set
+
+
+def _win():
+    """the host is Windows (npm writes shims there, not links; programs end in `.exe`): adapter_file.WINDOWS_HOST, the
+    one seam the tool rule asks too (review N8). Imported here: adapter_file imports parser_cmd, which imports this."""
+    from . import adapter_file
+    return adapter_file.WINDOWS_HOST
 SHIM = re.compile(r"\.(?:exe|cmd|bat|ps1)$", re.I)  # Windows' forms of a program a package installs
 
 
+# a record opens read-only, never blocking (a FIFO swapped in after the check), never as a controlling terminal
+OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
 MAX_RECORD = 16 * 1024 * 1024  # bytes: a record past this is refused unread (numpy's RECORD is about 1 MiB)
 MAX_DEPTH = 64  # nested arrays and objects in a JSON record (package.json, .crates2.json nest about 4 deep)
 
@@ -101,7 +109,7 @@ def _read(path):
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
             raise _Unread(f"{path} is not a regular file")
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        fd = os.open(path, OPEN_FLAGS)
     except FileNotFoundError as e:
         raise (_Missing if not os.path.lexists(path) else _Unread)(f"{path}: {e.strerror or e}") from None
     except OSError as e:
@@ -235,14 +243,14 @@ def _npm(prefix, package, version, program, name):
         bins = {package.rpartition("/")[2]: bins}
     if not isinstance(bins, dict):
         bins = {}
-    key = SHIM.sub("", name) if WIN else name
+    key = SHIM.sub("", name) if _win() else name
     target = bins.get(key)
     if not isinstance(target, str):
         return f"its package.json names no such bin ({', '.join(sorted(map(str, bins))) or 'none'})"
     real = os.path.realpath(os.path.join(pkg, target))
     if not _under(real, os.path.realpath(pkg)):  # review F3: `../../bin/sh` or `/bin/sh` is no program of the package
         return f"its package.json bin `{target}` lies outside the package ({real})"
-    if WIN and not os.path.islink(program):
+    if _win() and not os.path.islink(program):
         return None  # npm's shim on Windows: a file that runs the bin, by its name
     if not os.path.islink(program) or not _same(os.path.realpath(program), real):
         return f"{program} is not npm's link to the package's bin `{target}`"
@@ -292,7 +300,7 @@ def _gem(prefix, package, version, program, name):
             continue
         m = EXECUTABLES.search(text)
         names = [q.group(1) for q in QUOTED.finditer(m.group(1))] if m else []
-        if (SHIM.sub("", name) if WIN else name) in names:
+        if (SHIM.sub("", name) if _win() else name) in names:
             return None
     if len(other) == len(specs):
         return f"no install record of gem {package} {version} ({'; '.join(other)})"
@@ -308,7 +316,7 @@ def go_name(package):
 
 
 def _go(prefix, package, version, program, name):
-    want = go_name(package) + (".exe" if WIN else "")
+    want = go_name(package) + (".exe" if _win() else "")
     if name == want:
         return None
     return f"go install builds one program for it, `{want}` (go keeps no install record: its name is the package path's)"
