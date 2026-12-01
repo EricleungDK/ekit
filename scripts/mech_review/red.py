@@ -16,6 +16,7 @@ import tempfile
 
 from .gitio import Die, blob, changes, git
 from .globs import any_glob
+from .parser_cmd import ParserError
 from .report import entry
 
 TEST_RUNS = 5  # R4: each new or changed test, this many times at head
@@ -134,12 +135,12 @@ def touched(rv):
         if ch.new is None or adapter.classify(ch.new, test_globs) is None or not adapter.holds_tests(ch.new, test_globs):
             continue
         text_after = blob(repo, b, ch.new)
-        if adapter.parse_error(text_after):
+        if _at(adapter, ch.new).parse_error(text_after):
             continue  # reported by unparseable(): its tests cannot be named
         after = _at(adapter, ch.new).test_bodies(text_after)
         text_before = blob(repo, a, ch.old) if ch.old else None
         before = (_at(adapter, ch.old).test_bodies(text_before)
-                  if text_before is not None and not adapter.parse_error(text_before) else {})
+                  if text_before is not None and not _at(adapter, ch.old).parse_error(text_before) else {})
         for name, (line, body) in sorted(after.items(), key=lambda kv: kv[1][0]):
             if name not in before or before[name][1] != body:
                 out.append((ch.new, name, line))
@@ -159,13 +160,26 @@ def unparseable(rv):
     for ch in changes(repo, a, b):
         if ch.new is None or adapter.classify(ch.new, test_globs) is None:
             continue
-        err = adapter.parse_error(blob(repo, b, ch.new))
+        err = _at(adapter, ch.new).parse_error(blob(repo, b, ch.new))
         if err:
             out.append(entry("R4", ch.new, err[0], f"unparseable:{ch.new}", "agent-fixable", "fail",
                              f"file does not parse: {err[1]} (line {err[0]})",
                              "fix the syntax error: the tests in this file cannot run",
                              "a check that did not run"))
     return out
+
+
+def parser_failed(err):
+    """(R1 or R4 check, entries) when the adapter's parser failed (#108): the check is n/a, naming the parser and why
+    (its exit code, or the install step that failed), with one `CI` entry of class `env` (the engine keeps one for R1
+    and R4), never a usage exit. R2 makes the same failure its own `adapter-fix` entry."""
+    return check("n/a", f"the adapter's parser failed (env): {err}"), [entry(
+        "CI", "", 0, "parser-run", "env", "fail",
+        f"the adapter's parser failed, so R1 and R4 cannot name the changed tests: {err}",
+        "read the parser's message: a failed install step or a runner fault is fixed on the runner, then the job is "
+        "rerun; a parser that fails on the file is fixed (its command or its pinned install step) in the adapter file, "
+        "in a PR of its own",
+        "falling back to patterns, or passing R1 and R4, when the parser fails")]
 
 
 def run_named(runner, adapter, cmd, cwd, path, name):
@@ -268,7 +282,10 @@ def r1(rv, head_branch, agent_prefix, cmd, runner):
     if not prod_changes(rv):
         return check("skipped", "no production file changed"), []
     forbidden = "a production change no test catches"
-    tests = touched(rv)
+    try:
+        tests = touched(rv)
+    except ParserError as e:
+        return parser_failed(e)
     if not tests:
         # test-path files of another language (a python PTY smoke in a rust crate): R1 runs only this stack's tests and
         # cannot prove them red. A fail the agent can fix alone, with the route in the hint; not "no new test"
@@ -348,8 +365,11 @@ NOT_RUN_HINT = ("find why the runner gave it no result: not collected (its file 
 def r4(rv, cmd, runner):
     """R4 determinism: each new or changed test runs TEST_RUNS times at head; any failing run is a fail. Returns (check, entries)."""
     repo, mb, head, adapter, test_globs, project_dir = rv
-    tests = touched(rv)
-    entries = unparseable(rv)
+    try:
+        tests = touched(rv)
+        entries = unparseable(rv)
+    except ParserError as e:
+        return parser_failed(e)
     if not tests:
         if entries:
             return check("fail", "a changed file does not parse"), entries

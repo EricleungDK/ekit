@@ -129,10 +129,13 @@ sweep (`sweep --paths G [--repo .] [--head H] [--test-paths G] [--record-in F] [
   the mutants no run has tested yet, riskiest first; prints {status, note, head, verdicts, unconfirmed, issues, by_risk,
   record, summary}. Exit 0 a result, 1 nothing tested (n/a or fail), 2 usage or git (`sweep --help`).
 
-parser-install (`parser-install --base B --stack S [--repo .] [--project-dir D] [--home DIR]`): the workflow's install
-  step for a parser-backed adapter file (#27): the install argvs of the [parser] the base's adapter file for the stack
-  declares (the file r2 reads; never the head's), as JSON {stack, adapter, steps, program}; steps [] for a built-in or a
-  file without [parser]. Git only, runs nothing. Exit 0, 2 usage, git error or a base adapter file that does not read.
+parser-install (`parser-install --base B --stack S [--repo .] [--project-dir D] [--home DIR] [--run]`): the workflow's
+  install step for a parser-backed adapter file (#27): the install argvs of the [parser] the base's adapter file for the
+  stack declares (the file r2 reads; never the head's), as JSON {stack, adapter, steps, program}; steps [] for a
+  built-in or a file without [parser]. Git only, runs nothing. Exit 0, 2 usage, git error or a base adapter file that
+  does not read. --run (#108) also runs the steps (argv, no shell) and records how they went beside the prefix, so a
+  failed step is named where the parser is reported missing; adds `failed` (null or {step, argv, status, output});
+  exit 1 when a step failed or left no program.
 
 envelope: ekit (plugin version), base, head (full SHAs), checks, entries, summary.
 

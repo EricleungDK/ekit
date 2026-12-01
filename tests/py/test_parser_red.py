@@ -1,6 +1,8 @@
-"""R1 and R4 through a parser-backed adapter file (#27) whose parser is not installed: `red` and `all` stop with a
-usage-level error (exit 2) that names the parser, never a traceback, so the workflow's red-first step goes red and says
-why. (R2 makes the same failure one CI entry; the run side names the changed tests from the parser's facts.)"""
+"""R1 and R4 through a parser-backed adapter file (#27) whose parser is not installed: `red` and `all` give R1 and R4
+n/a with a note naming the parser, and one blocking `CI` entry of class `env` (#108: no longer a usage-level exit 2),
+never a traceback, so the workflow's red-first step goes red and says why. (R2 makes the same failure its own CI
+entry; the run side names the changed tests from the parser's facts.)"""
+import json
 import os
 import tempfile
 
@@ -27,11 +29,16 @@ class RedWithoutTheParser(Fixture):
     def check_stops(self, check, base, head, *extra):
         r = _kit.run_cli([check, "--repo", self.repo, "--base", base, "--head", head, "--stack", "mini",
                           "--test-paths", "tests/**", "--head-branch", "claude/x", *extra])
-        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
-        self.assertTrue(r.stderr.startswith("mech-review: the adapter's parser failed: parser `mini-facts` on "),
-                        r.stderr)
-        self.assertIn("not installed by the declared package (pip mini-facts 1.0.0", r.stderr)
-        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual((r.returncode, r.stderr), (1, ""))
+        env = json.loads(r.stdout)
+        for c in ("R1", "R4"):
+            self.assertEqual(env["checks"][c]["status"], "n/a")
+            self.assertTrue(env["checks"][c]["note"].startswith("the adapter's parser failed (env): parser `mini-facts` "
+                                                                "on "), env["checks"][c])
+            self.assertIn("not installed by the declared package (pip mini-facts 1.0.0", env["checks"][c]["note"])
+        ci = [e for e in env["entries"] if e["check"] == "CI" and e["class"] == "env"]
+        self.assertEqual(len(ci), 1, env["entries"])
+        self.assertIn("not installed by the declared package (pip mini-facts 1.0.0", ci[0]["problem"])
 
     def test_red_and_all_on_the_repos_file_stop_naming_the_parser(self):
         base, head = self.pr({".ekit/adapters/mini.toml": self.text})

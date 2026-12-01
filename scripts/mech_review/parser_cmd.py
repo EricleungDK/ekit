@@ -23,8 +23,10 @@ ParserError: R2 turns it into one blocking CI entry. Nothing falls back to patte
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 
 FORMAT = 1
@@ -46,8 +48,7 @@ SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 INSTALLERS = {
     "pip": (r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?",
             r"\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?",
-            lambda p, v, d: [["python3", "-m", "venv", d], [f"{d}/bin/python", "-m", "pip", "install", f"{p}=={v}"]],
-            "bin", lambda d: {}),
+            lambda p, v, d: _pip_steps(p, v, d), "bin", lambda d: {}),
     "npm": (r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*", SEMVER,
             lambda p, v, d: [["npm", "install", "--no-save", "--prefix", d, f"{p}@{v}"]],
             "node_modules/.bin", lambda d: {}),
@@ -62,6 +63,17 @@ INSTALLERS = {
            "bin", lambda d: {}),
 }
 HOME_VAR = "EKIT_PARSER_HOME"  # the dir the prefixes sit under: set by the workflow (#17) and the tests, never a PR
+WIN = os.name == "nt"  # the install layouts differ on Windows (#108); a seam the tests set, as shells.WIN
+WIN_BIN = {"pip": "Scripts"}  # where a Windows venv puts its programs, in place of bin
+WIN_EXE = ("pip", "cargo", "go")  # installers whose programs are `<name>.exe` on Windows (a console script, a binary)
+
+
+def _pip_steps(p, v, d):
+    """pip's install steps: a venv in the prefix, then pip in it. On Windows the venv's Python is Scripts/python.exe,
+    and the venv is made by the Python that runs the engine: `python3` is no name every Windows Python has."""
+    if WIN:
+        return [[sys.executable, "-m", "venv", d], [f"{d}/Scripts/python.exe", "-m", "pip", "install", f"{p}=={v}"]]
+    return [["python3", "-m", "venv", d], [f"{d}/bin/python", "-m", "pip", "install", f"{p}=={v}"]]
 
 
 def home():
@@ -82,7 +94,13 @@ def install_steps(parser, at):
 
 def program_path(parser, at):
     """where the parser program (the command's first word) is after install_steps: the only place it is run from."""
-    return "/".join([prefix(parser, at), INSTALLERS[parser["installer"]][3], parser["command"][0]])
+    installer, name = parser["installer"], parser["command"][0]
+    where = INSTALLERS[installer][3]
+    if WIN:
+        where = WIN_BIN.get(installer, where)
+        if installer in WIN_EXE and not name.lower().endswith(".exe"):
+            name += ".exe"
+    return "/".join([prefix(parser, at), where, name])
 
 
 def run_env(parser, at):
@@ -90,13 +108,69 @@ def run_env(parser, at):
     return INSTALLERS[parser["installer"]][4](prefix(parser, at))
 
 
+def record_path(parser, at):
+    """where `parser-install --run` records how the install steps went (#108): beside the prefix, never in it."""
+    return prefix(parser, at) + ".install.json"
+
+
+def record(parser, at):
+    """the install record ({"steps", "failed"}), or None when there is none or it does not read."""
+    try:
+        with open(record_path(parser, at), encoding="utf-8") as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
 def installed(parser, at):
-    """the parser's argv with its program resolved in its prefix; ParserError when the package did not install it."""
+    """the parser's argv with its program resolved in its prefix; ParserError when the package did not install it,
+    naming the install step that failed when the record (`parser-install --run`) says one did (#108)."""
     program = program_path(parser, at)
     if not (os.path.isfile(program) and os.access(program, os.X_OK)):
-        raise ParserError(f"not installed by the declared package ({parser['installer']} {parser['package']} "
-                          f"{parser['version']}: no program at {program})")
+        raise ParserError(_not_installed(parser, at, program))
     return [program] + list(parser["command"][1:])
+
+
+def _not_installed(parser, at, program):
+    """why the program is not there: the install step that failed, as the record says, else what the record shows."""
+    what = f"not installed by the declared package ({parser['installer']} {parser['package']} {parser['version']}"
+    rec = record(parser, at)
+    if rec is None:  # the steps ran without `parser-install --run`, or not at all: their log is the job's
+        return f"{what}: no program at {program}; no install record: the install step's log says why)"
+    failed = rec.get("failed")
+    if not isinstance(failed, dict):
+        return f"{what}: the install steps ran, no program at {program})"
+    status, out = failed.get("status"), failed.get("output")
+    return (f"{what}): install step {failed.get('step')} of {len(rec.get('steps') or [])} failed "
+            f"({'exit ' if isinstance(status, int) else ''}{status}): `{shlex.join(failed.get('argv') or [])}`"
+            + (f": {out}" if out else ""))
+
+
+def install(parser, at, log):
+    """run the install steps in order, as argv (never a shell), each in a fresh empty dir (not a checkout, whose files
+    `python -m pip` would import), and record how they went (record_path): {"steps", "failed": null or {step (from 1),
+    argv, status (the exit code, or `cannot run: <why>`), output (its last 400 characters)}}. Stops at the first step
+    that fails. Each step's output goes to log. Returns the record."""
+    steps = install_steps(parser, at)
+    failed = None
+    os.makedirs(os.path.dirname(record_path(parser, at)), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ekit-parser-install-") as cwd:
+        for i, argv in enumerate(steps, 1):
+            print(f"install: {shlex.join(argv)}", file=log, flush=True)
+            try:
+                r = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                status, out = r.returncode, r.stdout.decode("utf-8", "replace")
+            except OSError as e:
+                status, out = f"cannot run: {e.strerror or e}", ""
+            log.write(out)
+            if status != 0:
+                failed = {"step": i, "argv": argv, "status": status, "output": out.strip()[-400:]}
+                break
+    rec = {"steps": steps, "failed": failed}
+    with open(record_path(parser, at), "w", encoding="utf-8") as f:
+        json.dump(rec, f)
+    return rec
 
 
 class ParserError(Exception):
@@ -116,14 +190,14 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
         work = os.path.join(tmp, "cwd")
         os.mkdir(work)
         env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": work, "TMPDIR": work, "LANG": "C.UTF-8",
-               "LC_ALL": "C.UTF-8", **(extra_env or {})}
+               "LC_ALL": "C.UTF-8", **(_win_env(work) if WIN else {}), **(extra_env or {})}
         with open(os.path.join(tmp, "stdin"), "w+b") as fin, open(os.path.join(tmp, "stdout"), "w+b") as fout, \
                 open(os.path.join(tmp, "stderr"), "w+b") as ferr:
             fin.write(text.encode("utf-8", "surrogateescape"))
             fin.seek(0)
             try:
-                proc = subprocess.Popen(list(argv) + [path], stdin=fin, stdout=fout, stderr=ferr, cwd=work, env=env,
-                                        start_new_session=True)
+                proc = subprocess.Popen(list(argv) + [as_path(path)], stdin=fin, stdout=fout, stderr=ferr, cwd=work,
+                                        env=env, start_new_session=True)
             except (OSError, ValueError) as e:
                 raise ParserError(f"cannot run `{argv[0]}`: {getattr(e, 'strerror', None) or e}") from None
             try:
@@ -142,6 +216,19 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
             fout.seek(0)
             out = fout.read()
     return check(out, text)
+
+
+def _win_env(work):
+    """what a program needs to start on Windows beside the minimal environment (#108): SYSTEMROOT (a Python started
+    without it cannot seed its hash), and TEMP and TMP, Windows' names for the temp dir (the empty cwd, as TMPDIR)."""
+    root = os.environ.get("SYSTEMROOT")
+    return {**({"SYSTEMROOT": root} if root else {}), "TEMP": work, "TMP": work}
+
+
+def as_path(path):
+    """the path as the parser's last argument (#108): one that starts with `-` gets `./` before it, so no option
+    parser reads it as an option; any other is passed as it is."""
+    return "./" + path if path.startswith("-") else path
 
 
 def _inside(p, roots):

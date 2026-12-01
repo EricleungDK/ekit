@@ -1,0 +1,329 @@
+"""#108: a parser-backed adapter file (#27) works on every target OS, and says why when it cannot.
+
+B3: a file whose name starts with `-` reaches the parser as a path, never as an option. B4: a parser that exits
+non-zero gives R1 and R4 one `CI` entry of class `env` naming the parser and its exit code, never exit 2. B5:
+`parser-install --run` runs the install steps and records how they went beside the prefix; a step that failed is
+named (its argv and exit code) in the R1/R4 note, not a bare "not installed". The install runs for real (pip, offline:
+no index, a local wheel dir), as the workflow's step runs it. B1 on Windows: the venv layout there, faked
+(parser_cmd.WIN). B2: the R0 runtime half on a Windows target OS (r0_runtime.host_os faked) with a project dir below
+the root reads a runner's listing with Windows paths as the repo's paths.
+Through cli.main in this process, on the fixture repos of test_parser_cli (R2), test_adapter_run (R1 and R4) and
+test_r0_runtime (R0), the parser being the stub tests/fixtures/parser/mini_facts.py, installed where the core looks
+for it ($EKIT_PARSER_HOME) or by the real install step."""
+import json
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+import _kit
+from scripts.mech_review import parser_cmd, r0_runtime
+from test_adapter_cli import BASE, MINI, Repo, r2
+from test_adapter_run import MINI_FRESH, MINI_RUN, MINI_STUB, MINI_TEST, Fixture
+from test_parser_cli import HOME_VAR, STUB, install_stub, parser_home, parser_toml
+from test_parser_install import toml
+from test_r0_runtime import HOST, MINIRUN, MINIRUN_FX, SRC, TESTS, Case
+
+R1_R4 = "R1 and R4 cannot name the changed tests"
+
+
+class PathLikeAnOption(unittest.TestCase):
+    """B3: `-x.mini` is a path the parser gets, not an option it reads."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.repo = Repo(os.path.join(tmp.name, "repo"))
+        self.base = self.repo.commit({"tests/calc.mini": BASE, "src/calc.mini": "fn add(a, b) { a + b }\n"}, "base")
+        parser_home(self)
+
+    def test_a_file_named_like_an_option_reaches_the_parser_as_a_path(self):
+        record = os.path.join(self.tmp, "record.jsonl")
+        adapter = os.path.join(self.tmp, "parser.toml")
+        with open(adapter, "w") as f:
+            f.write(parser_toml("--record " + shlex.quote(record)))
+        head = self.repo.commit({"-x.mini": "# lint-off unused\nfn x() { 1 }\n"}, "head")
+        r = r2(self.repo, self.base, head, adapter=adapter)
+        self.assertEqual([e["problem"] for e in json.loads(r.stdout)["entries"]],
+                         ["`lint-off unused` added without a reason"], r.stderr)
+        with open(record) as f:
+            argvs = [json.loads(ln)["argv"] for ln in f]
+        self.assertEqual(argvs, [["--record", record, "./-x.mini"]])
+
+
+class RedThroughTheParser(Fixture):
+    """R1 and R4 name the changed tests from the parser's facts: the parser installed, the runner the mini stub."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.environ["MECH_TEST_STUB"], "w") as f:
+            f.write(MINI_STUB)
+        parser_home(self)
+
+    def red(self, opts="", check="red"):
+        """(exit code, checks, entries) of `check` on a PR that adds `Calc / fresh` (red on the base, green at head)."""
+        adapter = os.path.join(self.tmp, "parser.toml")
+        with open(adapter, "w") as f:
+            f.write(parser_toml(opts) + MINI_RUN)
+        base = self.commit({"src/calc.mini": "fn add(a, b) { a + b }\n", "tests/calc.mini": MINI_TEST})
+        head = self.commit({"tests/calc.mini": MINI_FRESH, "tests/outcomes": "fresh fail pass\n",
+                            "src/calc.mini": "fn add(a, b) { a + b } # fixed\n"})
+        r = super().red(base, head, adapter=adapter, stack="mini", check=check)
+        self.assertEqual(r.stderr, "")
+        env = json.loads(r.stdout)
+        return r.returncode, env["checks"], env["entries"]
+
+    def test_a_parser_that_runs_names_the_changed_tests(self):
+        rc, checks, entries = self.red()
+        self.assertEqual((rc, entries, checks["R1"]["status"], checks["R4"]["status"]), (0, [], "pass", "pass"))
+
+    def test_each_file_reaches_the_parser_at_its_own_path(self):
+        """R1 and R4 bind the parser to each file's path, its parse check too: never the unbound `input.mini`."""
+        record = os.path.join(self.tmp, "record.jsonl")
+        rc, _, _ = self.red("--record " + shlex.quote(record))
+        self.assertEqual(rc, 0)
+        with open(record) as f:
+            self.assertEqual(sorted({json.loads(ln)["argv"][-1] for ln in f}), ["src/calc.mini", "tests/calc.mini"])
+
+    def test_a_parser_that_exits_non_zero_is_one_ci_env_entry_naming_it_and_its_exit_code(self):
+        why = "parser `mini-facts` on src/calc.mini: exited with status 3"
+        for check in ("red", "all"):
+            with self.subTest(check=check):
+                rc, checks, entries = self.red("--exit 3", check=check)
+                self.assertEqual(rc, 1)
+                self.assertEqual({c: checks[c] for c in ("R1", "R4")},
+                                 {c: {"status": "n/a", "note": f"the adapter's parser failed (env): {why}"}
+                                  for c in ("R1", "R4")})
+                ci = [e for e in entries if e["check"] == "CI" and e["class"] == "env"]
+                self.assertEqual([(e["severity"], e["problem"]) for e in ci],
+                                 [("fail", f"the adapter's parser failed, so {R1_R4}: {why}")])
+
+
+def wheel(at):
+    """a wheel of `mini-facts` 1.0.0 in the dir at, written by hand (no build tool, no network): its console script
+    `mini-facts` runs the stub parser. pip makes the script as each OS needs it (bin/mini-facts; Scripts\\mini-facts.exe)."""
+    files = {
+        "mini_facts_pkg/__init__.py": f"import runpy, sys\n\n\ndef main():\n    sys.argv = [{STUB!r}] + sys.argv[1:]\n"
+                                      f"    runpy.run_path({STUB!r}, run_name='__main__')\n",
+        "mini_facts-1.0.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: mini-facts\nVersion: 1.0.0\n",
+        "mini_facts-1.0.0.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: ekit-tests\nRoot-Is-Purelib: true\n"
+                                            "Tag: py3-none-any\n",
+        "mini_facts-1.0.0.dist-info/entry_points.txt": "[console_scripts]\nmini-facts = mini_facts_pkg:main\n",
+    }
+    files["mini_facts-1.0.0.dist-info/RECORD"] = "".join(f"{p},,\n" for p in files) + \
+        "mini_facts-1.0.0.dist-info/RECORD,,\n"
+    with zipfile.ZipFile(os.path.join(at, "mini_facts-1.0.0-py3-none-any.whl"), "w") as z:
+        for p, text in files.items():
+            z.writestr(p, text)
+
+
+class InstallStep(Fixture):
+    """B5: `parser-install --run` on a repo whose base declares the parser; then `red` on the same machine."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.environ["MECH_TEST_STUB"], "w") as f:
+            f.write(MINI_STUB)
+        self.home = parser_home(self)
+        self.wheels = os.path.join(self.tmp, "wheels")  # pip's only source: no index, nothing fetched
+        os.makedirs(self.wheels)
+        env = mock.patch.dict(os.environ, {"PIP_NO_INDEX": "1", "PIP_FIND_LINKS": self.wheels,
+                                           "PIP_CONFIG_FILE": os.devnull, "PIP_DISABLE_PIP_VERSION_CHECK": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        old = os.environ.pop(HOME_VAR)  # load only: the program is the install step's to put there
+        self.text = parser_toml() + MINI_RUN
+        os.environ[HOME_VAR] = old
+        self.base = self.commit({".ekit/adapters/mini.toml": self.text, "src/calc.mini": "fn add(a, b) { a + b }\n",
+                                 "tests/calc.mini": MINI_TEST})
+        self.head = self.commit({"tests/calc.mini": MINI_FRESH, "tests/outcomes": "fresh fail pass\n",
+                                 "src/calc.mini": "fn add(a, b) { a + b } # fixed\n"})
+
+    def install(self, base=None):
+        r = _kit.run_cli(["parser-install", "--repo", self.repo, "--base", base or self.base, "--stack", "mini",
+                          "--run"])
+        self.log = r.stderr
+        return r.returncode, json.loads(r.stdout)
+
+    def note(self):
+        """R1's note, after checking R4 has the same one and they give one CI env entry."""
+        rc, checks, entries = self.red()
+        self.assertEqual((rc, [(e["check"], e["class"]) for e in entries]), (1, [("CI", "env")]))
+        self.assertEqual((checks["R1"]["status"], checks["R4"]), ("n/a", checks["R1"]))
+        return checks["R1"]["note"]
+
+    def red(self):
+        r = super().red(self.base, self.head, adapter=None, stack="mini")
+        self.assertEqual(r.stderr, "")
+        env = json.loads(r.stdout)
+        return r.returncode, env["checks"], env["entries"]
+
+    def test_a_failed_install_step_is_named_in_the_r1_and_r4_note(self):
+        rc, got = self.install()
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        step = [f"{prefix}/bin/python", "-m", "pip", "install", "mini-facts==1.0.0"]
+        self.assertEqual((rc, got["steps"][1], got["failed"]["step"], got["failed"]["argv"], got["failed"]["status"]),
+                         (1, step, 2, step, 1))
+        self.assertIn(f"install: {shlex.join(step)}\n", self.log)  # each step and its output, for the job's log
+        rc, checks, entries = self.red()
+        want = (f"the adapter's parser failed (env): parser `mini-facts` on src/calc.mini: not installed by the declared "
+                f"package (pip mini-facts 1.0.0): install step 2 of 2 failed (exit 1): `{shlex.join(step)}`: ")
+        for c in ("R1", "R4"):
+            self.assertEqual(checks[c]["status"], "n/a")
+            self.assertTrue(checks[c]["note"].startswith(want), checks[c]["note"])
+            self.assertIn("mini-facts==1.0.0", checks[c]["note"][len(want):])  # pip's own last words: what it lacked
+        self.assertEqual((rc, [(e["check"], e["class"]) for e in entries]), (1, [("CI", "env")]))
+
+    def test_with_no_install_record_the_note_says_only_where_no_program_is(self):
+        program = f"{self.home}/pip/mini-facts/1.0.0/bin/mini-facts"
+        self.assertTrue(self.note().endswith(
+            f"src/calc.mini: not installed by the declared package (pip mini-facts 1.0.0: no program at {program}; no "
+            "install record: the install step's log says why)"))
+
+    def test_steps_that_ran_and_left_no_program_say_so(self):
+        wheel(self.wheels)  # installs `mini-facts`; the file names another program
+        self.git("checkout", "-q", "--detach", self.base)
+        base = self.commit({".ekit/adapters/mini.toml": self.text.replace('command = "mini-facts ',
+                                                                          'command = "other-facts ')})
+        rc, got = self.install(base)
+        self.assertEqual((rc, got["failed"]), (1, None))
+        self.base = base
+        program = f"{self.home}/pip/mini-facts/1.0.0/bin/other-facts"
+        self.assertTrue(self.note().endswith(f"(pip mini-facts 1.0.0: the install steps ran, no program at {program})"))
+
+    def test_a_step_that_cannot_start_is_named_with_why(self):
+        tools = os.path.join(self.tmp, "only-git")  # git reads the base; no python3 to make the venv with
+        os.makedirs(tools)
+        os.symlink(shutil.which("git"), os.path.join(tools, "git"))
+        with mock.patch.dict(os.environ, {"PATH": tools}):
+            rc, got = self.install()
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        self.assertEqual((rc, got["failed"]), (1, {"step": 1, "argv": ["python3", "-m", "venv", prefix],
+                                                   "status": "cannot run: No such file or directory", "output": ""}))
+        note = self.note()
+        self.assertTrue(note.endswith(f"(pip mini-facts 1.0.0): install step 1 of 2 failed (cannot run: No such file "
+                                      f"or directory): `python3 -m venv {prefix}`"), note)
+
+    def test_a_stack_with_no_parser_installs_nothing(self):
+        with open(MINI) as f:
+            base = self.commit({".ekit/adapters/mini.toml": f.read()})
+        self.assertEqual(self.install(base), (0, {"stack": "mini", "adapter": ".ekit/adapters/mini.toml", "steps": [],
+                                                  "program": None, "failed": None}))
+
+    def test_a_pip_declared_parser_installs_and_r1_and_r4_find_it(self):
+        """B1, for real on the OS this runs on: the steps parser-install prints install the package where the core runs
+        its program from (on Windows: Scripts/mini-facts.exe in the venv)."""
+        wheel(self.wheels)
+        rc, got = self.install()
+        self.assertEqual((rc, got["failed"]), (0, None))
+        self.assertTrue(os.path.isfile(got["program"]), got["program"])
+        rc, checks, entries = self.red()
+        self.assertEqual((rc, entries, checks["R1"]["status"], checks["R4"]["status"]), (0, [], "pass", "pass"))
+
+
+class WindowsLayout(RedThroughTheParser):
+    """B1 on a Windows runner, faked here (parser_cmd.WIN, as test_shells fakes shells.WIN): a venv there has
+    Scripts\\python.exe and its console scripts are `<name>.exe`, and Windows has no `python3` by that name to rely
+    on, so the venv is made by the Python that runs the engine. The real run is the Windows job's (the report)."""
+
+    def setUp(self):
+        super().setUp()
+        win = mock.patch.object(parser_cmd, "WIN", True)
+        win.start()
+        self.addCleanup(win.stop)
+
+    def test_parser_install_prints_the_windows_venv_layout(self):
+        repo = Repo(os.path.join(self.tmp, "plain"))
+        base = repo.commit({".ekit/adapters/mini.toml": parser_toml(), "tests/calc.mini": BASE}, "base")
+        r = _kit.run_cli(["parser-install", "--repo", repo.path, "--base", base, "--stack", "mini"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        prefix = f"{os.environ[HOME_VAR]}/pip/mini-facts/1.0.0"
+        self.assertEqual(json.loads(r.stdout), {
+            "stack": "mini", "adapter": ".ekit/adapters/mini.toml",
+            "steps": [[sys.executable, "-m", "venv", prefix],
+                      [f"{prefix}/Scripts/python.exe", "-m", "pip", "install", "mini-facts==1.0.0"]],
+            "program": f"{prefix}/Scripts/mini-facts.exe"})
+
+    def test_a_binary_installer_runs_name_exe_on_windows_and_a_name_given_with_exe_keeps_it(self):
+        repo = Repo(os.path.join(self.tmp, "plain"))
+        prefix = f"{os.environ[HOME_VAR]}/cargo/mini-facts/1.0.0"
+        for command, program in (("mini-facts --x=1", "mini-facts.exe"), ("Mini-Facts.EXE --x=1", "Mini-Facts.EXE")):
+            with self.subTest(command=command):
+                base = repo.commit({".ekit/adapters/mini.toml": toml(installer="cargo", command=command)}, command)
+                r = _kit.run_cli(["parser-install", "--repo", repo.path, "--base", base, "--stack", "mini"])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(json.loads(r.stdout)["program"], f"{prefix}/bin/{program}")
+
+    def test_r1_and_r4_find_the_program_where_pip_puts_it_on_windows(self):
+        self.assertTrue(install_stub().startswith("--stub="))  # where program_path says: Scripts/mini-facts.exe
+        rc, checks, entries = self.red()
+        self.assertEqual((rc, entries, checks["R1"]["status"], checks["R4"]["status"]), (0, [], "pass", "pass"))
+
+    def test_the_parser_gets_what_python_needs_to_start_on_windows(self):
+        record = os.path.join(self.tmp, "record.jsonl")
+        with mock.patch.dict(os.environ, {"SYSTEMROOT": r"C:\Windows"}):
+            rc, _, _ = self.red("--record " + shlex.quote(record))
+        self.assertEqual(rc, 0)
+        with open(record) as f:
+            env = json.loads(f.readline())["env"]
+        self.assertEqual(env["SYSTEMROOT"], r"C:\Windows")  # a Python started without it cannot seed its hash
+        self.assertEqual((env["TEMP"], env["TMP"]), (env["HOME"], env["HOME"]))  # Windows' temp dir variables
+
+
+
+# the runner on Windows: the stub's output, its listing's `/` turned into `\`
+WINDOWS_LISTING = r'''
+import subprocess, sys
+r = subprocess.run([sys.executable, {stub!r}] + sys.argv[1:], capture_output=True, text=True)
+sys.stdout.write(r.stdout.replace("/", "\\") if sys.argv[1:2] == ["list"] else r.stdout)
+sys.stderr.write(r.stderr)
+sys.exit(r.returncode)
+'''
+
+
+class WindowsProjectDir(Case):
+    def setUp(self):
+        super().setUp()
+        wrapper = os.path.join(self.tmp, "windows_runner.py")
+        with open(wrapper, "w") as f:
+            f.write(WINDOWS_LISTING.format(stub=os.environ["MECH_TEST_STUB"]))
+        env = mock.patch.dict(os.environ, {"MECH_TEST_STUB": wrapper})
+        env.start()
+        self.addCleanup(env.stop)
+        self.base = self.commit({"sub/mini.json": "{}\n", "sub/src/calc.mini": SRC, "sub/tests/calc.mini": TESTS})
+        with open(MINIRUN) as f:
+            self.windows = self.adapter(f.read().replace(f'target-os = "{HOST}"', 'target-os = "windows"'))
+
+    def red(self, adapter=None, rc=0):
+        r = _kit.run_cli(["red", "--repo", self.repo, "--base", self.base, "--head", self.base, "--stack", "minirun",
+                          "--adapter", adapter or self.windows, "--fixtures", MINIRUN_FX, "--test-paths",
+                          "sub/tests/**", "--project-dir", "sub", "--r0", self.cache])
+        self.assertEqual(r.returncode, rc, r.stderr + r.stdout)
+        return json.loads(r.stdout)["checks"]["R0"]
+
+    def test_the_run_part_reads_a_windows_listing_under_a_project_dir(self):
+        with mock.patch.object(r0_runtime, "host_os", lambda: "windows"):
+            c = self.red()
+        self.assertEqual((c["status"], c["part"], c["ran"]), ("pass", "run", True), c["note"])
+        self.assertEqual(c["census"], {"repo": {"found": 2, "listed": 2, "misses": []},
+                                       "fixtures": {"found": 3, "listed": 3, "misses": []}})
+
+    def test_elsewhere_a_backslash_is_part_of_a_name_not_a_separator(self):
+        """a guard: on Linux and macOS `tests\\calc.mini` is one file name, so the same listing finds nothing."""
+        with open(MINIRUN) as f:
+            linux = self.adapter(f.read().replace(f'target-os = "{HOST}"', 'target-os = "linux"'), "linux.toml")
+        with mock.patch.object(r0_runtime, "host_os", lambda: "linux"):
+            c = self.red(linux, rc=1)
+        self.assertEqual(c["census"]["repo"], {"found": 0, "listed": 2, "misses": [
+            "sub/tests\\calc.mini :: adds", "sub/tests\\calc.mini :: sums"]})
+
+
+del Case  # imported for subclassing: not run again from this module
+
+if __name__ == "__main__":
+    unittest.main()

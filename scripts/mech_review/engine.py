@@ -209,7 +209,7 @@ def _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, ag
         raw += more
     if "R4" in want:
         checks["R4"], more = red.r4(rv, cmd, run_test)
-        raw += more
+        raw += [e for e in more if e not in raw]  # a failed parser (#108): R1's and R4's CI entry, kept once
     if which == "all":
         checks["R3"] = {"status": "skipped", "note": "not run by all: R3 runs only in the mutants subcommand (CI job mutants)"}
     r3 = []
