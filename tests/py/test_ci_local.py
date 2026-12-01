@@ -793,6 +793,13 @@ class LeftOut(Tmp):
                                                     "the change could not be read (git exit 128), so it may be under "
                                                     "scripts/: verification debt)")
 
+    def test_a_diff_that_git_exits_1_on_could_not_be_read(self):
+        r = self.main(Fake(diff=(1, "", "error: could not access 'x'\n")), "--step", "mech", "--step", "suite")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "not run here for this base: r3, scenarios (left out by --step; "
+                                                    "the change could not be read (error: could not access 'x'), so it "
+                                                    "may be under scripts/: verification debt)")
+
     def test_mech_alone_names_suite_r3_and_scenarios_in_ci_order(self):
         r = self.main(Fake(diff=self.changed("scripts/x.py")), "--step", "mech")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
