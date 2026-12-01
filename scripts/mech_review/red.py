@@ -169,12 +169,15 @@ def unparseable(rv):
     return out
 
 
+PARSER_RUN = "parser-run"  # the key of R1's and R4's one CI entry for a failed parser (the engine keeps the first)
+
+
 def parser_failed(err):
     """(R1 or R4 check, entries) when the adapter's parser failed (#108): the check is n/a, naming the parser and why
     (its exit code, or the install step that failed), with one `CI` entry of class `env` (the engine keeps one for R1
     and R4), never a usage exit. R2 makes the same failure its own `adapter-fix` entry."""
     return check("n/a", f"the adapter's parser failed (env): {err}"), [entry(
-        "CI", "", 0, "parser-run", "env", "fail",
+        "CI", "", 0, PARSER_RUN, "env", "fail",
         f"the adapter's parser failed, so R1 and R4 cannot name the changed tests: {err}",
         "read the parser's message: a failed install step or a runner fault is fixed on the runner, then the job is "
         "rerun; a parser that fails on the file is fixed (its command or its pinned install step) in the adapter file, "

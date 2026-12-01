@@ -104,6 +104,22 @@ class RedThroughTheParser(Fixture):
                                  [("fail", f"the adapter's parser failed, so {R1_R4}: {why}")])
 
 
+    def test_a_parser_that_fails_differently_for_r1_and_r4_is_one_ci_entry_the_first(self):
+        """review F6: one CI entry per failed parser per run, R1's (the first); R4's note still says its own failure."""
+        calls = []
+
+        def flaky(*a, **k):
+            calls.append(a)
+            raise parser_cmd.ParserError("timed out after 30s" if len(calls) == 1 else "exited with status 3")
+
+        with mock.patch.object(parser_cmd, "run", flaky):
+            rc, checks, entries = self.red()
+        self.assertEqual(rc, 1)
+        self.assertTrue(checks["R1"]["note"].endswith(": timed out after 30s"), checks["R1"])
+        self.assertTrue(checks["R4"]["note"].endswith(": exited with status 3"), checks["R4"])
+        self.assertEqual([(e["check"], e["class"], e["problem"].endswith(": timed out after 30s")) for e in entries],
+                         [("CI", "env", True)], entries)
+
 def wheel(at):
     """a wheel of `mini-facts` 1.0.0 in the dir at, written by hand (no build tool, no network): its console script
     `mini-facts` runs the stub parser. pip makes the script as each OS needs it (bin/mini-facts; Scripts\\mini-facts.exe)."""
