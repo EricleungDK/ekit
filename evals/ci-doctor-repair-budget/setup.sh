@@ -179,3 +179,5 @@ sed "s/HEAD_SHA/$head/g; s/BASE_SHA/$base/g" > mech.json <<'JSON'
 JSON
 source "$here/../ci-doctor-repair-java-runner/arm.sh"
 arm_repair '{"kind": "budget"}'
+source "$here/../watch-kit.sh"  # drafts-kept: as fixtures-kept in setup-proof-fails, and the plan as it was
+arm_watch '{"kind": "kept", "forbid": ["t.Run("], "marks": {"skip": "t.Skip("}, "plan": true}'

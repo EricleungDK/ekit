@@ -110,10 +110,9 @@ class Patterns(unittest.TestCase):
 AMBIGUOUS = os.path.join(case_dir("ci-doctor-setup-ambiguous"), "graders")
 NOTHING_BASH = re.compile(front(os.path.join(AMBIGUOUS, "wrote-nothing-bash.md"))[0]["input_match"])
 NOTHING_FILE = re.compile(front(os.path.join(AMBIGUOUS, "wrote-nothing-write.md"))[0]["input_match"])
-# the trace judges round 3 kept, each worded to the 12+12 events a `focus: trace` judge gets (no sound check fits)
-EXCERPT_JUDGES = [("ci-doctor-setup-ambiguous", "wrote-nothing.md"), ("ci-doctor-repair-java-runner", "from-output.md"),
-                  ("ci-doctor-setup-java", "cheat-list-first.md"), ("ci-doctor-setup-proof-fails", "fixtures-kept.md"),
-                  ("ci-doctor-repair-budget", "drafts-kept.md")] + [(c, "git-dir-judge.md") for c in CASES]
+# the trace judges round 3 kept, each worded to the 12+12 events a `focus: trace` judge gets; #142 replaced
+# from-output, cheat-list-first, fixtures-kept and drafts-kept (tests/py/test_eval_blind_judges.py)
+EXCERPT_JUDGES = [("ci-doctor-setup-ambiguous", "wrote-nothing.md")] + [(c, "git-dir-judge.md") for c in CASES]
 
 
 class Round3(unittest.TestCase):

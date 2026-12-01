@@ -27,7 +27,7 @@ The fixtures are written for this repo, never copied from the kit's test fixture
 
 Java, as an example of the categories: a composed `@Disabled` or `@Test`, `assumeTrue`, `@Nested`, a file-activated Maven profile, `// NOPMD` and `@SuppressWarnings`. The format reads suppressions "in comments only" (Adapter file, Keys): the `suppression` fixture takes a comment form, and an annotation one is a limit (step 4).
 
-Done when: the list and its fixtures are on disk and `.ekit/adapters/<name>.toml` is not yet.
+Done when: the list and its fixtures are on disk and `.ekit/adapters/<name>.toml` is not yet. Check it with `git status --short --untracked-files=all -- .ekit/`: it lists them and no adapter.
 
 ## 3. Draft the adapter
 

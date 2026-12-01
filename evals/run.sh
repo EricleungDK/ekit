@@ -1,5 +1,7 @@
 #!/bin/bash
-# Run the skill evals: evals/run.sh [claude plugin eval options], e.g. evals/run.sh --case 'triage-*' -j 4
+# Run the skill evals: evals/run.sh [claude plugin eval options], e.g. evals/run.sh --case 'triage-*' -j 4 --trust-plugin
+# The harness limits behind each step below (one --case glob per run, /tmp, git hooks, what each arm reads, trace
+# judges, trust, cost) are in evals/README.md.
 # macOS: /usr/bin/git is a shim that asks xcrun for the real binary, and xcrun cannot write its cache inside the eval
 # sandbox ("Failed to locate 'git'"). The real git's directory goes first on PATH, so no case needs the shim.
 # Linux: the harness makes each run's scaffold under os.tmpdir()/claude-eval-*, and its Bash sandbox denies writes under
