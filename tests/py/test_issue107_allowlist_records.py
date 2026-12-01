@@ -155,6 +155,20 @@ class HostileRecords(unittest.TestCase):
         with mock.patch.dict(parser_provenance.CHECKS, {"pip": mock.Mock(side_effect=RuntimeError("boom"))}):
             self.assertIn("its install record does not read (RuntimeError: boom)", self.why("pip", prefix, prog))
 
+    def test_a_refusal_is_one_bounded_line(self):  # review N4: hostile names and content never shape the log
+        prefix, rec, prog = self.prefix("npm")
+        with open(rec, "w") as f:
+            json.dump({"bin": {f"k{i}" + "\n@everyone " * 1000: "x.js" for i in range(100)}}, f)
+        prefix2, _, prog2 = self.prefix("pip")
+        site = os.path.join(prefix2, "lib", "python3", "site-packages")
+        shutil.rmtree(os.path.join(site, "facts-1.0.0.dist-info"))
+        os.makedirs(os.path.join(site, "facts-1.0.0\n::error::pwned\u2028x.dist-info"))
+        for why in (self.why("npm", prefix, prog), self.why("pip", prefix2, prog2)):
+            with self.subTest(why[:60]):
+                self.assertLessEqual(len(why), 1000)
+                self.assertFalse(any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" for c in why), why)
+        self.assertIn("\\n@everyone", self.why("npm", prefix, prog))  # made visible, not dropped
+
 
 class HostileThroughR2(unittest.TestCase):
     """the same through cli.main: one CI entry, no traceback, the parser never runs."""

@@ -44,9 +44,31 @@ class _Missing(_Unread):
     """no record at all where the installer keeps it."""
 
 
+MAX_WHY = 1000  # characters of a refusal: one line, whatever the hostile names and records hold (review N4)
+ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _line(text):
+    """text as one bounded line: each control character (C0, DEL, C1, U+2028, U+2029) shown as an escape, never kept,
+    and at most MAX_WHY characters, so a name or record never starts a line (a workflow command) or floods a log."""
+    def show(c):
+        if c in ESCAPES:
+            return ESCAPES[c]
+        return f"\\u{ord(c):04x}" if ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" else c
+
+    out = "".join(show(c) for c in text[:MAX_WHY * 8])
+    return out if len(out) <= MAX_WHY else out[:MAX_WHY - 1] + "\u2026"
+
+
 def refused(prefix, installer, package, version, program):
     """None when program (a path in the install dir prefix) is one the declared package installed, as installer's record
-    says; else why not, naming the program, the package and the record read. Never raises."""
+    says; else why not, naming the program, the package and the record read: one line of at most MAX_WHY characters.
+    Never raises."""
+    why = _refused(prefix, installer, package, version, program)
+    return None if why is None else _line(why)
+
+
+def _refused(prefix, installer, package, version, program):
     name = os.path.basename(program)
     from . import adapter_file  # here: adapter_file imports parser_cmd, which imports this module
     real = os.path.realpath(program)
