@@ -1,0 +1,186 @@
+"""#107 review F1, F2: the parser's install dir is hostile input (a PR's code can write the parser home before the engine
+reads it), so no record read leaves parser_provenance.refused with an exception: a record that is a directory, a FIFO
+(never blocks), a link to /dev/zero (never read past the cap), a link loop, unreadable, not UTF-8, binary, nested past
+the cap or over the size cap is a named refusal, for each installer's record (pip RECORD, npm package.json, cargo
+.crates2.json, gem specification). Through cli.main (R2's one CI entry, no traceback) and at the module's interface."""
+import json
+import os
+import shlex
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import _kit  # noqa: F401 - the import puts the repo root on sys.path
+from scripts.mech_review import adapter_file, parser_cmd, parser_provenance
+from test_adapter_cli import BASE, Repo, r2
+from test_parser_cli import parser_home, parser_toml
+
+# where each installer keeps the record of package `facts` 1.0.0 in its install dir, and a valid one naming bin `facts`
+RECORDS = {
+    "pip": ("lib/python3/site-packages/facts-1.0.0.dist-info/RECORD", b"../../../bin/facts,,\n"),
+    "npm": ("node_modules/facts/package.json", b'{"bin": {"facts": "bin/facts.js"}}'),
+    "cargo": (".crates2.json", b'{"installs": {"facts 1.0.0 (registry+x)": {"bins": ["facts"]}}}'),
+    "gem": ("specifications/facts-1.0.0.gemspec", b'Gem::Specification.new do |s|\n  s.executables = ["facts"]\nend\n'),
+}
+PROGRAM = {"pip": "bin/facts", "npm": "node_modules/.bin/facts", "cargo": "bin/facts", "gem": "bin/facts"}
+
+
+class HostileRecords(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def prefix(self, installer):
+        """an install dir with the valid record and the program (npm: its bin, and .bin's link to it)."""
+        prefix = tempfile.mkdtemp(dir=self.tmp)
+        rel, body = RECORDS[installer]
+        os.makedirs(os.path.dirname(os.path.join(prefix, rel)), exist_ok=True)
+        with open(os.path.join(prefix, rel), "wb") as f:
+            f.write(body)
+        prog = os.path.join(prefix, PROGRAM[installer])
+        os.makedirs(os.path.dirname(prog), exist_ok=True)
+        if installer == "npm":
+            os.makedirs(os.path.join(prefix, "node_modules", "facts", "bin"))
+            open(os.path.join(prefix, "node_modules", "facts", "bin", "facts.js"), "w").close()
+            os.symlink("../facts/bin/facts.js", prog)
+        else:
+            with open(prog, "w") as f:
+                f.write("#!/bin/sh\n")
+        return prefix, os.path.join(prefix, rel), prog
+
+    def why(self, installer, prefix, prog):
+        return parser_provenance.refused(prefix, installer, "facts", "1.0.0", prog)
+
+    def test_the_valid_records_pass(self):
+        for installer in RECORDS:
+            with self.subTest(installer):
+                prefix, _, prog = self.prefix(installer)
+                self.assertIsNone(self.why(installer, prefix, prog))
+
+    def hostile(self):
+        """(kind, make(record path)) for each hostile shape of a record file."""
+        def directory(p):
+            os.remove(p)
+            os.mkdir(p)
+
+        def fifo(p):
+            os.remove(p)
+            os.mkfifo(p)
+
+        def zero(p):
+            os.remove(p)
+            os.symlink("/dev/zero", p)
+
+        def loop(p):
+            os.remove(p)
+            os.symlink(os.path.basename(p), p)
+
+        def binary(p):
+            with open(p, "wb") as f:
+                f.write(b"\x00\xff\xfe\x80" * 64)
+
+        def huge(p):
+            with open(p, "wb") as f:
+                f.truncate(parser_provenance.MAX_RECORD + 1)
+
+        def deep(p):
+            with open(p, "w") as f:
+                f.write("[" * 200000 + "]" * 200000)
+
+        return [("a directory", directory), ("a FIFO", fifo), ("a link to /dev/zero", zero), ("a link loop", loop),
+                ("binary", binary), ("over the size cap", huge), ("nested 200000 deep", deep)]
+
+    def test_a_hostile_record_is_a_named_refusal(self):
+        for installer in RECORDS:
+            for kind, make in self.hostile():
+                with self.subTest(installer=installer, kind=kind):
+                    prefix, rec, prog = self.prefix(installer)
+                    make(rec)
+                    why = self.why(installer, prefix, prog)
+                    self.assertIsInstance(why, str)
+                    self.assertTrue(why.startswith("`facts` is not a program the declared package installed "
+                                                   f"({installer} facts 1.0.0): "), why)
+
+    def test_an_unreadable_record_or_dir_is_a_named_refusal(self):
+        for installer in RECORDS:
+            with self.subTest(installer):
+                prefix, rec, prog = self.prefix(installer)
+                real = os.open
+
+                def denied(path, *a, **k):
+                    if os.path.realpath(path) == os.path.realpath(rec):
+                        raise PermissionError(13, "Permission denied", path)
+                    return real(path, *a, **k)
+
+                with mock.patch.object(parser_provenance.os, "open", denied):
+                    why = self.why(installer, prefix, prog)
+                self.assertIn("Permission denied", why)
+        prefix, _, prog = self.prefix("pip")
+        with mock.patch.object(parser_provenance.os, "listdir", side_effect=PermissionError(13, "Permission denied")):
+            self.assertIn("Permission denied", self.why("pip", prefix, prog))
+
+    def test_a_site_packages_that_is_a_file_is_a_named_refusal(self):
+        prefix, _, prog = self.prefix("pip")
+        site = os.path.join(prefix, "lib", "python3", "site-packages")
+        shutil.rmtree(site)
+        open(site, "w").close()
+        self.assertIn("site-packages", self.why("pip", prefix, prog))
+
+    def test_record_text_that_is_not_utf8_is_named(self):
+        for installer in RECORDS:
+            with self.subTest(installer):
+                prefix, rec, prog = self.prefix(installer)
+                with open(rec, "ab") as f:
+                    f.write(b"\xc3\x28")
+                self.assertIn("not UTF-8", self.why(installer, prefix, prog))
+
+    def test_deep_json_is_refused_by_the_reader_not_the_interpreter(self):
+        for installer in ("npm", "cargo"):
+            with self.subTest(installer):
+                prefix, rec, prog = self.prefix(installer)
+                with open(rec, "w") as f:
+                    f.write('{"a": ' * 100 + "1" + "}" * 100)
+                self.assertIn("nested more than", self.why(installer, prefix, prog))
+
+
+class HostileThroughR2(unittest.TestCase):
+    """the same through cli.main: one CI entry, no traceback, the parser never runs."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.repo = Repo(os.path.join(tmp.name, "repo"))
+        self.base = self.repo.commit({"tests/calc.mini": BASE}, "base")
+        self.head = self.repo.commit({"tests/calc.mini": BASE.replace("assertEquals(3,", "assertEquals(4,")}, "head")
+        self.home = parser_home(self)
+        self.ran = os.path.join(self.tmp, "ran.jsonl")
+        self.path = os.path.join(self.tmp, "p.toml")
+        with open(self.path, "w") as f:
+            f.write(parser_toml("--record " + shlex.quote(self.ran)))
+        self.prefix = parser_cmd.prefix(adapter_file.load(self.path).parser, self.home)
+
+    def test_a_site_packages_file_or_a_record_fifo_is_one_ci_entry(self):
+        site = os.path.join(self.prefix, "lib", "python3", "site-packages")
+        rec = os.path.join(site, "mini_facts-1.0.0.dist-info", "RECORD")
+        for kind in ("fifo", "file"):
+            with self.subTest(kind):
+                if kind == "fifo":
+                    os.remove(rec)
+                    os.mkfifo(rec)
+                else:
+                    shutil.rmtree(site)
+                    open(site, "w").close()
+                r = r2(self.repo, self.base, self.head, adapter=self.path)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                ents = json.loads(r.stdout)["entries"]
+                self.assertEqual([(e["check"], e["class"]) for e in ents], [("CI", "adapter-fix")])
+                self.assertIn("`mini-facts` is not a program the declared package installed (pip mini-facts 1.0.0)",
+                              ents[0]["problem"])
+                self.assertFalse(os.path.exists(self.ran), "the parser ran")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,27 +15,116 @@ What each installer records (the install dir is parser_cmd.prefix: one per insta
   go     no install record: `go install <path>@<version>` builds the one main package it names, never a dependency's,
          into `$GOBIN`, named by cmd/go's rule (the path's last element; the one before it when that is a major
          version `v2`, `v3`, ...; `.exe` on Windows). The program must have that name.
-The records are read as data, never run. Both `bin/` and Windows' `Scripts/` layouts: a path is compared as the
+The records are read as data, never run, and as hostile input (#107 review: PR code can write the parser home before the
+engine reads it): only a regular file is read (links followed; a FIFO, a device, a dir, a link loop is named, never
+opened or read), at most MAX_RECORD bytes, as UTF-8, its JSON nested at most MAX_DEPTH deep, so no read raises out of
+refused(): each failure is a named refusal. Both `bin/` and Windows' `Scripts/` layouts: a path is compared as the
 platform compares it (os.path.normcase)."""
 import csv
 import glob
+import io
 import json
 import os
 import re
+import stat
 
 WIN = os.name == "nt"  # npm writes shims, not links, on Windows; a seam the tests set
 SHIM = re.compile(r"\.(?:exe|cmd|bat|ps1)$", re.I)  # Windows' forms of a program a package installs
 
 
+MAX_RECORD = 16 * 1024 * 1024  # bytes: a record past this is refused unread (numpy's RECORD is about 1 MiB)
+MAX_DEPTH = 64  # nested arrays and objects in a JSON record (package.json, .crates2.json nest about 4 deep)
+
+
+class _Unread(Exception):
+    """a record that does not read: the message names the file and why."""
+
+
+class _Missing(_Unread):
+    """no record at all where the installer keeps it."""
+
+
 def refused(prefix, installer, package, version, program):
     """None when program (a path in the install dir prefix) is one the declared package installed, as installer's record
-    says; else why not, naming the program, the package and the record read."""
+    says; else why not, naming the program, the package and the record read. Never raises."""
     name = os.path.basename(program)
-    why = CHECKS[installer](prefix, package, program, name)
+    try:
+        why = CHECKS[installer](prefix, package, program, name)
+    except _Missing as e:
+        why = f"no install record ({e})"
+    except _Unread as e:
+        why = f"its install record does not read ({e})"
+    except Exception as e:  # noqa: BLE001 - the install dir is hostile input: any failure is a refusal, named
+        why = f"its install record does not read ({type(e).__name__}: {str(e)[:200]})"
     if why is None:
         return None
     return (f"`{name}` is not a program the declared package installed ({installer} {package} {version}): {why}; the "
             f"parser is a program of the package itself, never a dependency's or the environment's")
+
+
+def _read(path):
+    """the bytes of the regular file at path (links followed), at most MAX_RECORD; _Unread otherwise. A FIFO or a device
+    is never opened (and the open does not block, should one appear between the check and the open)."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise _Unread(f"{path} is not a regular file")
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError as e:
+        raise (_Missing if not os.path.lexists(path) else _Unread)(f"{path}: {e.strerror or e}") from None
+    except OSError as e:
+        raise _Unread(f"{path}: {e.strerror or e}") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise _Unread(f"{path} is not a regular file")
+        if st.st_size > MAX_RECORD:
+            raise _Unread(f"{path} is over {MAX_RECORD} bytes")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(MAX_RECORD + 1)
+    except OSError as e:
+        raise _Unread(f"{path}: {e.strerror or e}") from None
+    finally:
+        os.close(fd)
+    if len(data) > MAX_RECORD:
+        raise _Unread(f"{path} is over {MAX_RECORD} bytes")
+    return data
+
+
+def _text(path):
+    try:
+        return _read(path).decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise _Unread(f"{path} is not UTF-8 ({e.reason} at byte {e.start})") from None
+
+
+def _json(path):
+    """the JSON value of the file at path: nested at most MAX_DEPTH deep, counted here, never by the interpreter."""
+    text = _text(path)
+    depth = deepest = 0
+    in_str = escaped = False
+    for ch in text:
+        if in_str:
+            escaped, in_str = (False, True) if escaped else (ch == "\\", ch != '"')
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+            if deepest > MAX_DEPTH:
+                raise _Unread(f"{path} is nested more than {MAX_DEPTH} deep")
+        elif ch in "]}":
+            depth -= 1
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise _Unread(f"{path} is not JSON ({e})") from None
+
+
+def _listdir(path):
+    try:
+        return sorted(os.listdir(path))
+    except OSError as e:
+        raise _Unread(f"{path}: {e.strerror or e}") from None
 
 
 def _same(a, b):
@@ -49,30 +138,32 @@ def _pip_key(name):
 def _pip(prefix, package, program, name):
     sites = glob.glob(os.path.join(glob.escape(prefix), "lib", "python*", "site-packages")) + \
         glob.glob(os.path.join(glob.escape(prefix), "Lib", "site-packages"))
-    infos = [os.path.join(s, d) for s in sites for d in sorted(os.listdir(s))
+    infos = [os.path.join(s, d) for s in sites for d in _listdir(s)
              if d.endswith(".dist-info") and _pip_key(d[:-len(".dist-info")].rpartition("-")[0]) == _pip_key(package)]
-    records = [os.path.join(d, "RECORD") for d in infos if os.path.isfile(os.path.join(d, "RECORD"))]
+    records = [os.path.join(d, "RECORD") for d in infos if os.path.lexists(os.path.join(d, "RECORD"))]
     if not records:
         return f"no install record (no {package} dist-info with a RECORD in the venv's site-packages)"
-    for rec in records:
+    unread = []
+    for rec in records:  # every record of the package: one that lists the program is enough; else the first unread
         site = os.path.dirname(os.path.dirname(rec))
         try:
-            with open(rec, encoding="utf-8", newline="") as f:
-                rows = list(csv.reader(f))
-        except (OSError, UnicodeDecodeError, csv.Error) as e:
-            return f"its install record {rec} does not read ({e})"
+            rows = list(csv.reader(io.StringIO(_text(rec), newline="")))
+        except csv.Error as e:
+            unread.append(f"{rec} is not a RECORD ({e})")
+            continue
+        except _Unread as e:
+            unread.append(str(e))
+            continue
         if any(row and _same(os.path.join(site, row[0]), program) for row in rows):
             return None
+    if unread:
+        return f"its install record does not read ({unread[0]})"
     return f"its install record ({', '.join(records)}) does not list {program}"
 
 
 def _npm(prefix, package, program, name):
     pkg = os.path.join(prefix, "node_modules", *package.split("/"))
-    try:
-        with open(os.path.join(pkg, "package.json"), encoding="utf-8") as f:
-            meta = json.load(f)
-    except (OSError, ValueError) as e:
-        return f"no install record ({os.path.join(pkg, 'package.json')} does not read: {getattr(e, 'strerror', None) or e})"
+    meta = _json(os.path.join(pkg, "package.json"))
     bins = meta.get("bin") if isinstance(meta, dict) else None
     if isinstance(bins, str):
         bins = {package.rpartition("/")[2]: bins}
@@ -91,11 +182,8 @@ def _npm(prefix, package, program, name):
 
 def _cargo(prefix, package, program, name):
     path = os.path.join(prefix, ".crates2.json")
-    try:
-        with open(path, encoding="utf-8") as f:
-            installs = json.load(f).get("installs")
-    except (OSError, ValueError, AttributeError) as e:
-        return f"no install record ({path} does not read: {getattr(e, 'strerror', None) or e})"
+    got = _json(path)
+    installs = got.get("installs") if isinstance(got, dict) else None
     if not isinstance(installs, dict):
         return f"no install record ({path} has no installs)"
     mine = [v for k, v in installs.items() if isinstance(k, str) and k.split(" ", 1)[0] == package]
@@ -116,11 +204,7 @@ def _gem(prefix, package, program, name):
     if not specs:
         return f"no install record (no {package}-<version>.gemspec in {os.path.join(prefix, 'specifications')})"
     for spec in specs:
-        try:
-            with open(spec, encoding="utf-8") as f:
-                m = EXECUTABLES.search(f.read())
-        except (OSError, UnicodeDecodeError) as e:
-            return f"its install record {spec} does not read ({e})"
+        m = EXECUTABLES.search(_text(spec))
         names = [q.group(1) for q in QUOTED.finditer(m.group(1))] if m else []
         if (SHIM.sub("", name) if WIN else name) in names:
             return None
