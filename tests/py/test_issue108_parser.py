@@ -214,6 +214,39 @@ class InstallStep(Fixture):
         rc, got = self.install(base)
         self.assertEqual((rc, got["failed"], got["program"]), (1, None, f"{prefix}/bin/other-facts"))
 
+    def fake_python3(self, body):
+        """a dir holding git and a `python3` that runs body (this Python): PATH for the install's first step."""
+        tools = os.path.join(self.tmp, "fake-tools")
+        os.makedirs(tools)
+        os.symlink(shutil.which("git"), os.path.join(tools, "git"))
+        with open(os.path.join(tools, "python3"), "w") as f:
+            f.write(f"#!{sys.executable}\nimport json, os, sys\n{body}")
+        os.chmod(os.path.join(tools, "python3"), 0o755)
+        return tools
+
+    def test_each_step_runs_in_a_fresh_empty_dir_its_output_logged_and_its_tail_kept(self):
+        """review F3 (M12, M13, M9): a step runs in an empty dir of its own, never the dir the engine runs in (a checkout,
+        whose files `python -m pip` would import); its output goes to the job's log; the record and the note keep its
+        last 400 characters, where the error is."""
+        seen = os.path.join(self.tmp, "seen.json")
+        tools = self.fake_python3(f"json.dump({{'cwd': os.getcwd(), 'files': os.listdir('.')}}, open({seen!r}, 'w'))\n"
+                                  "print('HEAD' + 'x' * 1000 + 'TAIL')\nsys.exit(4)\n")
+        here = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, here)
+        with mock.patch.dict(os.environ, {"PATH": tools}):
+            rc, got = self.install()
+        with open(seen) as f:
+            seen = json.load(f)
+        self.assertEqual(seen["files"], [])
+        self.assertNotEqual(os.path.realpath(seen["cwd"]), os.path.realpath(self.repo))
+        self.assertTrue(os.path.basename(seen["cwd"]).startswith("ekit-parser-install-"), seen["cwd"])
+        self.assertIn("HEAD" + "x" * 1000 + "TAIL\n", self.log)
+        tail = ("x" * 1000 + "TAIL")[-400:]
+        self.assertEqual((rc, got["failed"]["status"], got["failed"]["output"]), (1, 4, tail))
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        self.assertTrue(self.note().endswith(f"install step 1 of 2 failed (exit 4): `python3 -m venv {prefix}`: {tail}"))
+
     def test_a_step_that_cannot_start_is_named_with_why(self):
         tools = os.path.join(self.tmp, "only-git")  # git reads the base; no python3 to make the venv with
         os.makedirs(tools)
@@ -312,13 +345,15 @@ class WindowsLayout(RedThroughTheParser):
 
     def test_a_binary_installer_runs_name_exe_on_windows_and_a_name_given_with_exe_keeps_it(self):
         repo = Repo(os.path.join(self.tmp, "plain"))
-        prefix = f"{os.environ[HOME_VAR]}/cargo/mini-facts/1.0.0"
-        for command, program in (("mini-facts --x=1", "mini-facts.exe"), ("Mini-Facts.EXE --x=1", "Mini-Facts.EXE")):
-            with self.subTest(command=command):
-                base = repo.commit({".ekit/adapters/mini.toml": toml(installer="cargo", command=command)}, command)
-                r = _kit.run_cli(["parser-install", "--repo", repo.path, "--base", base, "--stack", "mini"])
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(json.loads(r.stdout)["program"], f"{prefix}/bin/{program}")
+        for installer, package in (("cargo", "mini-facts"), ("go", "example.com/mini/facts")):
+            prefix = f"{os.environ[HOME_VAR]}/{installer}/{package}/1.0.0"
+            for command, program in (("mini-facts --x=1", "mini-facts.exe"), ("Mini-Facts.EXE --x=1", "Mini-Facts.EXE")):
+                with self.subTest(installer=installer, command=command):
+                    base = repo.commit({".ekit/adapters/mini.toml": toml(installer=installer, package=package,
+                                                                         command=command)}, installer + command)
+                    r = _kit.run_cli(["parser-install", "--repo", repo.path, "--base", base, "--stack", "mini"])
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(json.loads(r.stdout)["program"], f"{prefix}/bin/{program}")
 
     def test_r1_and_r4_find_the_program_where_pip_puts_it_on_windows(self):
         self.assertTrue(install_stub().startswith("--stub="))  # where program_path says: Scripts/mini-facts.exe
@@ -376,12 +411,15 @@ class WindowsProjectDir(Case):
 
     def test_elsewhere_a_backslash_is_part_of_a_name_not_a_separator(self):
         """a guard: on Linux and macOS `tests\\calc.mini` is one file name, so the same listing finds nothing."""
-        with open(MINIRUN) as f:
-            linux = self.adapter(f.read().replace(f'target-os = "{HOST}"', 'target-os = "linux"'), "linux.toml")
-        with mock.patch.object(r0_runtime, "host_os", lambda: "linux"):
-            c = self.red(linux, rc=1)
-        self.assertEqual(c["census"]["repo"], {"found": 0, "listed": 2, "misses": [
-            "sub/tests\\calc.mini :: adds", "sub/tests\\calc.mini :: sums"]})
+        for host in ("linux", "macos"):
+            with self.subTest(host):
+                with open(MINIRUN) as f:
+                    other = self.adapter(f.read().replace(f'target-os = "{HOST}"', f'target-os = "{host}"'),
+                                         f"{host}.toml")
+                with mock.patch.object(r0_runtime, "host_os", lambda: host):
+                    c = self.red(other, rc=1)
+                self.assertEqual(c["census"]["repo"], {"found": 0, "listed": 2, "misses": [
+                    "sub/tests\\calc.mini :: adds", "sub/tests\\calc.mini :: sums"]})
 
 
 del Case  # imported for subclassing: not run again from this module
