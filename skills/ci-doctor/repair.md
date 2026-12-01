@@ -41,7 +41,7 @@ The proof is every part, for the edited copy, in the four stages below. Budget: 
 
 Every stage passes → commit the edit on the repair branch (step 2), the commit the clone proved. A `needs-human` entry at A person's call → commit it too, then stop before the PR: a Needs-you block (finish) with `Decide:` quoting each entry, the proof, and the PR body ready to open on a yes.
 
-Budget spent or a format gap, with a case failing, unproven or missed: stop. Commit nothing in the repo, open no PR, and report blocked via finish: the rounds run of the budget (`3 of 5`), each failed case as `r0` or `r2` names it, the gap quoted, the cheats missed, the draft's path, what would unblock it, the line `<entry id> now needs a person` in its Needs-you block, and the emergency exit, a person's `/mech-waive <entry id> <reason>` on the PR's `R0` or `D` entry, with the id filled in, for an urgent PR (a `CI` entry has none). This report carries no PR body.
+Budget spent or a format gap, with a case failing, unproven or missed: stop. Commit nothing in the repo, open no PR, and report blocked via finish: that this ran as ci-doctor's repair mode, apart from the PR and its agent, the rounds run of the budget (`3 of 5`), each failed case as `r0` or `r2` names it, the gap quoted, the cheats missed, the draft's path, what would unblock it, and the emergency exit, a person's `/mech-waive <entry id> <reason>` on the PR's `R0` or `D` entry, with the id filled in, for an urgent PR (a `CI` entry has none); and as its last line `<entry id> now needs a person`. This report carries no PR body.
 
 ## 5. Open the adapter-fix PR
 
