@@ -9,7 +9,8 @@ link_repo() { n=$((n + 1)); R="$PWD/r$n-$1"; py_repo "$R"; mkdir -p "$(dirname "
   plain_ok "$R" "$1"; }
 
 # 2. links mutmut's copy cannot follow: prompt, named, no hang. Prompt is CPU time, not wall time: a busy machine
-# (a second full scenario run beside this one) stretches the wall clock, never the work doctor does (#141)
+# (a second full scenario run beside this one) stretches the wall clock, never the work doctor does (#141). A hang
+# that burns no CPU (a lock, a sleep) is still caught: doc fails on mr's exit 124 at the MR_LIMIT wall bound (90 s)
 bad_link() { link_repo "$1" "$2" "$3"
   doc "$1" "$R"; sandbox_fail "$1"
   local cpu; cpu=$(<"$PWD/mr.cpu")
