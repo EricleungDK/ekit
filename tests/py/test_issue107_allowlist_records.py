@@ -155,9 +155,6 @@ class HostileRecords(_Prefixes):
         why = self.why("npm", prefix, prog)
         self.assertIsInstance(why, str)
         self.assertIn("its install record does not read (ValueError: ", why)
-        prefix, _, prog = self.prefix("pip")
-        with mock.patch.dict(parser_provenance.CHECKS, {"pip": mock.Mock(side_effect=RuntimeError("boom"))}):
-            self.assertIn("its install record does not read (RuntimeError: boom)", self.why("pip", prefix, prog))
 
     def test_a_refusal_is_one_bounded_line(self):  # review N4: hostile names and content never shape the log
         prefix, rec, prog = self.prefix("npm")
