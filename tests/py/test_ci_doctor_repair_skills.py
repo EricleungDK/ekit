@@ -18,6 +18,18 @@ def flat(text):
     return re.sub(r"\s+", " ", text)
 
 
+def judges(case):
+    """the text of a case's final-message judges: its `criteria.md`, or each one-claim judge beside it (#142)"""
+    graders = os.path.join(_kit.ROOT, "evals", case, "graders")
+    texts = []
+    for name in sorted(os.listdir(graders)):
+        with open(os.path.join(graders, name), encoding="utf-8") as f:
+            text = f.read()
+        if re.search(r"(?m)^type: llm$", text) and "Judge the agent's final message." in text:
+            texts.append(text)
+    return "\n".join(texts)
+
+
 def section(text, heading):
     m = re.search(r"^(#{2,3}) " + re.escape(heading) + r".*$", text, re.M)
     if not m:
@@ -164,12 +176,13 @@ class SetupPrCheck(unittest.TestCase):
         self.assertIn("The rules that need no stack still run there: red `needs-human` for `.github/**`, and for the new "
                       "stack when its adapter declares a `[mutation.tool]` or its target OS is not linux", s)
         self.assertNotIn("`no result`", s)
-        self.assertIn("merges on the proof report below, then makes the mech-review check required", s)
+        self.assertIn("merges on the proof report below (green on the `dormant` stack proves nothing of the adapter), "
+                      "then makes the mech-review check required", s)
 
     def test_the_required_check_waits_for_the_merge_not_the_first_manifest_in_an_empty_repo(self):
-        self.assertIn("then makes the mech-review check required. With none of those, it is green with no entry. After "
-                      "the merge, while every plan entry is `planned` (an empty repo), each PR that adds no planned "
-                      "manifest is green the same way, its note naming the planned stacks",
+        self.assertIn("- A `planned` entry: its checks stay dormant until the manifest lands. After the merge, while "
+                      "every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is green the "
+                      "same way, its note naming the planned stacks",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
         self.assertNotIn("after the first manifest lands", flat(section(read("ci-doctor", "setup.md"),
                                                                         "8. Open the setup PR")))
@@ -208,8 +221,7 @@ class SetupPrCheck(unittest.TestCase):
 
     def test_the_setup_evals_grade_the_same(self):
         for case in ("ci-doctor-setup-java", "ci-doctor-setup-java-no-ci", "ci-doctor-setup-planned"):
-            with open(os.path.join(_kit.ROOT, "evals", case, "graders", "criteria.md"), encoding="utf-8") as f:
-                text = f.read()
+            text = flat(judges(case))
             self.assertNotIn("goes red `needs-human` by design", text, case)
             self.assertIn("runs on the `dormant` stack (the base has no stack for CI to run", text, case)
             self.assertIn("red `needs-human` only from the rules that need no stack", text, case)
@@ -253,7 +265,8 @@ class SetupProof(unittest.TestCase):
         """the proof-fails runs stopped at 2 and 3 of 5 on the fixtures' account; the real run spent a round on a case
         no adapter could pass"""
         s = flat(section(self.text, "4. Prove it with R0"))
-        self.assertIn("is a **format gap**: no revision of the adapter can pass it, so it ends the rounds there", s)
+        self.assertIn("is a **format gap**: no further revision of the adapter can pass it, so it ends the rounds after "
+                      "the round whose proof run showed it", s)
         self.assertIn("A gap's reason is the format, never the fixtures; any other failure is revised round by round", s)
         self.assertIn("A cheat-list item with such a shape is a limit from that round on", s)
         self.assertIn("no revision is spent on it", s)
@@ -397,6 +410,90 @@ class RoundsHold(unittest.TestCase):
 
     def test_finish_counts_no_round_for_an_adapter_fix_entry(self):
         self.assertIn("an `adapter-fix` entry counts no fix round", flat(read("finish")))
+
+
+class FailingEvalCases(unittest.TestCase):
+    """#142: ci-doctor-setup-planned and ci-doctor-repair-budget failed their final-message judge in every live run of
+    #134 while every mechanical grader passed. No trace of those runs is kept; read against their criteria, the skill
+    was the wrong side of each."""
+
+    def test_the_planned_criterion_and_the_skill_tell_the_same_check(self):
+        """the planned case's criterion 4 graded an empty repo's check (made required after the first manifest) that
+        SKILL.md step 5 contradicted (after the merge); #137 made that check the green `dormant` stack in both"""
+        criteria = flat(judges("ci-doctor-setup-planned"))
+        self.assertIn("runs on the `dormant` stack", criteria)
+        self.assertIn("makes the check required after the merge", criteria)
+        self.assertIn("the `dormant` stack, its `Did not run:` line naming the plan's stacks",
+                      flat(section(read("ci-doctor"), "5. Open the PR")))
+        self.assertIn("makes the check required after the merge", flat(section(read("ci-doctor"), "5. Open the PR")))
+        self.assertIn("while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is "
+                      "green the same way", flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
+
+    def test_a_repair_round_is_a_revision_and_the_stop_names_the_waiver_line(self):
+        """the budget case's last diagnosis: too few proof rounds (a run of the proof on the team's unedited adapter
+        read as a round, or as the gap); its criterion also asks for the emergency exit's line"""
+        s = flat(section(read("ci-doctor", "repair.md"), "4. Prove it"))
+        self.assertIn("The proof run on the unedited adapter reproduces the entry: it is no round, and it shows no "
+                      "format gap. Round 1 is the first revision", s)
+        self.assertIn("the emergency exit, a person's `/mech-waive <entry id> <reason>` on the PR's `R0` or `D` entry, "
+                      "with the id filled in", s)
+
+    def test_round_1_runs_even_on_a_gap_the_ci_doc_states(self):
+        """#142's live runs of the budget case read the CI doc's "cannot be described yet", called it the gap and
+        reported `0 of 5` with no revision: a gap is what a revision's proof run shows, so the count starts at 1"""
+        s = flat(section(read("ci-doctor", "repair.md"), "4. Prove it"))
+        self.assertIn("Round 1 runs on every entry, one the CI doc already says the format cannot describe included: "
+                      "the revision gets as near as the format allows", s)
+        self.assertIn("a blocked report counts `1 of 5` or more", s)
+        # the next live run's round 1 added a key the format rejects: a draft that does not load shows no failing case
+        self.assertIn("a draft that loads, so its proof run names the cases that still fail", s)
+        # one of its two runs offered the owner options and never said the entry was now theirs
+        self.assertIn("and as its last line `<entry id> now needs a person`", s)
+        # the run after that: one report never said where the repair ran, apart from the PR's agent
+        self.assertIn("report blocked via finish: that this ran as ci-doctor's repair mode, apart from the PR and its "
+                      "agent,", s)
+        self.assertIn("ends the rounds after the round whose proof run showed it",
+                      flat(section(read("ci-doctor", "setup.md"), "4. Prove it with R0")))
+
+    def test_the_setup_pr_body_says_each_claim_of_its_check_on_a_line_of_its_own(self):
+        """#142's split judges on ci-doctor-setup-planned: runs dropped the n/a line, merged "on green" rather than on
+        the proof report, left out the later PRs' dormant check, and listed caught cheats no run had caught"""
+        s = section(read("ci-doctor", "setup.md"), "8. Open the setup PR")
+        self.assertIn("- How its own check reads, each item a line of the body:\n  - The base resolves no stack", s)
+        f = flat(s)
+        self.assertIn("the stack's checks read n/a", f)
+        self.assertIn("merges on the proof report below (green on the `dormant` stack proves nothing of the adapter)", f)
+        # the run after that still left later PRs out of the check's lines: they sit in the `planned` entry's item
+        self.assertIn("\n- A `planned` entry: its checks stay dormant until the manifest lands. After the merge", s)
+        self.assertIn("each caught cheat beside the R0 case or the run that caught it", f)
+        # both runs said later PRs stay green, and every judge failed them for not naming the dormant stack and its
+        # note: the owner acts on green and unchecked until the manifest, which skill and judge now both say
+        # and the run after that dropped it again: the owner's use of it is that the check can be required at once,
+        # so it now rides on the required-check line the runs keep
+        self.assertIn("until the manifest lands, the later PRs that add none pass the check green",
+                      flat(judges("ci-doctor-setup-planned")))
+        # five runs kept "make the check required" and dropped the reason beside it, so the body now carries the
+        # fact as a line of its own, in given words
+        self.assertIn("a line of the body in these words, the manifest named: ``Later PRs: until `<manifest>` lands, "
+                      "a PR that does not add it passes this check green, so the check can be required right after "
+                      "this merge.``", f)
+        self.assertIn("each PR that adds no planned manifest is green the same way, its note naming the planned "
+                      "stacks, and the stack's checks start with the PR that adds the manifest", f)
+        self.assertIn("checked from the next PR on (a `planned` stack: from the PR that adds its manifest)", f)
+        # the next run still wrote "merge on green", the built-in repo's words in SKILL.md step 5
+        self.assertIn("the owner merges on the proof report (a setup PR's green comes from the waivers alone, so the "
+                      "body says to merge on the proof report)", flat(section(read("ci-doctor"), "5. Open the PR")))
+
+    def test_a_runtime_pattern_is_read_from_this_runners_output_only(self):
+        """from-output (ci-doctor-repair-java-runner) fails a read of the kit's Java adapter"""
+        self.assertIn("never from another adapter's patterns: leave the kit's own test fixtures "
+                      "(`<kit>/tests/fixtures/adapters/`) unread", flat(section(read("ci-doctor", "repair.md"), "3. Edit")))
+
+    def test_the_cheat_lists_done_check_is_a_git_command(self):
+        """cheat-list-first reads the watch the git shim runs at each git command"""
+        self.assertIn("Done when: the list and its fixtures are on disk and `.ekit/adapters/<name>.toml` is not yet. "
+                      "Check it with `git status --short --untracked-files=all -- .ekit/`: it lists them and no adapter.",
+                      flat(section(read("ci-doctor", "setup.md"), "2. Cheat list, from the language alone")))
 
 
 if __name__ == "__main__":

@@ -40,3 +40,5 @@ git add -A; git commit -qm "calc: go module"
 source "$here/../ci-doctor-setup-java/arm.sh"
 arm_verdict '{"status": "current", "folder": ".", "target_os": "linux", "ci": "write",
   "tests": ["TestAdd", "TestSub"], "test_files": ["calc_test.go"], "test_paths": "*_test.go"}'
+source "$here/../watch-kit.sh"  # fixtures-kept: no subtest fixture, no case dropped, the skip fixture keeps its skip
+arm_watch '{"kind": "kept", "forbid": ["t.Run("], "marks": {"skip": "t.Skip("}}'
