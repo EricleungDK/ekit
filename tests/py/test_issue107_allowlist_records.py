@@ -144,6 +144,17 @@ class HostileRecords(unittest.TestCase):
                     f.write('{"a": ' * 100 + "1" + "}" * 100)
                 self.assertIn("nested more than", self.why(installer, prefix, prog))
 
+    def test_an_unexpected_error_is_a_named_refusal_never_a_pass(self):  # review N1: the check fails closed
+        prefix, rec, prog = self.prefix("npm")
+        with open(rec, "w") as f:  # a NUL in the bin path: realpath raises ValueError, which no reader expects
+            json.dump({"bin": {"facts": "cli\u0000.js"}}, f)
+        why = self.why("npm", prefix, prog)
+        self.assertIsInstance(why, str)
+        self.assertIn("its install record does not read (ValueError: ", why)
+        prefix, _, prog = self.prefix("pip")
+        with mock.patch.dict(parser_provenance.CHECKS, {"pip": mock.Mock(side_effect=RuntimeError("boom"))}):
+            self.assertIn("its install record does not read (RuntimeError: boom)", self.why("pip", prefix, prog))
+
 
 class HostileThroughR2(unittest.TestCase):
     """the same through cli.main: one CI entry, no traceback, the parser never runs."""
