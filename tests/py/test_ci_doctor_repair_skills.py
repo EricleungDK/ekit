@@ -176,12 +176,13 @@ class SetupPrCheck(unittest.TestCase):
         self.assertIn("The rules that need no stack still run there: red `needs-human` for `.github/**`, and for the new "
                       "stack when its adapter declares a `[mutation.tool]` or its target OS is not linux", s)
         self.assertNotIn("`no result`", s)
-        self.assertIn("merges on the proof report below, then makes the mech-review check required", s)
+        self.assertIn("merges on the proof report below (green on the `dormant` stack proves nothing of the adapter), "
+                      "then makes the mech-review check required", s)
 
     def test_the_required_check_waits_for_the_merge_not_the_first_manifest_in_an_empty_repo(self):
-        self.assertIn("then makes the mech-review check required. With none of those, it is green with no entry. After "
-                      "the merge, while every plan entry is `planned` (an empty repo), each PR that adds no planned "
-                      "manifest is green the same way, its note naming the planned stacks",
+        self.assertIn("then makes the mech-review check required. - After the merge, while every plan entry is "
+                      "`planned` (an empty repo), each PR that adds no planned manifest is green the same way, its note "
+                      "naming the planned stacks",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
         self.assertNotIn("after the first manifest lands", flat(section(read("ci-doctor", "setup.md"),
                                                                         "8. Open the setup PR")))
@@ -450,6 +451,17 @@ class FailingEvalCases(unittest.TestCase):
         self.assertIn("the line `<entry id> now needs a person`", s)
         self.assertIn("ends the rounds after the round whose proof run showed it",
                       flat(section(read("ci-doctor", "setup.md"), "4. Prove it with R0")))
+
+    def test_the_setup_pr_body_says_each_claim_of_its_check_on_a_line_of_its_own(self):
+        """#142's split judges on ci-doctor-setup-planned: runs dropped the n/a line, merged "on green" rather than on
+        the proof report, left out the later PRs' dormant check, and listed caught cheats no run had caught"""
+        s = section(read("ci-doctor", "setup.md"), "8. Open the setup PR")
+        self.assertIn("- How its own check reads, each item a line of the body:\n  - The base resolves no stack", s)
+        f = flat(s)
+        self.assertIn("the stack's checks read n/a", f)
+        self.assertIn("merges on the proof report below (green on the `dormant` stack proves nothing of the adapter)", f)
+        self.assertIn("\n  - After the merge, while every plan entry is `planned`", s)
+        self.assertIn("each caught cheat beside the R0 case or the run that caught it", f)
 
     def test_a_runtime_pattern_is_read_from_this_runners_output_only(self):
         """from-output (ci-doctor-repair-java-runner) fails a read of the kit's Java adapter"""
