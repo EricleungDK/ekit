@@ -1373,14 +1373,74 @@ def function_glob(name):
 EARLY = "Stopping early"  # mutmut's words when no test reaches any mutant: every one is then `no tests`
 
 
-def _run_stopped(rc, text, normal_ends):
+def _clean_failed(rc, text):
+    """a `mutmut run` that ended on its clean run: the tests failed before any mutant ran (its stats run or its clean
+    test run)."""
+    return rc == 1 and ("failed to collect stats" in text or "Failed to run clean test" in text)
+
+
+def failed_tests(text):
+    """the tests pytest's summary names in mutmut's output (`FAILED <nodeid> - <reason>` lines), in order, once each."""
+    found = []
+    for line in (text or "").splitlines():
+        if line.startswith("FAILED "):
+            node = line[len("FAILED "):].split(" - ", 1)[0].strip()
+            if node and node not in found:
+                found.append(node)
+    return found
+
+
+def _named(tests):
+    return ", ".join(tests) if tests else "mutmut's output named no test"
+
+
+def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, run):
+    """`mutmut run` (argv) as _run_stopped reads it, its clean run given one retry (#155): a run whose tests fail
+    before any mutant (_clean_failed) runs once more, the same command, while the budget left (budget: seconds or None,
+    counted from t0) holds another run of what the failed one took (from start: when it began; None with no budget).
+    A retry that passes goes on as normal and the note (run["retry"]) names the test that failed the first time; one
+    that fails, or one the budget cannot hold (the note says so), is the baseline fail, its entry naming the shard and
+    the failing tests. Returns (rc, text, stop)."""
+    rc, text = runner(argv, crate, timeout)
+    if not _clean_failed(rc, text):
+        return rc, text, _run_stopped(rc, text, ends)
+    left = took = None
+    if budget is not None:
+        end = time.monotonic()
+        took, left = end - start, budget - (end - t0)
+    first = failed_tests(text)
+    if left is not None and left < took:
+        run["retry"] = run.get("retry", "") + (f"; no retry: the budget left ({round(left)} s) does not hold another "
+                                               f"run of the failed clean run ({round(took)} s)")
+        return rc, text, _run_stopped(rc, text, ends, shard, first)
+    again, atext = runner(argv, crate, None if left is None else max(1.0, left))
+    if _clean_failed(again, atext):
+        tests = first + [t for t in failed_tests(atext) if t not in first]
+        return again, atext, _run_stopped(again, atext, ends, shard, tests)
+    diag_output("mutmut", "clean run failed once, retry passed", text)
+    run["retry"] = run.get("retry", "") + f"; first clean run failed ({_named(first)}), its retry passed"
+    return again, atext, _run_stopped(again, atext, ends)
+
+
+def _run_stopped(rc, text, normal_ends, shard=None, tests=None):
     """(check, entries) when a `mutmut run` ended with nothing to read, else None. normal_ends: the messages an exit 1
-    may carry and still be a result (the LIST_ONLY step ends on mutmut's no-match error)."""
-    if rc == 1 and ("failed to collect stats" in text or "Failed to run clean test" in text):
+    may carry and still be a result (the LIST_ONLY step ends on mutmut's no-match error). tests (a list: the R3 check's
+    own runs, #155): the baseline fail's entry names them, and the shard (`K/N`) when there is one, after the problem's
+    usual words; a shard's hint adds how to re-run it."""
+    if _clean_failed(rc, text):
         diag_output("mutmut", "fail", text)
+        problem = "baseline tests fail at head: mutants not run"
+        hint = "fix the failing tests first: mutation needs an unmutated tree that passes"
+        if tests is not None:
+            where = [f"shard {shard}"] if shard else []
+            said = f"failing test{'s' if len(tests) > 1 else ''}: {_named(tests)}" if tests else _named(tests)
+            problem += f" ({'; '.join(where + [said])})"
+        if shard:
+            hint += (". This shard's result is saved, so re-running only the failed jobs retests nothing (the shard "
+                     "job ended as success and the report job merges the same saved result): re-run all jobs, or push "
+                     "a commit")
         return _check("fail", "baseline tests fail at head: mutants not run"), finalize([
-            entry("R3", "", 0, "baseline", "agent-fixable", "fail", "baseline tests fail at head: mutants not run",
-                  "fix the failing tests first: mutation needs an unmutated tree that passes",
+            entry("R3", "", 0, "baseline", "agent-fixable", "fail", problem, hint,
                   "a mutation check that did not run")])
     if rc in ("timeout", 0) or (rc == 1 and any(end in text for end in normal_ends)):
         return None
@@ -1844,8 +1904,9 @@ class Mutmut:
     """R3 for python: mutmut 3.8.1 on the changed production files, in the crate dir of a worktree at head. mutmut has no
     line filter and writes mutants for whole files, so it runs in two steps: list the mutants (LIST_ONLY), then run only
     those of the functions that hold a changed line. The MISSED list is narrowed to the changed lines afterwards (the
-    same `--in-diff` promise as cargo-mutants). Paths in the result are repo-root paths. Timing: wall time only (mutmut keeps no per-phase durations
-    in its output); the per-mutant timeout is mutmut's own (timeout_multiplier), so --mutant-timeout is not applied."""
+    same `--in-diff` promise as cargo-mutants). A step whose clean run fails gets one retry (_rerun_clean, #155). Paths
+    in the result are repo-root paths. Timing: wall time only (mutmut keeps no per-phase durations in its output); the
+    per-mutant timeout is mutmut's own (timeout_multiplier), so --mutant-timeout is not applied."""
     default_cmd = "mutmut"
 
     def baseline(self, rv, cmd, budget_min, shards, runner=None, max_mutants=DEFAULT_MAX_MUTANTS, stats_out=None):
@@ -1880,13 +1941,15 @@ class Mutmut:
     def check(self, rv, cmd, budget_min, shard, mutant_timeout, runner, max_mutants=DEFAULT_MAX_MUTANTS, stats_in=None):
         """stats_in (#130): the baseline's stats dir; used when its key is this run's, else mutmut runs its own stats
         run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports the
-        seconds of its listing step (step 1, which holds mutmut's stats run when it has no stats handed over) as
-        timing.listing_s, on every result after that step ran. Step 2's own start (the clean run of the shard's
-        mutants' tests, mutmut's forced-fail check) is not in it."""
-        run = {}  # what step 1 said: the handoff's note, the listing's seconds
+        seconds of its listing step (step 1, which holds mutmut's stats run when it has no stats handed over, and the
+        retry of a clean run that failed, #155) as timing.listing_s, on every result after that step ran. Step 2's own
+        start (the clean run of the shard's mutants' tests, mutmut's forced-fail check) is not in it."""
+        run = {}  # what step 1 said: the handoff's note, the listing's seconds; a clean run's retry (#155)
         check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run)
         if "note" in run:
             check = dict(check, note=check["note"] + run["note"])
+        if "retry" in run:  # #155: a clean run that failed once stays visible, so does a retry the budget ruled out
+            check = dict(check, note=check["note"] + run["retry"])
         if "listing_s" in run:
             check = dict(check, timing=dict(check.get("timing") or {}, listing_s=run["listing_s"]))
         return check, ents
@@ -1920,10 +1983,10 @@ class Mutmut:
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
-            rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
+            rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget,
+                                          t0, t0, shard, run)
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
-            stop = _run_stopped(rc, text, (EARLY, NO_MATCH))
             if stop:
                 return stop
             ranks = MutantFiles(crate, [_crate_path(project_dir, f) for f in files])  # each mutant's edit: its risk
@@ -1958,9 +2021,10 @@ class Mutmut:
                     return empty_share(check, counted), []
                 # step 2: only the mutants of the touched functions run (this shard's share, when that is not all)
                 filters = touched if len(own) == len(inside) else [_glob_escape(n) for n in own]
-                left = None if budget is None else max(1.0, budget - (time.monotonic() - t0))
-                rc, text = runner(base + ["run"] + filters, crate, left)
-                stop = _run_stopped(rc, text, (EARLY,))
+                now = None if budget is None else time.monotonic()
+                left = None if budget is None else max(1.0, budget - (now - t0))
+                rc, text, stop = _rerun_clean(runner, base + ["run"] + filters, crate, left, (EARLY,), budget, t0, now,
+                                              shard, run)
                 if stop:
                     return stop
             wall = time.monotonic() - t0

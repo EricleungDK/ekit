@@ -1,0 +1,197 @@
+"""#155: a python R3 run whose clean run (mutmut's stats run or its clean test run, before any mutant) fails once is
+run once more, the same command, before the check gives up. A retry that passes tests the mutants, and the note names
+the test that failed the first time; a retry that fails too, or one the budget cannot hold, is the baseline fail, its
+entry naming the shard and the failing test, its hint saying to re-run all jobs (the shard's result is saved: GitHub's
+"Re-run failed jobs" would merge the same one again).
+
+The engine's command line in this process (`_kit.run_cli`, as test_r3_unconfirmed's Cli); mutmut is its timed fake.
+The repo is DiffOfSub's: its diff changes `sub` (SUB1 and SUB2)."""
+import contextlib
+import io
+import json
+import os
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import _kit
+from scripts.mech_review import mutants
+from scripts.mech_review.gitio import Review, merge_base
+from scripts.mech_review.stack import ADAPTERS
+from test_mutmut_run import SUB1, SUB2
+from test_r3_unconfirmed import Cli, Clock, Timed
+
+PREFIX = "baseline tests fail at head: mutants not run"
+FAILED_TEST = "tests/test_calc.py::test_sub"  # FakeMutmut.FAILED's pytest line names it
+
+
+class TestCleanRunRetry(Cli):
+    def test_a_shard_whose_listing_clean_run_fails_once_tests_its_mutants_and_names_the_flaky_test(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True)
+        env, rc = self.mutants_cli(fake, 10, "--shard", "0/1")
+        r3 = env["checks"]["R3"]
+        self.assertEqual((rc, r3["status"], r3["tested"], r3["total"], env["entries"]), (0, "pass", 2, 2, []))
+        self.assertEqual(r3["note"], "2/2 tested: 0 missed in the diff, 0 missed outside the diff, 0 unlocated, 2 caught"
+                                     f"; first clean run failed ({FAILED_TEST}), its retry passed")
+
+    def test_a_shard_whose_mutants_runs_clean_run_fails_once_tests_its_mutants_too(self):
+        fake = self.fake({SUB1: "killed", SUB2: "survived"}, fail_run=2, flaky=True)
+        env, rc = self.mutants_cli(fake, 10, "--shard", "0/1")
+        r3 = env["checks"]["R3"]
+        self.assertEqual(fake.runs, [["ekit-list-only-*"], ["calc.x_sub__mutmut_*"], ["calc.x_sub__mutmut_*"]])
+        self.assertEqual((rc, r3["status"], r3["tested"], r3["total"]), (1, "fail", 2, 2))
+        self.assertEqual([e["problem"] for e in env["entries"]], ["MISSED mutant calc.py:7: return c -> return None"])
+        self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed"), r3["note"])
+
+    def test_a_shard_whose_clean_run_fails_twice_is_the_baseline_fail_naming_the_shard_and_the_test(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
+        env, rc = self.mutants_cli(fake, 10, "--shard", "1/4")
+        r3 = env["checks"]["R3"]
+        self.assertEqual(fake.runs, [["ekit-list-only-*"], ["ekit-list-only-*"]])
+        self.assertEqual((rc, r3["status"], r3["note"]), (1, "fail", PREFIX))
+        (e,) = env["entries"]
+        self.assertEqual((e["check"], e["class"], e["severity"]), ("R3", "agent-fixable", "fail"))
+        self.assertEqual(e["problem"], PREFIX + f" (shard 1/4; failing test: {FAILED_TEST})")
+        self.assertEqual(e["hint"], "fix the failing tests first: mutation needs an unmutated tree that passes. This "
+                                    "shard's result is saved, so re-running only the failed jobs retests nothing (the "
+                                    "shard job ended as success and the report job merges the same saved result): "
+                                    "re-run all jobs, or push a commit")
+
+
+    def test_no_retry_when_the_budget_left_cannot_hold_another_run_of_the_failed_clean_run(self):
+        # 5 min: the failed listing took 151 s, 149 s are left
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=151, fail_run=1)
+        env, rc = self.mutants_cli(fake, 5, "--shard", "1/4")
+        r3 = env["checks"]["R3"]
+        self.assertEqual(fake.runs, [["ekit-list-only-*"]])
+        self.assertEqual((rc, r3["status"]), (1, "fail"))
+        self.assertEqual(r3["note"], PREFIX + "; no retry: the budget left (149 s) does not hold another run of the "
+                                              "failed clean run (151 s)")
+        self.assertEqual([e["problem"] for e in env["entries"]], [PREFIX + f" (shard 1/4; failing test: {FAILED_TEST})"])
+
+    def test_a_budget_left_that_holds_exactly_one_more_run_retries(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=150, fail_run=1, flaky=True)
+        env, rc = self.mutants_cli(fake, 5, "--shard", "0/1")
+        self.assertEqual(fake.runs[:2], [["ekit-list-only-*"], ["ekit-list-only-*"]])
+        self.assertEqual(fake.budgets[:2], [300, 150])  # the retry gets what is left
+        self.assertEqual(env["checks"]["R3"]["status"], "pass")
+
+    def test_a_retry_gets_at_least_one_second(self):
+        # 1.5 s of budget: the failed listing took 0.75 s, 0.75 s are left; the retry may run 1 s, as step 2 may
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=0.75, fail_run=1)
+        self.mutants_cli(fake, 0.025, "--shard", "0/1")
+        self.assertEqual([round(b, 6) for b in fake.budgets], [1.5, 1.0])
+
+    def test_the_mutants_runs_retry_is_measured_by_that_run_alone(self):
+        # listing 100 s, then the mutants run's clean run fails after 100 s: 100 s left hold its retry
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=100, run_s=100, fail_run=2)
+        env, rc = self.mutants_cli(fake, 5, "--shard", "0/1")
+        self.assertEqual(fake.budgets, [300, 200, 100])
+        self.assertEqual((env["checks"]["R3"]["note"], [e["problem"] for e in env["entries"]]),
+                         (PREFIX, [PREFIX + f" (shard 0/1; failing test: {FAILED_TEST})"]))
+
+    def test_no_budget_always_retries_with_no_limit(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=1000, fail_run=1, flaky=True)
+        base, head, mb = merge_base(self.repo, "HEAD~1", "HEAD")
+        rv = Review(self.repo, mb, head, ADAPTERS["python"](), ["tests/**"], ".")
+        with mock.patch.object(mutants, "time", types.SimpleNamespace(monotonic=fake.clock.monotonic)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            check, entries = mutants.run(rv, None, None, "0/1", None, fake)
+        self.assertEqual((check["status"], fake.budgets[:2]), ("pass", [None, None]))
+
+
+    def test_output_that_names_no_test_says_so(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True)
+        fake.FAILED = "....E\n"
+        r3 = self.mutants_cli(fake, 10, "--shard", "0/1")[0]["checks"]["R3"]
+        self.assertTrue(r3["note"].endswith("; first clean run failed (mutmut's output named no test), its retry passed"),
+                        r3["note"])
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
+        fake.FAILED = "....E\n"
+        env = self.mutants_cli(fake, 10, "--shard", "2/4")[0]
+        self.assertEqual([e["problem"] for e in env["entries"]],
+                         [PREFIX + " (shard 2/4; mutmut's output named no test)"])
+
+    def test_each_failing_test_of_both_runs_is_named_once(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
+        fake.FAILED = ("FAILED tests/test_calc.py::test_sub - AssertionError\nFAILED tests/test_io.py::test_read[a b] - "
+                       "OSError: x - y\nFAILED tests/test_calc.py::test_sub\n")
+        env = self.mutants_cli(fake, 10, "--shard", "0/2")[0]
+        self.assertEqual([e["problem"] for e in env["entries"]],
+                         [PREFIX + " (shard 0/2; failing tests: tests/test_calc.py::test_sub, tests/test_io.py::test_read[a b])"])
+
+    def test_a_run_that_is_no_shard_names_the_test_and_keeps_the_hint(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
+        env = self.mutants_cli(fake, 10)[0]
+        (e,) = env["entries"]
+        self.assertEqual((e["problem"], e["hint"]), (PREFIX + f" (failing test: {FAILED_TEST})",
+                                                     "fix the failing tests first: mutation needs an unmutated tree that passes"))
+
+    def test_the_job_log_shows_the_flaky_clean_runs_output(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True)
+        with mock.patch.object(mutants, "default_runner", lambda: fake), \
+                mock.patch.object(mutants, "time", types.SimpleNamespace(monotonic=fake.clock.monotonic)):
+            r = _kit.run_cli(["mutants", "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
+                              "--test-paths", "tests/**", "--shard", "0/1"])
+        self.assertIn("mech-review: R3 clean run failed once, retry passed: last 3 lines of mutmut output\n....F\n"
+                      f"FAILED {FAILED_TEST} - AssertionError: 3 != 2\nFailed to run clean test\n", r.stderr)
+
+    def test_both_steps_flakes_are_in_the_note(self):
+        # runs 1 and 3 fail: the listing's clean run, then the mutants run's clean run, each retried once and passing
+        class Twice(Timed):
+            def __call__(self, argv, cwd, timeout):
+                if argv[1] == "run" and len(self.runs) + 1 in (1, 3):
+                    self.fail_run = len(self.runs) + 1
+                return super().__call__(argv, cwd, timeout)
+
+        fake = Twice({SUB1: "killed", SUB2: "killed"}, Clock(), {"list": 1, "run": 1, "suite": 1}, flaky=True)
+        r3 = self.mutants_cli(fake, 10, "--shard", "0/1")[0]["checks"]["R3"]
+        self.assertEqual(len(fake.runs), 4)
+        self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed" * 2), r3["note"])
+        self.assertEqual(r3["status"], "pass")
+
+
+class TestMergedRetry(Cli):
+    """the report job's merge (`cli.main(["merge", ...])`) of saved shard results"""
+
+    def merged(self, *fakes):
+        side = tempfile.TemporaryDirectory()  # outside the repo
+        self.addCleanup(side.cleanup)
+        argv = ["merge", "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
+                "--shards", str(len(fakes))]
+        for k, fake in enumerate(fakes):
+            env = self.mutants_cli(fake, 10, "--shard", f"{k}/{len(fakes)}")[0]
+            path = os.path.join(side.name, f"s{k}.json")
+            with open(path, "w") as f:
+                json.dump(env, f)
+            argv += ["--envelope", f"{k}={path}"]
+        r = _kit.run_cli(argv)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return json.loads(r.stdout)
+
+    def test_the_merged_entry_names_the_shard_and_the_test_and_says_to_re_run_all_jobs(self):
+        env = self.merged(self.fake({SUB1: "killed", SUB2: "killed"}), self.fake({SUB1: "killed", SUB2: "killed"},
+                                                                                  fail_run=1))
+        self.assertEqual(env["checks"]["R3"]["status"], "fail")
+        (e,) = [e for e in env["entries"] if e["check"] == "R3"]
+        self.assertEqual(e["problem"], PREFIX + f" (shard 1/2; failing test: {FAILED_TEST})")
+        self.assertTrue(e["hint"].startswith("fix the failing tests first"), e["hint"])
+        self.assertTrue(e["hint"].endswith("re-run all jobs, or push a commit"), e["hint"])
+
+    def test_two_failing_shards_are_both_named(self):
+        env = self.merged(*(self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1) for _ in range(2)))
+        self.assertEqual(sorted(e["problem"] for e in env["entries"] if e["check"] == "R3"),
+                         [PREFIX + f" (shard {k}/2; failing test: {FAILED_TEST})" for k in range(2)])
+        self.assertEqual(len({e["id"] for e in env["entries"]}), 2)
+
+    def test_a_shard_whose_retry_passed_keeps_the_flake_in_the_merged_note(self):
+        env = self.merged(self.fake({SUB1: "killed", SUB2: "killed"}),
+                          self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True))
+        self.assertIn(f"shard 1/2: 1/1 tested: 0 missed in the diff, 0 missed outside the diff, 0 unlocated, 1 caught; "
+                      f"first clean run failed ({FAILED_TEST}), its retry passed", env["checks"]["R3"]["note"])
+        self.assertEqual(env["checks"]["R3"]["status"], "pass")
+
+
+if __name__ == "__main__":
+    unittest.main()
