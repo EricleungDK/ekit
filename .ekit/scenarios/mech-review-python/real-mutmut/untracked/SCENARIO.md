@@ -6,4 +6,4 @@
   1. Parent's venv install and sample repo; base adds `tests/test_local.py` reading `local.cfg` next to the repo root. `local.cfg` exists in the checkout, untracked; the tests pass there.
   2. Head changes `add` and `is_positive`. Run `mutants --stack python --test-paths 'tests/**'` with real mutmut.
   3. Commit `local.cfg` and run again.
-- expected: step 2 exit 1, R3 fail, note `baseline tests fail at head: mutants not run`, one agent-fixable entry with that problem, the stderr log names `test_local_cfg`; the checkout and the untracked file are unchanged. Step 3 exit 1 with R3 MISSED only on `src/calc/core.py:6`.
+- expected: step 2 exit 1, R3 fail, note `baseline tests fail at head: mutants not run`, one agent-fixable entry with that problem naming the failing test (`baseline tests fail at head: mutants not run (failing test: tests/test_local.py::test_local_cfg)`, #155), the stderr log names `test_local_cfg`; the checkout and the untracked file are unchanged. Step 3 exit 1 with R3 MISSED only on `src/calc/core.py:6`.
