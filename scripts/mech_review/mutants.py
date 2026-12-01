@@ -1429,15 +1429,16 @@ def _named(tests):
 MUTATING = "Running mutation testing"  # mutmut 3.8.1 prints it once its clean run (and forced-fail check) passed
 
 
-def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, run):
+def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, run, step):
     """`mutmut run` (argv) as _run_stopped reads it, its clean run given one retry (#155): a run whose tests fail
     before any mutant (_clean_failed) runs once more, the same command, while the budget left (budget: seconds or None,
     counted from t0) holds another run of what the failed one took (from start: when it began; None with no budget).
     A retry seen to pass its clean run (a result _run_stopped reads; one the budget cut only after MUTATING) goes on as
-    normal and the note (run["retry"]) names the test that failed the first time. A retry that fails, is cut by the
-    budget before that, or ends another way, and one the budget cannot hold, is the baseline fail (the note says how
-    the retry ended or why there was none), its entry naming the shard and the failing tests. Returns (rc, text,
-    stop)."""
+    normal. A retry that fails, is cut by the budget before that, ends another way or cannot start, and one the budget
+    cannot hold, is the baseline fail, its entry naming the shard and the failing tests. The note (run["retry"]) gets
+    one clause per failed clean run, but for one whose retry failed it too: `; <step> clean run failed (<tests>), <how
+    its retry ended, or why there was none>`; step names the run (the listing's, the mutants run's).
+    Returns (rc, text, stop)."""
     rc, text = runner(argv, crate, timeout)
     if not _clean_failed(rc, text):
         return rc, text, _run_stopped(rc, text, ends)
@@ -1446,10 +1447,11 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
         end = time.monotonic()
         took, left = end - start, budget - (end - t0)
     first = failed_tests(text)
+    said = f"; {step} clean run failed ({_named(first)}), "
     if left is not None and left < took:
         # whole seconds that keep the comparison: the budget left down (never below 0), the failed run's seconds up
-        run["retry"] = run.get("retry", "") + (f"; no retry: the budget left ({max(0, math.floor(left))} s) does not "
-                                               f"hold another run of the failed clean run ({math.ceil(took)} s)")
+        run["retry"] = run.get("retry", "") + said + (f"no retry: the budget left ({max(0, math.floor(left))} s) does "
+                                                      f"not hold another run of it ({math.ceil(took)} s)")
         return rc, text, _run_stopped(rc, text, ends, shard, first)
     again, atext = runner(argv, crate, None if left is None else max(1.0, left))
     if _clean_failed(again, atext):
@@ -1457,11 +1459,12 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
         return again, atext, _run_stopped(again, atext, ends, shard, tests)
     if _run_stopped(again, atext, ends) is not None or (again == "timeout" and MUTATING not in atext):
         # not seen to pass its clean run: the budget cut it first, or it ended another way; the first run's fail stands
-        how = "was cut by the budget" if again == "timeout" else f"ended with exit {again}"
-        run["retry"] = run.get("retry", "") + f"; its retry {how}"
+        how = ("was cut by the budget" if again == "timeout" else
+               f"could not start: {_first_line(atext)}" if again is None else f"ended with exit {again}")
+        run["retry"] = run.get("retry", "") + said + f"its retry {how}"
         return rc, text, _run_stopped(rc, text, ends, shard, first)
     diag_output("mutmut", "clean run failed once, retry passed", text)
-    run["retry"] = run.get("retry", "") + f"; first clean run failed ({_named(first)}), its retry passed"
+    run["retry"] = run.get("retry", "") + said + "its retry passed"
     return again, atext, _run_stopped(again, atext, ends)
 
 
@@ -2027,7 +2030,7 @@ class Mutmut:
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
             rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget,
-                                          t0, t0, shard, run)
+                                          t0, t0, shard, run, "the listing's")
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
             if stop:
@@ -2067,7 +2070,7 @@ class Mutmut:
                 now = None if budget is None else time.monotonic()
                 left = None if budget is None else max(1.0, budget - (now - t0))
                 rc, text, stop = _rerun_clean(runner, base + ["run"] + filters, crate, left, (EARLY,), budget, t0, now,
-                                              shard, run)
+                                              shard, run, "the mutants run's")
                 if stop:
                     return stop
             wall = time.monotonic() - t0

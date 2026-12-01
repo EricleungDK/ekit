@@ -48,6 +48,8 @@ class Ends(Timed):
         self.budgets.append(timeout)
         return end
 FAILED_TEST = "tests/test_calc.py::test_sub"  # FakeMutmut.FAILED's pytest line names it
+LISTING_FAILED = f"; the listing's clean run failed ({FAILED_TEST}), "
+MUTANTS_FAILED = f"; the mutants run's clean run failed ({FAILED_TEST}), "
 
 
 class TestCleanRunRetry(Cli):
@@ -57,7 +59,7 @@ class TestCleanRunRetry(Cli):
         r3 = env["checks"]["R3"]
         self.assertEqual((rc, r3["status"], r3["tested"], r3["total"], env["entries"]), (0, "pass", 2, 2, []))
         self.assertEqual(r3["note"], "2/2 tested: 0 missed in the diff, 0 missed outside the diff, 0 unlocated, 2 caught"
-                                     f"; first clean run failed ({FAILED_TEST}), its retry passed")
+                                     f"; the listing's clean run failed ({FAILED_TEST}), its retry passed")
 
     def test_the_listing_time_holds_its_retry(self):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=6, fail_run=1, flaky=True)
@@ -71,7 +73,8 @@ class TestCleanRunRetry(Cli):
         self.assertEqual(fake.runs, [["ekit-list-only-*"], ["calc.x_sub__mutmut_*"], ["calc.x_sub__mutmut_*"]])
         self.assertEqual((rc, r3["status"], r3["tested"], r3["total"]), (1, "fail", 2, 2))
         self.assertEqual([e["problem"] for e in env["entries"]], ["MISSED mutant calc.py:7: return c -> return None"])
-        self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed"), r3["note"])
+        self.assertTrue(r3["note"].endswith(f"; the mutants run's clean run failed ({FAILED_TEST}), its retry passed"),
+                        r3["note"])
 
     def test_a_shard_whose_clean_run_fails_twice_is_the_baseline_fail_naming_the_shard_and_the_test(self):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
@@ -95,23 +98,25 @@ class TestCleanRunRetry(Cli):
         r3 = env["checks"]["R3"]
         self.assertEqual(fake.runs, [["ekit-list-only-*"]])
         self.assertEqual((rc, r3["status"]), (1, "fail"))
-        self.assertEqual(r3["note"], PREFIX + "; no retry: the budget left (149 s) does not hold another run of the "
-                                              "failed clean run (151 s)")
+        self.assertEqual(r3["note"], PREFIX + f"; the listing's clean run failed ({FAILED_TEST}), no retry: the budget "
+                                              "left (149 s) does not hold another run of it (151 s)")
         self.assertEqual([e["problem"] for e in env["entries"]], [PREFIX + f" (shard 1/4; failing test: {FAILED_TEST})"])
 
     def test_the_no_retry_note_never_rounds_to_a_budget_that_would_hold_it(self):
         # 149.6 s left, 150.4 s taken: rounded both read 150 s; the note shows the budget left down, the run up
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=150.4, fail_run=1)
         r3 = self.mutants_cli(fake, 5, "--shard", "0/1")[0]["checks"]["R3"]
-        self.assertEqual((len(fake.runs), r3["note"]), (1, PREFIX + "; no retry: the budget left (149 s) does not hold "
-                                                           "another run of the failed clean run (151 s)"))
+        self.assertEqual((len(fake.runs), r3["note"]), (1, PREFIX + f"; the listing's clean run failed ({FAILED_TEST}), no "
+                                                           "retry: the budget left (149 s) does not hold another run "
+                                                           "of it (151 s)"))
 
     def test_a_budget_already_spent_reads_as_none_left(self):
         # the listing takes the whole 300 s; the mutants run gets its 1 s floor and its clean run fails at 301 s
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=300, run_s=1, fail_run=2)
         r3 = self.mutants_cli(fake, 5, "--shard", "0/1")[0]["checks"]["R3"]
-        self.assertEqual((len(fake.runs), r3["note"]), (2, PREFIX + "; no retry: the budget left (0 s) does not hold "
-                                                           "another run of the failed clean run (1 s)"))
+        self.assertEqual((len(fake.runs), r3["note"]), (2, PREFIX + f"; the mutants run's clean run failed ({FAILED_TEST}), "
+                                                           "no retry: the budget left (0 s) does not hold another run "
+                                                           "of it (1 s)"))
 
     def test_a_budget_left_that_holds_exactly_one_more_run_retries(self):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, list_s=150, fail_run=1, flaky=True)
@@ -148,7 +153,7 @@ class TestCleanRunRetry(Cli):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True)
         fake.FAILED = "....E\n"
         r3 = self.mutants_cli(fake, 10, "--shard", "0/1")[0]["checks"]["R3"]
-        self.assertTrue(r3["note"].endswith("; first clean run failed (mutmut's output named no test), its retry passed"),
+        self.assertTrue(r3["note"].endswith("; the listing's clean run failed (mutmut's output named no test), its retry passed"),
                         r3["note"])
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
         fake.FAILED = "....E\n"
@@ -192,7 +197,9 @@ class TestCleanRunRetry(Cli):
         fake = Twice({SUB1: "killed", SUB2: "killed"}, Clock(), {"list": 1, "run": 1, "suite": 1}, flaky=True)
         r3 = self.mutants_cli(fake, 10, "--shard", "0/1")[0]["checks"]["R3"]
         self.assertEqual(len(fake.runs), 4)
-        self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed" * 2), r3["note"])
+        self.assertTrue(r3["note"].endswith(f"; the listing's clean run failed ({FAILED_TEST}), its retry passed"
+                                            f"; the mutants run's clean run failed ({FAILED_TEST}), its retry passed"),
+                        r3["note"])
         self.assertEqual(r3["status"], "pass")
 
 
@@ -217,24 +224,47 @@ class TestRetryThatDidNotPass(Cli):
         self.assertNotIn("retry passed", err)
 
     def test_a_listing_retry_the_budget_cut_is_the_fail(self):
-        self.assert_fail(self.r3(1, {2: ("timeout", "")}), "; its retry was cut by the budget")
+        self.assert_fail(self.r3(1, {2: ("timeout", "")}), LISTING_FAILED + "its retry was cut by the budget")
 
     def test_a_listing_retry_that_ends_another_way_is_the_fail(self):
         self.assert_fail(self.r3(1, {2: (2, "Traceback (most recent call last):\nOSError: x\n")}),
-                         "; its retry ended with exit 2")
+                         LISTING_FAILED + "its retry ended with exit 2")
 
     def test_a_mutants_run_retry_the_budget_cut_before_its_clean_run_passed_is_the_fail(self):
-        self.assert_fail(self.r3(2, {3: ("timeout", "Running clean tests\n")}), "; its retry was cut by the budget")
+        self.assert_fail(self.r3(2, {3: ("timeout", "Running clean tests\n")}),
+                         MUTANTS_FAILED + "its retry was cut by the budget")
 
     def test_a_mutants_run_retry_that_ends_another_way_is_the_fail(self):
         self.assert_fail(self.r3(2, {3: (1, "ModuleNotFoundError: No module named 'x'\n")}),
-                         "; its retry ended with exit 1")
+                         MUTANTS_FAILED + "its retry ended with exit 1")
 
     def test_a_mutants_run_retry_whose_clean_run_passed_and_the_budget_then_ended_is_partial(self):
         r3, entries, err = self.r3(2, {3: ("timeout", CLEAN_PASSED)})
         self.assertEqual(r3["status"], "partial")
-        self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed"), r3["note"])
+        self.assertTrue(r3["note"].endswith(MUTANTS_FAILED + "its retry passed"), r3["note"])
         self.assertEqual([e for e in entries if e["severity"] == "fail"], [])
+
+    def test_a_retry_that_cannot_start_says_so(self):
+        self.assert_fail(self.r3(2, {3: (None, "mutmut: [Errno 2] No such file or directory: 'mutmut'\nmore\n")}),
+                         MUTANTS_FAILED + "its retry could not start: mutmut: [Errno 2] No such file or directory: "
+                                          "'mutmut'")
+
+    def test_each_step_names_its_own_clean_run_and_tests(self):
+        # the listing's clean run fails on test_sub and its retry passes; the mutants run's fails on test_io, and its
+        # retry ends with exit 2: the note says which retry did what, and names the tests of each
+        io_failed = (1, SUMMARY + "FAILED tests/test_io.py::test_read - OSError\nFailed to run clean test\n")
+        fake = Ends({SUB1: "killed", SUB2: "killed"}, {1: (1, FakeMutmut.FAILED + "Failed to run clean test\n"),
+                                                     3: io_failed, 4: (2, "Error: something else\n")})
+        with mock.patch.object(mutants, "default_runner", lambda: fake), \
+                mock.patch.object(mutants, "time", types.SimpleNamespace(monotonic=fake.clock.monotonic)):
+            r = _kit.run_cli(["mutants", "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
+                              "--test-paths", "tests/**", "--shard", "0/1"])
+        env = json.loads(r.stdout)
+        self.assertEqual(env["checks"]["R3"]["note"],
+                         PREFIX + f"; the listing's clean run failed ({FAILED_TEST}), its retry passed; the mutants run's "
+                                  "clean run failed (tests/test_io.py::test_read), its retry ended with exit 2")
+        self.assertEqual([e["problem"] for e in env["entries"]],
+                         [PREFIX + " (shard 0/1; failing test: tests/test_io.py::test_read)"])
 
 
 SUMMARY = "=========================== short test summary info ============================\n"
@@ -381,7 +411,7 @@ class TestMergedRetry(Cli):
         env = self.merged(self.fake({SUB1: "killed", SUB2: "killed"}),
                           self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True))
         self.assertIn(f"shard 1/2: 1/1 tested: 0 missed in the diff, 0 missed outside the diff, 0 unlocated, 1 caught; "
-                      f"first clean run failed ({FAILED_TEST}), its retry passed", env["checks"]["R3"]["note"])
+                      f"the listing's clean run failed ({FAILED_TEST}), its retry passed", env["checks"]["R3"]["note"])
         self.assertEqual(env["checks"]["R3"]["status"], "pass")
 
 
