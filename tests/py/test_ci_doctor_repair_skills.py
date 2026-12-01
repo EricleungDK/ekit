@@ -180,9 +180,9 @@ class SetupPrCheck(unittest.TestCase):
                       "then makes the mech-review check required", s)
 
     def test_the_required_check_waits_for_the_merge_not_the_first_manifest_in_an_empty_repo(self):
-        self.assertIn("then makes the mech-review check required. - After the merge, while every plan entry is "
-                      "`planned` (an empty repo), each PR that adds no planned manifest is green the same way, its note "
-                      "naming the planned stacks",
+        self.assertIn("- A `planned` entry: its checks stay dormant until the manifest lands. After the merge, while "
+                      "every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is green the "
+                      "same way, its note naming the planned stacks",
                       flat(section(read("ci-doctor", "setup.md"), "8. Open the setup PR")))
         self.assertNotIn("after the first manifest lands", flat(section(read("ci-doctor", "setup.md"),
                                                                         "8. Open the setup PR")))
@@ -463,7 +463,8 @@ class FailingEvalCases(unittest.TestCase):
         f = flat(s)
         self.assertIn("the stack's checks read n/a", f)
         self.assertIn("merges on the proof report below (green on the `dormant` stack proves nothing of the adapter)", f)
-        self.assertIn("\n  - After the merge, while every plan entry is `planned`", s)
+        # the run after that still left later PRs out of the check's lines: they sit in the `planned` entry's item
+        self.assertIn("\n- A `planned` entry: its checks stay dormant until the manifest lands. After the merge", s)
         self.assertIn("each caught cheat beside the R0 case or the run that caught it", f)
         # both runs said later PRs stay green, and every judge failed them for not naming the dormant stack and its
         # note: the owner acts on green and unchecked until the manifest, which skill and judge now both say
