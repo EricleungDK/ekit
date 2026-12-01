@@ -1400,9 +1400,9 @@ def failed_tests(crate, text):
     node id whose report failed, a failure or an error in a fixture, and each file whose collection failed): exact
     names, whatever the output shows (a message of several lines under CI=true, an inner run's output, a captured log).
     In the order mutmut's output (text) first shows them (a node id alone between blanks, never inside a longer one),
-    those it does not show after, in pytest's order. None when pytest wrote no record (its cache off or moved:
-    `-p no:cacheprovider`, `cache_dir`) or it is not one pytest writes (not JSON, not an object); a node whose value
-    is not `true` is no failure pytest recorded."""
+    those it does not show after, in the record's order (the order they failed in from pytest 7; sorted before). None
+    when pytest wrote no record (its cache off or moved: `-p no:cacheprovider`, `cache_dir`) or it is not one pytest
+    writes (not JSON, not an object); a node whose value is not `true` is no failure pytest recorded."""
     try:
         with open(os.path.join(crate, *LASTFAILED), encoding="utf-8") as f:
             record = json.load(f)

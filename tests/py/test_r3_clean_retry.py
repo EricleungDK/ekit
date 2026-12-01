@@ -502,9 +502,15 @@ class TestFailingTestsNamed(Repo):
             self.assertEqual(self.named(out + "FAILED tests/t.py::test_x - E\n"), "pytest recorded no failing test")
 
     def test_with_no_summary_the_tests_pytest_recorded_are_named(self):
-        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-rN", "-k", "not inner"),
-                         "failing tests: tests/test_a.py::test_logs, tests/test_a.py::test_br[x]], "
-                         "tests/test_a.py::test_dash[a - b], tests/test_a.py::test_fx")
+        # the output shows none of them: they come in the record's order, which differs between pytest versions (the
+        # order they failed in from pytest 7; sorted by node id before)
+        named = []
+        for out, record in pytest_runs({"tests/test_a.py": CASES}, "-rN", "-k", "not inner"):
+            self.assertEqual(sorted(record), ["tests/test_a.py::test_br[x]]", "tests/test_a.py::test_dash[a - b]",
+                                              "tests/test_a.py::test_fx", "tests/test_a.py::test_logs"])
+            named.append(self.named(out, recorded=record))
+            self.assertEqual(named[-1], "failing tests: " + ", ".join(record))
+        self.assertEqual(named[0], named[1])  # CI unset and CI=true
 
     def test_a_failing_test_the_output_does_not_show_is_named_after_those_it_shows(self):
         # -rf: the summary shows the failures, not test_fx's fixture error
