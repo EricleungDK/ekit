@@ -143,6 +143,15 @@ class TestShardUsesTheBaselinesStats(Handoff):
         self.assertEqual(r3["timing"]["listing_s"], LIST_S)
         self.assertTrue(r3["note"].endswith("; stats from the baseline (no stats run here)"), r3["note"])
 
+    def test_a_shard_whose_clean_run_fails_once_still_uses_the_baselines_stats(self):
+        # #155: before each `mutmut run` the engine removes pytest's record of failed tests, beside the stats in mutants/
+        self.baseline_cli(StatsMutmut(STATUSES))
+        fake = StatsMutmut(STATUSES, fail_run=1, flaky=True)
+        r3 = self.shard(fake, "--stats-in", self.stats)["checks"]["R3"]
+        self.assertEqual((fake.stats_runs, fake.loaded, r3["status"]), (0, ["shard"] * 3, "fail"))  # SUB2 survives
+        self.assertTrue(r3["note"].endswith("; stats from the baseline (no stats run here); the listing's clean run "
+                                            "failed (tests/test_calc.py::test_sub), its retry passed"), r3["note"])
+
     def test_the_key_names_what_the_stats_are_valid_for(self):
         self.baseline_cli(StatsMutmut(STATUSES))
         with open(os.path.join(self.stats, mutants.STATS_KEY)) as f:

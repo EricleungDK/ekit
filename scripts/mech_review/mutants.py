@@ -1379,56 +1379,40 @@ def _clean_failed(rc, text):
     return rc == 1 and ("failed to collect stats" in text or "Failed to run clean test" in text)
 
 
-ANSI = re.compile(r"\x1b\[[0-9;]*m")  # a terminal colour code: pytest colours its summary when it thinks it may
+# pytest's record of the tests that failed (its cacheprovider's `lastfailed`, the data of `--lf`), where mutmut's pytest
+# keeps it: mutmut 3.8.1 runs pytest in-process in mutants/ with `--rootdir=.`, and the cache dir is the rootdir's
+LASTFAILED = ("mutants", ".pytest_cache", "v", "cache", "lastfailed")
 
 
-SUMMARY_HEADER = re.compile(r"=+ short test summary info =+")  # pytest's header of its short test summary (-r)
-# pytest's lines after its summary: `!!! stopping after 1 failures !!!` (-x) or `!!! Interrupted: ... !!!`, and the
-# counts, `1 failed, 2 passed in 0.12s` (-q) or `=== 1 failed in 65.32s (0:01:05) ===`
-SUMMARY_END = re.compile(r"!+ .* !+|(=+ )?(no tests ran|\d+ \w+(, \d+ \w+)*) in [\d.]+s( \([\d:]+\))?( =+)?")
+def _mutmut_run(runner, argv, crate, timeout):
+    """`mutmut run` with pytest's record of failed tests removed first, so what it holds after the run is that run's
+    own: pytest keeps the entries of tests a session did not run, and adds the tests of a file whose collection failed
+    before and passes now."""
+    try:
+        os.remove(os.path.join(crate, *LASTFAILED))
+    except OSError:  # none yet (FileNotFoundError), or not a file: then nothing reads as a record
+        pass
+    return runner(argv, crate, timeout)
 
 
-def failed_tests(text, root):
-    """the tests pytest's short test summary names in mutmut's output, in order, once each: the `FAILED <nodeid>` and
-    `ERROR <nodeid or file>` lines (pytest's default -rfE: a failure, an error in collection or a fixture; each with
-    ` - <reason>` when pytest has one) of the LAST summary (a test's output may print one of its own first), from its
-    header to pytest's closing line (SUMMARY_END) or the end, colour codes dropped. Other lines in it are skipped: a
-    message of several lines (pytest does not cut it under CI=true), other summary words (-rA's PASSED, XPASS, a
-    plugin's). A node names a test only when its file (before `::`) is a file under root (the crate dir, mutmut's
-    rootdir) at head, so a message's own `FAILED x::y` line names no test unless x is a file there. Output with no
-    summary names none."""
-    lines = ANSI.sub("", text or "").splitlines()
-    heads = [i for i, line in enumerate(lines) if SUMMARY_HEADER.fullmatch(line)]
-    found = []
-    for line in lines[heads[-1] + 1:] if heads else ():
-        if SUMMARY_END.fullmatch(line):
-            break
-        word, _, rest = line.partition(" ")
-        node = _summary_node(rest) if word in ("FAILED", "ERROR") else ""
-        if node and node not in found and os.path.isfile(os.path.join(root, node.partition("::")[0])):
-            found.append(node)
-    return found
-
-
-def _summary_node(rest):
-    """the node id of a summary line, past its word: up to ` - <reason>`. A parametrize id (`[...]`, opened before the
-    first ` - `) may hold ` - ` and brackets of its own: it ends at the first `]` that ends the line or that ` - `
-    follows (`test_br[x]] - assert 0` -> `test_br[x]]`). An id with no such `]` ends at the first ` - `, so the reason
-    is never part of a node."""
-    rest = rest.strip()
-    dash = rest.find(" - ")
-    head = rest if dash == -1 else rest[:dash]
-    if "[" in head:
-        close = rest.find("]")  # a `]` before the `[` ends no id: neither ` - ` nor the line's end follows it there
-        while close != -1:
-            if rest[close + 1:close + 4] in ("", " - "):
-                return rest[:close + 1]
-            close = rest.find("]", close + 1)
-    return head
+def failed_tests(crate, text):
+    """the tests that failed in the `mutmut run` just ended in crate (#155), as pytest recorded them (LASTFAILED: each
+    node id whose report failed, a failure or an error in a fixture, and each file whose collection failed): exact
+    names, whatever the output shows (a message of several lines under CI=true, an inner run's output, a captured log).
+    In the order mutmut's output (text) first shows them, those it does not show after, in pytest's order. None when
+    pytest wrote no record (its cache off or moved: `-p no:cacheprovider`, `cache_dir`) or it cannot be read."""
+    try:
+        with open(os.path.join(crate, *LASTFAILED), encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(record, dict):
+        return []
+    return sorted(record, key=lambda node: (node not in text, text.find(node)))
 
 
 def _named(tests):
-    return ", ".join(tests) if tests else "mutmut's output named no test"
+    return ", ".join(tests) if tests else "pytest recorded no failing test"
 
 
 MUTATING = "Running mutation testing"  # mutmut 3.8.1 prints it once its clean run (and forced-fail check) passed
@@ -1444,23 +1428,23 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
     one clause per failed clean run, but for one whose retry failed it too: `; <step> clean run failed (<tests>), <how
     its retry ended, or why there was none>`; step names the run (the listing's, the mutants run's).
     Returns (rc, text, stop)."""
-    rc, text = runner(argv, crate, timeout)
+    rc, text = _mutmut_run(runner, argv, crate, timeout)
     if not _clean_failed(rc, text):
         return rc, text, _run_stopped(rc, text, ends)
     left = took = None
     if budget is not None:
         end = time.monotonic()
         took, left = end - start, budget - (end - t0)
-    first = failed_tests(text, crate)
+    first = failed_tests(crate, text)
     said = f"; {step} clean run failed ({_named(first)}), "
     if left is not None and left < took:
         # whole seconds that keep the comparison: the budget left down (never below 0), the failed run's seconds up
         run["retry"] = run.get("retry", "") + said + (f"no retry: the budget left ({max(0, math.floor(left))} s) does "
                                                       f"not hold another run of it ({math.ceil(took)} s)")
         return rc, text, _run_stopped(rc, text, ends, shard, first)
-    again, atext = runner(argv, crate, None if left is None else max(1.0, left))
+    again, atext = _mutmut_run(runner, argv, crate, None if left is None else max(1.0, left))
     if _clean_failed(again, atext):
-        tests = first + [t for t in failed_tests(atext, crate) if t not in first]
+        tests = first + [t for t in failed_tests(crate, atext) if t not in first]
         return again, atext, _run_stopped(again, atext, ends, shard, tests)
     if _run_stopped(again, atext, ends) is not None or (again == "timeout" and MUTATING not in atext):
         # not seen to pass its clean run: the budget cut it first, or it ended another way; the first run's fail stands
