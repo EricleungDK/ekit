@@ -155,11 +155,16 @@ def _valid_record(got, steps):
     return got, None
 
 
+def is_program(path):
+    """a file the OS may run: what the install must leave at program_path (a dir there is none)."""
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
 def installed(parser, at):
     """the parser's argv with its program resolved in its prefix; ParserError when the package did not install it,
     naming the install step that failed when the record (`parser-install --run`) says one did (#108)."""
     program = program_path(parser, at)
-    if not (os.path.isfile(program) and os.access(program, os.X_OK)):
+    if not is_program(program):
         raise ParserError(_not_installed(parser, at, program))
     return [program] + list(parser["command"][1:])
 

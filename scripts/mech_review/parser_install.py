@@ -51,6 +51,6 @@ def main(argv, dir_arg):
     rc = 0
     if args.run:
         out["failed"] = parser_cmd.install(parser, at, sys.stderr)["failed"] if parser else None
-        rc = 1 if out["failed"] or (out["program"] and not os.access(out["program"], os.X_OK)) else 0
+        rc = 1 if out["failed"] or (out["program"] and not parser_cmd.is_program(out["program"])) else 0
     print(json.dumps(out))
     return rc

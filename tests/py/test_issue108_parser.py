@@ -196,6 +196,24 @@ class InstallStep(Fixture):
         program = f"{self.home}/pip/mini-facts/1.0.0/bin/other-facts"
         self.assertTrue(self.note().endswith(f"(pip mini-facts 1.0.0: the install steps ran, no program at {program})"))
 
+    def test_run_exits_1_when_a_step_failed_or_left_no_program_file(self):
+        """review F2: `--run` exits 1 when a step failed, even with a program already there (a stale or planted one),
+        and when what is at the program path is no file (a dir), as the docs say."""
+        prefix = f"{self.home}/pip/mini-facts/1.0.0"
+        os.makedirs(f"{prefix}/bin")
+        with open(f"{prefix}/bin/mini-facts", "w") as f:  # a program already there; no wheel: pip's step fails
+            f.write("#!/bin/sh\n")
+        os.chmod(f"{prefix}/bin/mini-facts", 0o755)
+        rc, got = self.install()
+        self.assertEqual((rc, got["failed"]["step"]), (1, 2))
+        wheel(self.wheels)  # the steps now pass; the command names a program the package does not install: a dir there
+        self.git("checkout", "-q", "--detach", self.base)
+        base = self.commit({".ekit/adapters/mini.toml": self.text.replace('command = "mini-facts ',
+                                                                          'command = "other-facts ')})
+        os.makedirs(f"{prefix}/bin/other-facts")
+        rc, got = self.install(base)
+        self.assertEqual((rc, got["failed"], got["program"]), (1, None, f"{prefix}/bin/other-facts"))
+
     def test_a_step_that_cannot_start_is_named_with_why(self):
         tools = os.path.join(self.tmp, "only-git")  # git reads the base; no python3 to make the venv with
         os.makedirs(tools)
