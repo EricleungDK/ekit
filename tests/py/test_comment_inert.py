@@ -185,6 +185,10 @@ class TestTableCells(Inert):
         body = self.assertInert(envelope([entry(problem="parser `mini-facts` on src/a.mini: exit 2 | see `a|b`")]))
         self.assertIn("| parser `mini-facts` on src/a.mini: exit 2 \\| see `a\\|b` |", body)
 
+    def test_a_relative_link_or_image_is_one_code_span_and_a_lone_bracket_or_hash_stays_plain(self):
+        body = self.assertInert(envelope([entry(problem="see [a](x) and ![i](y.png)", forbidden="#[ignore] or [x] !")]))
+        self.assertIn("| `see [a](x) and ![i](y.png)` | #[ignore] or [x] ! |", body)
+
     def test_a_snake_case_name_stays_plain_and_an_emphasis_underscore_does_not(self):
         body = self.assertInert(envelope([entry(file="tests/test_a_b.py", problem="_x_ y")]))
         self.assertIn("| tests/test_a_b.py:7 | `_x_ y` |", body)

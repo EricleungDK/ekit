@@ -277,7 +277,8 @@ def _ready_made(waivable):
     """Per waivable entry a label and a code block holding the line to post; with 2 or more, one block for all."""
     lines = []
     for e in waivable:
-        lines += ["", f"{_text(e['id'], lead=True)} · {_span(_line(e['problem']))} ({_span(_line(e['file']) + ':' + _line(e['line']))})",
+        at = _span(_line(e['file']) + ':' + _line(e['line']))
+        lines += ["", f"{_text(e['id'], lead=True)} · {_span(_line(e['problem']))} ({at})",
                   *_code(f"/mech-waive {_line(e['id'])} {PLACEHOLDER}")]
     if len(waivable) >= 2:
         lines += ["", "All fail entries at once",
