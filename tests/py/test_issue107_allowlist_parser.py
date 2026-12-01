@@ -128,6 +128,19 @@ class Records(unittest.TestCase):
             shim = self.program("node_modules/.bin/facts.cmd")
             self.assertIsNone(self.why("npm", "@ekit/facts", shim))
 
+    def test_an_npm_bin_outside_the_package_is_refused(self):  # review F3
+        outside = self.program("elsewhere/facts.js")
+        pkg = os.path.join(self.prefix, "node_modules", "facts")
+        os.makedirs(pkg)
+        link = os.path.join(self.prefix, "node_modules", ".bin", "facts")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(outside, link)
+        for bins in ({"facts": os.path.relpath(outside, pkg)}, {"facts": outside}, outside):
+            with self.subTest(bins):
+                with open(os.path.join(pkg, "package.json"), "w") as f:
+                    json.dump({"bin": bins}, f)
+                self.assertIn("lies outside the package", self.why("npm", "facts", link))
+
     def test_cargo_crates2(self):
         prog = self.program("bin/rs-facts")
         dep = self.program("bin/helper")

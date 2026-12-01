@@ -127,6 +127,12 @@ def _listdir(path):
         raise _Unread(f"{path}: {e.strerror or e}") from None
 
 
+def _under(path, top):
+    """path is top or lies under it, as the platform compares paths."""
+    path, top = os.path.normcase(path), os.path.normcase(top).rstrip(os.sep)
+    return path == top or path.startswith(top + os.sep)
+
+
 def _same(a, b):
     return os.path.normcase(os.path.normpath(os.path.abspath(a))) == os.path.normcase(os.path.normpath(os.path.abspath(b)))
 
@@ -173,9 +179,12 @@ def _npm(prefix, package, program, name):
     target = bins.get(key)
     if not isinstance(target, str):
         return f"its package.json names no such bin ({', '.join(sorted(map(str, bins))) or 'none'})"
+    real = os.path.realpath(os.path.join(pkg, target))
+    if not _under(real, os.path.realpath(pkg)):  # review F3: `../../bin/sh` or `/bin/sh` is no program of the package
+        return f"its package.json bin `{target}` lies outside the package ({real})"
     if WIN and not os.path.islink(program):
         return None  # npm's shim on Windows: a file that runs the bin, by its name
-    if not os.path.islink(program) or not _same(os.path.realpath(program), os.path.realpath(os.path.join(pkg, target))):
+    if not os.path.islink(program) or not _same(os.path.realpath(program), real):
         return f"{program} is not npm's link to the package's bin `{target}`"
     return None
 
