@@ -281,6 +281,42 @@ class InstallStep(Fixture):
                         r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def go_on_windows(self, go_body, extra_env=None):
+        """`--run` of a go-declared parser on Windows (faked), go being a fake running go_body (None: no go at all):
+        (exit code, printed JSON, the prefix)."""
+        package = "example.com/mini/facts"
+        tools = self.fake_python3(go_body or "", name="go" if go_body else "not-go")
+        if not hasattr(self, "go_base"):
+            self.go_base = self.commit({".ekit/adapters/mini.toml": toml(installer="go", package=package)})
+        base = self.go_base
+        with mock.patch.object(parser_cmd, "WIN", True), mock.patch.dict(os.environ, {"PATH": tools, **(extra_env or {})}):
+            rc, got = self.install(base)
+        return rc, got, f"{self.home}/go/{package}/1.0.0"
+
+    def test_go_on_windows_a_failing_go_install_is_the_step_that_failed(self):
+        """F4 round 2 (N15): go's exit code is the step's; a go that is not there is exit 127 naming it, not a
+        traceback."""
+        rc, got, _ = self.go_on_windows("print('go: module not found')\nsys.exit(3)\n")
+        self.assertEqual((rc, got["failed"]["step"], got["failed"]["status"], got["failed"]["output"]),
+                         (1, 1, 3, "go: module not found"))
+        self.tmp = tempfile.mkdtemp(dir=self.tmp)  # a fresh tools dir
+        rc, got, _ = self.go_on_windows(None)
+        self.assertEqual((rc, got["failed"]["status"]), (1, 127))
+        self.assertTrue(got["failed"]["output"].startswith("cannot run go: "), got["failed"])
+
+    def test_go_on_windows_the_step_python_is_isolated(self):
+        """F4 round 2 (N13): the engine's Python runs go's step with -I: no PYTHONPATH module replaces the stdlib."""
+        planted = os.path.join(self.tmp, "planted")
+        os.makedirs(planted)
+        mark = os.path.join(self.tmp, "planted-ran")
+        with open(os.path.join(planted, "subprocess.py"), "w") as f:
+            f.write(f"open({mark!r}, 'w').close()\nraise SystemExit(9)\n")
+        rc, got, prefix = self.go_on_windows(
+            "os.makedirs(os.environ['GOBIN'], exist_ok=True)\n"
+            "open(os.path.join(os.environ['GOBIN'], 'mini-facts.exe'), 'w').close()\n"
+            "os.chmod(os.path.join(os.environ['GOBIN'], 'mini-facts.exe'), 0o755)\n", {"PYTHONPATH": planted})
+        self.assertEqual((rc, got["failed"], os.path.exists(mark)), (0, None, False))
+
     def test_go_installs_on_windows_with_no_env_program(self):
         """review F4: go's step sets GOBIN through `env`, which Windows lacks; there the engine's own Python sets it and
         starts go (argv, no shell), and the program lands where program_path looks (`<prefix>/bin/<name>.exe`)."""

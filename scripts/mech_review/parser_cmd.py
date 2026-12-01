@@ -79,7 +79,11 @@ def _pip_steps(p, v, d):
 
 
 # go on Windows (#108 F4): no `env` program there, so the engine's own Python sets GOBIN and starts go (argv, no shell)
-GO_WIN = "import os, subprocess, sys; os.environ['GOBIN'] = sys.argv[1]; sys.exit(subprocess.call(sys.argv[2:]))"
+# go's exit code is the step's; a go the OS cannot start is 127 naming why, as `env` gives on POSIX (#108 F4 round 2).
+# The step names the engine's Python (sys.executable): `parser-install --run` and `red` read the same record only under
+# the same Python, as the workflow runs both (else the record reads as another parser's: unreadable, named).
+GO_WIN = ("import os, subprocess, sys\nos.environ['GOBIN'] = sys.argv[1]\ntry:\n    rc = subprocess.call(sys.argv[2:])\n"
+          "except OSError as e:\n    print(f'cannot run {sys.argv[2]}: {e.strerror or e}')\n    rc = 127\nsys.exit(rc)")
 
 
 def _go_steps(p, v, d):
