@@ -1401,15 +1401,16 @@ def failed_tests(crate, text):
     names, whatever the output shows (a message of several lines under CI=true, an inner run's output, a captured log).
     In the order mutmut's output (text) first shows them (a node id alone between blanks, never inside a longer one),
     those it does not show after, in pytest's order. None when pytest wrote no record (its cache off or moved:
-    `-p no:cacheprovider`, `cache_dir`) or it cannot be read."""
+    `-p no:cacheprovider`, `cache_dir`) or it is not one pytest writes (not JSON, not an object); a node whose value
+    is not `true` is no failure pytest recorded."""
     try:
         with open(os.path.join(crate, *LASTFAILED), encoding="utf-8") as f:
             record = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested deeper than json reads
         return []
     if not isinstance(record, dict):
         return []
-    return sorted(record, key=lambda node: _shown_at(node, text))
+    return sorted((node for node, failed in record.items() if failed is True), key=lambda node: _shown_at(node, text))
 
 
 def _shown_at(node, text):

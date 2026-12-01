@@ -567,13 +567,23 @@ class TestPytestRecord(unittest.TestCase):
             path = os.path.join(crate, "mutants", ".pytest_cache", "v", "cache", "lastfailed")
             os.makedirs(os.path.dirname(path))
             for data in (b'{"tests/t.py::test_a": tr', b'{"tests/t.py::test_\xff": true}', b'["tests/t.py::test_a"]',
-                         b'"tests/t.py::test_a"'):
+                         b'"tests/t.py::test_a"', b"[" * 100000):  # the last: deeper than json can read
                 with open(path, "wb") as f:
                     f.write(data)
                 self.assertEqual(mutants.failed_tests(crate, "FAILED tests/t.py::test_a - E\n"), [], data)
             os.remove(path)
             os.mkdir(path)
             self.assertEqual(mutants.failed_tests(crate, "FAILED tests/t.py::test_a - E\n"), [])
+
+    def test_only_a_node_pytest_marked_failed_is_named(self):
+        # pytest writes `true` for each; any other value is no failure it recorded
+        with tempfile.TemporaryDirectory() as crate:
+            path = os.path.join(crate, "mutants", ".pytest_cache", "v", "cache", "lastfailed")
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w") as f:
+                json.dump({"t.py::test_f": False, "t.py::test_n": None, "t.py::test_0": 0, "t.py::test_s": "true",
+                           "t.py::test_1": 1, "t.py::test_t": True}, f)
+            self.assertEqual(mutants.failed_tests(crate, ""), ["t.py::test_t"])
 
 
 class TestMergedRetry(Repo):
