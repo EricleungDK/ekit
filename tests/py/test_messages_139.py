@@ -20,6 +20,17 @@ from test_r0 import caller, wf
 from test_r0_runtime import Case, adapter_text
 from test_stack_plan import PLAN, Repo
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 WF = ".github/workflows/m.yml"
 ACCEPTED = ".ekit/r0-accepted.json"
 

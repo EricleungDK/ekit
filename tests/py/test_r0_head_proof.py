@@ -17,6 +17,17 @@ import test_r0_runtime
 from scripts.mech_review import r0 as r0_mod
 from test_stack_plan import PLAN, Repo, plan
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 ADAPTERS = os.path.join(_kit.ROOT, "tests", "fixtures", "adapters")
 BROKEN = ('skip = [\n  "Disabled",\n', "skip = [\n")  # maven no longer reads @Disabled as a skip: `skip` fails
 
