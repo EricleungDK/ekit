@@ -355,6 +355,9 @@ class SetupProof(unittest.TestCase):
         self.assertIn("- Files, each by its path in the body itself (the body is read alone, so never \"above\"):", f)
         self.assertIn("A line with no sentence of the doc to quote is not this part: it goes under `## Limits (owner "
                       "decides)`.", f)
+        # the next run filed `@ExtendWith(<a condition>)` and an early return under sentences that name neither
+        self.assertIn("A sentence covers only the shapes it names: a cheat it does not name, however near, goes under "
+                      "`## Limits (owner decides)` too.", f)
 
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
