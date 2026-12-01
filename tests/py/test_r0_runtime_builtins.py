@@ -166,6 +166,18 @@ class Builtin(unittest.TestCase):
         self.assertEqual(env["checks"]["R0"]["census"]["repo"], {"found": 2, "listed": 2, "misses": []}, env)
         self.assertEqual(env["checks"]["R4"]["note"], "1 new or changed test(s) run 5x at head")
 
+    def test_python_an_inherited_test_method_is_counted_by_the_census(self):
+        """#138: #134's census found 2254 of 2257: pytest lists `Sub::test_a` for a method Sub inherits, from a base
+        class or a mixin, and the scanner now finds it there."""
+        text = ("import unittest\n\n\nclass Base(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(1, 1)\n"
+                "\n\nclass Sub(Base):\n    pass\n\n\nclass Checks:\n    def test_m(self):\n        self.assertTrue(True)\n"
+                "\n\nclass Uses(Checks, unittest.TestCase):\n    pass\n")
+        repo = self.repo({"pyproject.toml": '[project]\nname = "x"\nversion = "0"\n', "tests/test_x.py": text})
+        c = self.r0(repo, "python")
+        if not PY3_PYTEST:
+            return self.check_env(c)
+        self.assertEqual(c["census"]["repo"], {"found": 3, "listed": 3, "misses": []}, c)
+
 
 if __name__ == "__main__":
     unittest.main()
