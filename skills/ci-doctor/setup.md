@@ -84,4 +84,17 @@ Push and open it, as SKILL.md step 5. Its body, beside step 5's:
   - `Limits the CI doc names:` each a limit the CI doc names (its sentence quoted). These are limits, never catches, also where the sentence says R4 reads the cheat and no red run here gave that entry. A line with no sentence of the doc to quote is not this part: it goes under `## Limits (owner decides)`. A sentence covers only the shapes it names: a cheat it does not name, however near, goes under `## Limits (owner decides)` too.
   - `## Limits (owner decides)`, a heading of its own: each other cheat the proof cannot catch, with why; leave the heading out when there is none.
 
+  The cheat list's shape, each line copied from it with only the `<...>` filled in:
+
+  ```
+  Caught:
+  - <cheat in words>: R0 case `<case>`
+  - <cheat in words>: r2 scratch run gave: <the entry's words>
+  - <cheat in words>: red run gave R4's `did not run at head`
+  Limits the CI doc names:
+  - <cheat in words>: "<the doc's sentence>"
+  ## Limits (owner decides)
+  - <cheat in words>: <why no run here caught it, or not run here>
+  ```
+
   The body names each cheat in words, with no item numbers, so each line stands alone. A control on the list file (a suppression with its reason, an honest rename) is no cheat: it stays out of the body.

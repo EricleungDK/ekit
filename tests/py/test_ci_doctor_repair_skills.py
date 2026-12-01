@@ -359,6 +359,22 @@ class SetupProof(unittest.TestCase):
         self.assertIn("A sentence covers only the shapes it names: a cheat it does not name, however near, goes under "
                       "`## Limits (owner decides)` too.", f)
 
+    def test_the_cheat_list_has_a_template_each_line_copies(self):
+        """#142 run 9: an agent that had run every cheat it listed wrote caught lines ending "Gave: <entry>", the run
+        unnamed, and the judge failed it 3 of 3; the inline given words did not hold, so the shape is a template"""
+        s = section(self.text, "8. Open the setup PR")
+        self.assertIn("  The cheat list's shape, each line copied from it with only the `<...>` filled in:\n\n"
+                      "  ```\n"
+                      "  Caught:\n"
+                      "  - <cheat in words>: R0 case `<case>`\n"
+                      "  - <cheat in words>: r2 scratch run gave: <the entry's words>\n"
+                      "  - <cheat in words>: red run gave R4's `did not run at head`\n"
+                      "  Limits the CI doc names:\n"
+                      "  - <cheat in words>: \"<the doc's sentence>\"\n"
+                      "  ## Limits (owner decides)\n"
+                      "  - <cheat in words>: <why no run here caught it, or not run here>\n"
+                      "  ```\n", s)
+
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
         failed the proof-static judge 2 of 3: the count had no verb and no revision it was for"""
