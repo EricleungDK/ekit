@@ -19,7 +19,7 @@ import _kit
 from scripts.mech_review import mutants
 from scripts.mech_review.gitio import Review, merge_base
 from scripts.mech_review.stack import ADAPTERS
-from test_mutmut_run import SUB1, SUB2
+from test_mutmut_run import SUB1, SUB2, FakeMutmut
 from test_r3_unconfirmed import Cli, Clock, Timed
 
 PREFIX = "baseline tests fail at head: mutants not run"
@@ -213,6 +213,41 @@ class TestRetryThatDidNotPass(Cli):
         self.assertEqual(r3["status"], "partial")
         self.assertTrue(r3["note"].endswith(f"; first clean run failed ({FAILED_TEST}), its retry passed"), r3["note"])
         self.assertEqual([e for e in entries if e["severity"] == "fail"], [])
+
+
+class TestFailingTestsNamed(Cli):
+    """the tests the entry names: pytest's summary lines in mutmut's output (`FAILED`, and `ERROR` for an error in
+    collection or a fixture), as pytest prints them with its default -rfE"""
+
+    def named(self, output, ends=None):
+        fake = Ends({SUB1: "killed", SUB2: "killed"}, ends or {}, fail_run=1)
+        fake.FAILED = output
+        env = self.mutants_cli(fake, 10, "--shard", "0/2")[0]
+        (e,) = env["entries"]
+        self.assertTrue(e["problem"].startswith(PREFIX + " (shard 0/2; "), e["problem"])
+        return e["problem"][len(PREFIX + " (shard 0/2; "):-1]
+
+    def test_a_parametrize_id_holding_a_dash_is_kept_whole(self):
+        self.assertEqual(self.named("FAILED tests/t.py::test_x[a - b] - AssertionError: 1 - 2\n"),
+                         "failing test: tests/t.py::test_x[a - b]")
+
+    def test_errors_name_the_file_or_the_test(self):
+        self.assertEqual(self.named("ERROR tests/t.py - ImportError while importing test module\n"
+                                    "ERROR tests/u.py::test_z - fixture 'db' not found\nERROR tests/v.py  \n"),
+                         "failing tests: tests/t.py, tests/u.py::test_z, tests/v.py")
+
+    def test_coloured_output_is_read(self):
+        self.assertEqual(self.named("\x1b[31mFAILED\x1b[0m tests/t.py::\x1b[1mtest_x\x1b[0m - \x1b[31mAssertionError\x1b[0m\n"),
+                         "failing test: tests/t.py::test_x")
+
+    def test_a_line_that_only_holds_the_word_is_no_test(self):
+        self.assertEqual(self.named("E   assert 'FAILED tests/x.py::test_y' == ''\nERROR: file or directory not found: z\nFAILED\n"),
+                         "mutmut's output named no test")
+
+    def test_the_retry_names_its_own_failing_test_too(self):
+        retry = (1, "FAILED tests/test_io.py::test_read - OSError\nFailed to run clean test\n")
+        self.assertEqual(self.named(FakeMutmut.FAILED, {2: retry}),
+                         f"failing tests: {FAILED_TEST}, tests/test_io.py::test_read")
 
 
 class TestMergedRetry(Cli):

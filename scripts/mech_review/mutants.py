@@ -1379,14 +1379,27 @@ def _clean_failed(rc, text):
     return rc == 1 and ("failed to collect stats" in text or "Failed to run clean test" in text)
 
 
+ANSI = re.compile(r"\x1b\[[0-9;]*m")  # a terminal colour code: pytest colours its summary when it thinks it may
+
+
 def failed_tests(text):
-    """the tests pytest's summary names in mutmut's output (`FAILED <nodeid> - <reason>` lines), in order, once each."""
+    """the tests pytest's summary names in mutmut's output, in order, once each: `FAILED <nodeid> - <reason>` and
+    `ERROR <nodeid or file> - <reason>` lines (pytest's default -rfE: an error in collection or a fixture), colour codes
+    dropped. The node id ends at the first ` - ` outside its parametrize brackets, so `test_x[a - b]` stays whole."""
     found = []
-    for line in (text or "").splitlines():
-        if line.startswith("FAILED "):
-            node = line[len("FAILED "):].split(" - ", 1)[0].strip()
-            if node and node not in found:
-                found.append(node)
+    for line in ANSI.sub("", text or "").splitlines():
+        word, _, rest = line.partition(" ")
+        if word not in ("FAILED", "ERROR"):
+            continue
+        depth, end = 0, len(rest)
+        for i, ch in enumerate(rest):
+            depth += {"[": 1, "]": -1}.get(ch, 0)
+            if not depth and rest.startswith(" - ", i):
+                end = i
+                break
+        node = rest[:end].strip()
+        if node and node not in found:
+            found.append(node)
     return found
 
 
