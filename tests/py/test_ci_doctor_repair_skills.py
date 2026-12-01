@@ -324,6 +324,13 @@ class SetupProof(unittest.TestCase):
         self.assertIn("\n  - `## Limits (owner decides)`, a heading of its own:", s)
         self.assertIn("A suppression with its reason is what R2 accepts, no cheat: it stays off the list.", f)
 
+    def test_the_static_half_line_says_proved_at_the_branch_head(self):
+        """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
+        failed the proof-static judge 2 of 3: the count had no verb and no revision it was for"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("- Proof report: the static half in R0's words at the branch head (step 7's run on the committed "
+                      "files), `static half: N of N cases proved`,", f)
+
     def test_doctor_at_the_setup_head_reads_repair_and_that_is_expected(self):
         s = flat(section(self.text, "8. Open the setup PR"))
         self.assertIn("exit 0, `ok <sha> (1 to confirm)`, mode `repair`, its one entry the `adapter-file` `confirm`", s)
