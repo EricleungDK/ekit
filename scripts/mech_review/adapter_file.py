@@ -788,7 +788,7 @@ def target_os(v, field="target-os"):
 # [parser] (#27): one command in place of the patterns. These tables describe source as patterns: not with [parser]
 PATTERN_TABLES = ("lexer", "tests", "functions", "asserts", "suppressions")
 PARSER_TIMEOUT = (1, 600, 30)  # seconds per file: min, max, default
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "pwsh", "powershell", "cmd")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "pwsh", "powershell", "cmd", "ash", "mksh", "yash")
 # programs that run code they are given (a script, stdin, an option): never the parser, which is a program the package
 # installs. With SHELLS; any case, `.exe` or not
 INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|tclsh|wish)[0-9.]*|nodejs|deno|bun|irb|"
@@ -797,14 +797,18 @@ INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|t
                           # REPLs, script runners and package managers: each evaluates what it is given
                           r"ipython|ptpython|bpython|ts-node|tsx|py|npx|pnpx|bunx|yarn|pnpm|npm|uvx|pipx|pdm|poetry|"
                           r"hatch|rye|cargo|go|gem|bundle|rake|mix|elixir|iex|erl|escript|julia|swift|dotnet|mono|ghci|"
-                          r"runghc|clojure|clj|sbcl|guile|racket|node-repl|" + "|".join(SHELLS))
-# programs that run the program they are given (#107): process and namespace wrappers, a tracer, make (its recipe is a
-# shell line) and the dynamic loaders (`ld-linux-x86-64.so.2 /bin/sh` runs sh). Any case, `.exe` or not
+                          r"runghc|clojure|clj|sbcl|guile|racket|node-repl|"
+                          # the shells, versioned too (`bash-5.2`, review N2)
+                          r"(?:" + "|".join(SHELLS) + r")(?:-?[0-9][0-9.]*)?")
+# programs that run the program they are given (#107): process and namespace wrappers, tracers and debuggers, makes
+# (a recipe is a shell line) and the dynamic loaders (`ld-linux-x86-64.so.2 /bin/sh` runs sh). Any case, `.exe` or not.
+# A deny list names programs, so it misses the ones nobody named: it is the second check, behind the allowlists (ADR 0002)
 LAUNCHERS = re.compile(r"setsid|stdbuf|unshare|chroot|flock|strace|script|watch|"
-                       # every make (#107 review F7: gmake, bmake, mingw32-make, make-4.3) and the same kind of wrapper
-                       r"(?:[gb]|mingw32-)?make(?:-[0-9][0-9.]*)?|ionice|chrt|taskset|numactl|nsenter|setpriv|runuser|"
-                       r"fakeroot|proot|ltrace|gdb|valgrind|systemd-run|eatmydata|faketime|catchsegv|parallel|find|ssh|"
-                       r"docker|"
+                       # makes (#107 review F7, N2: gmake, bmake, nmake, pmake, dmake, remake, mingw32-make, make-4.3)
+                       r"(?:[gbnpd]|re|mingw32-)?make(?:-[0-9][0-9.]*)?|"
+                       r"ionice|chrt|taskset|numactl|nsenter|setpriv|runuser|fakeroot|proot|ltrace|gdb|lldb|valgrind|"
+                       r"systemd-run|systemd-nspawn|eatmydata|faketime|catchsegv|parallel|find|ssh|docker|podman|bwrap|"
+                       r"firejail|prlimit|xvfb-run|perf|rr|tini|rlwrap|torsocks|ccache|"
                        # the dynamic loaders, glibc's own `ld-2.31.so` (before 2.34) among them
                        r"ld(?:[0-9]*|-linux(?:-[a-z0-9_-]+)?|-musl-[a-z0-9_-]+|-[0-9][0-9.]*)\.so(?:\.[0-9]+)*")
 PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a bare name: no path, so it resolves in the package's prefix

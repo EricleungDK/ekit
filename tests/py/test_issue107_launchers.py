@@ -24,7 +24,11 @@ LAUNCHERS = ("setsid", "stdbuf", "unshare", "chroot", "flock", "strace", "script
              # review F7: glibc's own loader before 2.34, the other makes, and the same kind of wrapper
              "ld-2.31.so", "gmake", "bmake", "mingw32-make", "make-4.3", "ionice", "chrt", "taskset", "numactl", "nsenter",
              "setpriv", "runuser", "fakeroot", "proot", "ltrace", "gdb", "valgrind", "systemd-run", "eatmydata",
-             "faketime", "catchsegv", "parallel", "find", "ssh", "docker")
+             "faketime", "catchsegv", "parallel", "find", "ssh", "docker",
+             # review N2: more makes and more of the same kind of wrapper
+             "nmake", "pmake", "remake", "dmake", "podman", "lldb", "bwrap", "firejail", "prlimit", "xvfb-run",
+             "systemd-nspawn", "perf", "rr", "tini", "rlwrap", "torsocks", "ccache")
+SHELLS = ("ash", "mksh", "yash", "bash-5.2", "zsh-5.9")  # review N2: shells the list missed, and versioned names
 
 
 def forms(prog):
@@ -239,8 +243,34 @@ class ToolAllowlistAtRun(Case):
                          ["stryker --version: not probed (not a mutation tool the engine lists)"], r.stderr)
 
 
-def _per_program(cls):
-    for prog in LAUNCHERS:
+PARSER_SHELL = ("parser.command: `{word}` is an interpreter or shell: want the parser program the package installs (it "
+                "would run code it is given)")
+
+
+class ParserShells(unittest.TestCase):
+    """a shell is refused as the parser with the interpreter-or-shell wording (#27's), one test per name."""
+    setUp = ParserLaunchers.setUp
+
+    def refused(self, prog):
+        text = parser_toml()
+        line = next(ln for ln in text.splitlines() if ln.startswith("command = "))
+        for word in forms(prog):
+            with self.subTest(word):
+                path = os.path.join(self.tmp, "p.toml")
+                with open(path, "w") as f:
+                    f.write(text.replace(line, f'command = "{word} --stub=none"'))
+                r = r2(self.repo, self.base, self.head, adapter=path)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertEqual(r.stderr.strip(), f"mech-review: adapter file {path}: " + PARSER_SHELL.format(word=word))
+
+
+class ToolShells(Case):
+    """a shell is refused as the mutation tool as a launcher is, one test per name."""
+    refused = ToolLaunchers.refused
+
+
+def _per_program(cls, names=None):
+    for prog in names or LAUNCHERS:
         name = "test_" + prog.replace("-", "_").replace(".", "_") + "_is_refused"
         setattr(cls, name, lambda self, prog=prog: self.refused(prog))
     return cls
@@ -248,6 +278,8 @@ def _per_program(cls):
 
 _per_program(ParserLaunchers)
 _per_program(ToolLaunchers)
+_per_program(ParserShells, SHELLS)
+_per_program(ToolShells, SHELLS)
 
 
 if __name__ == "__main__":
