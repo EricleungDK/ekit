@@ -33,7 +33,7 @@ class FakeMutmut:
     the matching mutants as run. `results` lists every mutant: its status, or `not checked`. Run number fail_run fails
     its clean run (FAILED + fail_text), and so does the next run, the engine's retry of it (#155), unless flaky."""
 
-    FAILED = "....F\nFAILED tests/test_calc.py::test_sub - AssertionError: 3 != 2\n"
+    FAILED = "....F\n= short test summary info =\nFAILED tests/test_calc.py::test_sub - AssertionError: 3 != 2\n"
 
     def __init__(self, mutants, fail_run=None, leave_unrun=(), timeout_run=None, fail_text="Failed to run clean test\n",
                  early_run=None, results_rc=None, show_rc=0, edits=None, suite_fails_on=(), suite_hangs_on=(),
@@ -277,7 +277,7 @@ class TestMutmutCheck(DiffOfSub):
         self.assertEqual((check["status"], check["note"]), ("fail", "baseline tests fail at head: mutants not run"))
         self.assertEqual([e["problem"] for e in entries],
                          ["baseline tests fail at head: mutants not run (failing test: tests/test_calc.py::test_sub)"])
-        self.assertEqual(err, "mech-review: R3 fail: last 3 lines of mutmut output\n....F\n"
+        self.assertEqual(err, "mech-review: R3 fail: last 4 lines of mutmut output\n....F\n= short test summary info =\n"
                               "FAILED tests/test_calc.py::test_sub - AssertionError: 3 != 2\nFailed to run clean test\n")
         self.assertEqual(fake.runs, [[mutants.LIST_ONLY], [mutants.LIST_ONLY]])  # #155: the clean run's one retry
 

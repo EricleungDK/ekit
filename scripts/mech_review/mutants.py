@@ -1382,25 +1382,44 @@ def _clean_failed(rc, text):
 ANSI = re.compile(r"\x1b\[[0-9;]*m")  # a terminal colour code: pytest colours its summary when it thinks it may
 
 
+SUMMARY_HEADER = re.compile(r"=+ short test summary info =+")  # pytest's header of its short test summary (-r)
+SUMMARY_WORDS = ("FAILED", "ERROR", "SKIPPED", "XFAIL", "XPASS", "PASSED")  # what starts a summary line
+
+
 def failed_tests(text):
-    """the tests pytest's summary names in mutmut's output, in order, once each: `FAILED <nodeid> - <reason>` and
-    `ERROR <nodeid or file> - <reason>` lines (pytest's default -rfE: an error in collection or a fixture), colour codes
-    dropped. The node id ends at the first ` - ` outside its parametrize brackets, so `test_x[a - b]` stays whole."""
-    found = []
+    """the tests pytest's short test summary names in mutmut's output, in order, once each: its `FAILED <nodeid>` and
+    `ERROR <nodeid or file>` lines (pytest's default -rfE: a failure, an error in collection or a fixture), each
+    with ` - <reason>` when pytest has one, colour codes dropped. Only the lines right after a summary header count, up
+    to the first line that is no summary line: the same words elsewhere (a captured log's `ERROR    app:...`, a test's
+    output) name no test, and output with no summary names none."""
+    found, inside = [], False
     for line in ANSI.sub("", text or "").splitlines():
-        word, _, rest = line.partition(" ")
-        if word not in ("FAILED", "ERROR"):
+        if SUMMARY_HEADER.fullmatch(line):
+            inside = True
             continue
-        depth, end = 0, len(rest)
-        for i, ch in enumerate(rest):
-            depth += {"[": 1, "]": -1}.get(ch, 0)
-            if not depth and rest.startswith(" - ", i):
-                end = i
-                break
-        node = rest[:end].strip()
+        word, _, rest = line.partition(" ")
+        inside = inside and word in SUMMARY_WORDS
+        node = _summary_node(rest) if inside and word in ("FAILED", "ERROR") else ""
         if node and node not in found:
             found.append(node)
     return found
+
+
+def _summary_node(rest):
+    """the node id of a summary line, past its word: up to ` - <reason>`. A parametrize id (`[...]`, opened before the
+    first ` - `) may hold ` - ` and brackets of its own: it ends at the first `]` that ends the line or that ` - `
+    follows (`test_br[x]] - assert 0` -> `test_br[x]]`). An id with no such `]` ends at the first ` - `, so the reason
+    is never part of a node."""
+    rest = rest.strip()
+    dash = rest.find(" - ")
+    head = rest if dash == -1 else rest[:dash]
+    if "[" in head:
+        close = rest.find("]")  # a `]` before the `[` ends no id: neither ` - ` nor the line's end follows it there
+        while close != -1:
+            if rest[close + 1:close + 4] in ("", " - "):
+                return rest[:close + 1]
+            close = rest.find("]", close + 1)
+    return head
 
 
 def _named(tests):
