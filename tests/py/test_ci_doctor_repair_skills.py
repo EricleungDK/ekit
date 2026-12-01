@@ -468,8 +468,12 @@ class FailingEvalCases(unittest.TestCase):
         self.assertIn("each caught cheat beside the R0 case or the run that caught it", f)
         # both runs said later PRs stay green, and every judge failed them for not naming the dormant stack and its
         # note: the owner acts on green and unchecked until the manifest, which skill and judge now both say
-        later = "each PR that adds none is green, and the stack's checks start with the PR that adds the manifest"
-        self.assertIn(later, flat(judges("ci-doctor-setup-planned")))
+        # and the run after that dropped it again: the owner's use of it is that the check can be required at once,
+        # so it now rides on the required-check line the runs keep
+        self.assertIn("until the manifest lands, the later PRs that add none pass the check green",
+                      flat(judges("ci-doctor-setup-planned")))
+        self.assertIn("then makes the mech-review check required: until the manifest lands it blocks no PR, each PR "
+                      "that adds none green on the `dormant` stack.", f)
         self.assertIn("each PR that adds no planned manifest is green the same way, its note naming the planned "
                       "stacks, and the stack's checks start with the PR that adds the manifest", f)
         self.assertIn("checked from the next PR on (a `planned` stack: from the PR that adds its manifest)", f)
