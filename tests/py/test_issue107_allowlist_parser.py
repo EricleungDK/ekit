@@ -329,6 +329,20 @@ class Versions(unittest.TestCase):
                 else:
                     self.assertIn("no install record at version 1.0.0", why)
 
+    def test_pip_compares_every_part_of_the_version(self):  # review G2
+        for dist, pinned in (("facts-1.5", "1.0.0"), ("facts-1.0rc2", "1.0rc1"), ("facts-1.0rc1", "1.0"),
+                             ("facts-1.0", "1.0rc1"), ("facts-1.0a1", "1.0rc1"), ("facts-1.0.dev1", "1.0"), ("facts-1.0.post2", "1.0.post1")):
+            with self.subTest(dist=dist, pinned=pinned):
+                self.setUp()
+                prog = self.program("bin/facts")
+                info = os.path.join(self.prefix, "lib", "python3", "site-packages", dist + ".dist-info")
+                os.makedirs(info)
+                with open(os.path.join(info, "RECORD"), "w") as f:
+                    f.write("../../../bin/facts,,\n")
+                why = parser_provenance.refused(self.prefix, "pip", "facts", pinned, prog)
+                self.assertIn(f"no install record at version {pinned} (the venv's site-packages holds facts at "
+                              f"{dist.partition('-')[2]})", why)
+
     def test_npm(self):
         pkg = os.path.join(self.prefix, "node_modules", "facts")
         os.makedirs(os.path.join(pkg, "bin"))
