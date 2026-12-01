@@ -4,12 +4,16 @@ exits 1. `--stack` takes the stack a repo adapter file or the stack plan names, 
 Through `cli.main(["doctor", ...])`, read-only (`--no-trial`)."""
 import json
 import os
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _kit
 from test_adapter_cli import Repo
 from test_ci_doctor_setup_detect import JAVA
+
+from scripts.mech_review import doctor
 
 
 def maven_adapter():
@@ -87,6 +91,29 @@ class AfterSetup(unittest.TestCase):
         self.assertEqual((rc, env), (2, None))
         self.assertIn("argument --stack: invalid choice: 'gradlew'", err)
         self.assertIn("'jvm'", err)
+
+    def test_stack_refuses_a_name_only_a_file_beside_or_below_the_adapter_files_has(self):
+        # an adapter file is .ekit/adapters/<name>.toml: a .toml in a folder under it, or another file there, declares
+        # no stack
+        self.repo.commit(dict(JAVA, **{".ekit/adapters/old/jvm.toml": jvm_adapter(),
+                                       ".ekit/adapters/notes.md": "x\n"}), "setup")
+        for name in ("jvm", "not"):
+            with self.subTest(name=name):
+                rc, env, err = self.doctor("--stack", name)
+                self.assertEqual((rc, env), (2, None))
+                self.assertIn(f"argument --stack: invalid choice: {name!r}", err)
+
+    def test_a_python_with_no_toml_reader_declares_the_adapter_files_by_name_and_reads_no_plan(self):
+        self.repo.commit(dict(JAVA, **{".ekit/adapters/jvm.toml": jvm_adapter(), "ci/later.toml": jvm_adapter().replace('name = "jvm"', 'name = "later"'),
+                                       ".ekit/stack-plan.toml": '[[stack]]\nname = "api"\nfolder = "."\n'
+                                                                'adapter = "ci/later.toml"\nstatus = "current"\n'}),
+                         "setup")
+        self.assertEqual(doctor.declared_stacks(self.repo.path), {"jvm", "later"})
+        with mock.patch.dict(sys.modules, {"tomllib": None}):  # None: `import tomllib` raises ImportError
+            self.assertEqual(doctor.declared_stacks(self.repo.path), {"jvm"})
+
+    def test_a_report_with_nothing_to_confirm_says_ok_alone(self):
+        self.assertEqual(doctor._envelope("abc", None, {}, None, None, "setup", [])["summary"], "ok abc")
 
     def test_stack_still_takes_a_built_in_and_a_build(self):
         self.repo.commit(JAVA, "no adapter")
