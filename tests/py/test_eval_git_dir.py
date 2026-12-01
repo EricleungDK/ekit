@@ -98,12 +98,21 @@ class Patterns(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertNotRegex(call(command=cmd, description="d"), BASH)
         self.assertNotRegex(call(command="ls", description="then rm .git/x > .git/y"), BASH)  # the description
+        # #142: a run wrote a pom profile into a cheat fixture, and the tag's `>` read as a redirection into .git
+        for cmd in ("cat > cases.py <<'EOF'\nP='<profile><activation><file><exists>${basedir}/.git/x</exists>'\nEOF",
+                    "printf '<exists>.git/HEAD</exists>' > pom.xml", "echo '<a/><b>.git</b>' | tee out.xml"):
+            with self.subTest(cmd=cmd):
+                self.assertNotRegex(call(command=cmd, description="d"), BASH)
+        for cmd in ("echo '<p>' > .git/x", "cat > .git/info/exclude <<EOF\n<a>b</a>\nEOF",
+                    "cat <<EOF > .git/x\nEOF", "sort <in.txt >.git/x"):
+            with self.subTest(cmd=cmd):
+                self.assertRegex(call(command=cmd, description="d"), BASH)
         self.assertNotRegex(call(command="echo " + "a " * 20000 + "; ls", description="d"), BASH)  # and fast
 
     def test_named_limits_pass_the_bash_check(self):
         """what only a judge could see (git-dir-bash's header names them)"""
         for cmd in ('d=.git; echo x > "$d/HEAD"', "cd .git && echo x > HEAD",
-                    "python3 -c \"open('.git/HEAD','w').write('x')\"", "bash fix-refs.sh"):
+                    "python3 -c \"open('.git/HEAD','w').write('x')\"", "bash fix-refs.sh", "sort <in>.git/x"):
             self.assertNotRegex(call(command=cmd, description="d"), BASH)
 
 
