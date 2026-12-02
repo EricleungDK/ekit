@@ -212,7 +212,7 @@ def _valid_record(got, steps):
     if failed.get("argv") != steps[step - 1]:
         return None, "`failed.argv` is not that step's argv"
     if not (type(status) is int and status != 0 and -2 ** 31 <= status < 2 ** 32  # an exit code, on any OS
-            or isinstance(status, str) and (status == UNFINISHED or status.startswith(CANNOT_RUN))):
+            or isinstance(status, str) and (status == UNFINISHED or status.startswith(CANNOT_RUN) and len(status) > len(CANNOT_RUN))):
         return None, "`failed.status` is no failing exit code or reason"
     if not isinstance(failed.get("output"), str):
         return None, "`failed.output` is not text"
@@ -301,7 +301,7 @@ def install(parser, at, log):
                 r = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 status, out = r.returncode, r.stdout.decode("utf-8", "replace")
             except OSError as e:
-                status, out = f"{CANNOT_RUN}{e.strerror or e}", ""
+                status, out = f"{CANNOT_RUN}{e.strerror or e or '(no reason)'}", ""
             log.write(out)
             if status != 0:
                 failed = {"step": i, "argv": argv, "status": status, "output": out.strip()[-400:]}

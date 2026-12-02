@@ -295,6 +295,7 @@ class InstallStep(Fixture):
         self.assertTrue(r.stderr.startswith(f"mech-review: cannot write the install record {prefix}.install.json: "),
                         r.stderr)
         self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(os.listdir(os.path.dirname(prefix)), ["1.0.0.install.json"])  # (g): no temp file left
 
     def go_on_windows(self, go_body, extra_env=None):
         """`--run` of a go-declared parser on Windows (faked), go being a fake running go_body (None: no go at all):
@@ -487,6 +488,63 @@ class InstallStep(Fixture):
         self.assertTrue(note.endswith(f": `…{'B' * 399}`"), note)  # N7: the output's last 400 characters, no more
         self.assertLess(len(note), 1500)
 
+    def test_record_fields_are_cut_at_their_caps_exactly_and_a_trailing_backtick_is_padded(self):
+        """round 3 (c, d): the status reason shows 200 characters whole and cuts 201, the output 400 and 401 (its tail),
+        the argv 300 and 301; a field that ends with a backtick is padded inside its span."""
+        def note_for(status, output):
+            _, steps = self.steps()
+            self.plant({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": status, "output": output}})
+            return self.note()
+        note = note_for("cannot run: " + "s" * 200, "o" * 400)
+        self.assertIn(f"(cannot run: `{'s' * 200}`)", note)
+        self.assertTrue(note.endswith(f": `{'o' * 400}`"), note)
+        note = note_for("cannot run: " + "s" * 201, "o" * 401)
+        self.assertIn(f"(cannot run: `{'s' * 199}…`)", note)
+        self.assertTrue(note.endswith(f": `…{'o' * 399}`"), note)
+        self.assertIn("(cannot run: `` x` ``)", note_for("cannot run: x`", ""))
+        tail = len("/pip/mini-facts/1.0.0/bin/python -m pip install mini-facts==1.0.0")
+        for width, cut in ((300, False), (301, True)):
+            with self.subTest(argv=width):
+                at = os.path.join(self.tmp, "w")
+                at += "/" + "h" * (width - tail - len(at) - 1)
+                os.makedirs(at, exist_ok=True)
+                self.home = parser_home(self, at)
+                _, steps = self.steps()
+                argv = shlex.join(steps[1])
+                self.assertEqual(len(argv), width)
+                note = note_for("cannot run: x", "")
+                self.assertIn(f"`{argv[:299]}…`" if cut else f"`{argv}`", note)
+                shutil.rmtree(os.path.join(self.tmp, "w"))
+
+    def test_the_read_stops_at_the_cap_whatever_the_file_says(self):
+        """round 3 (b): the read loop is the only memory bound. In this process, a sparse 64 MB record makes the read
+        take at most the cap and a byte; in a child limited to 512 MB of address space, a sparse 4 GB one is named,
+        never a MemoryError."""
+        path = self.plant(b"")
+        with open(path, "wb") as f:
+            f.truncate(64 * 2 ** 20)
+        got = []
+        real = os.read
+
+        def counted(fd, n):
+            data = real(fd, n)
+            if os.fstat(fd).st_size == 64 * 2 ** 20:  # the record's reads only, not subprocess's pipes
+                got.append(len(data))
+            return data
+
+        with mock.patch.object(os, "read", counted):
+            self.assertTrue(self.note().endswith(self.unreadable("larger than 16384 bytes")))
+        self.assertTrue(got and set(got) == {16385}, got[:5])  # each read of it (R1's, R4's): the cap and one byte
+        with open(path, "wb") as f:
+            f.truncate(4 * 2 ** 30)
+        child = ("import resource, sys\nresource.setrlimit(resource.RLIMIT_AS, (2 ** 29, 2 ** 29))\n"
+                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                 "print(parser_cmd.record({'installer': 'pip', 'package': 'mini-facts', 'version': '1.0.0'}, "
+                 f"{self.home!r})[1])\n")
+        import subprocess
+        r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (0, "larger than 16384 bytes\n"), r.stderr[-2000:])
+
     def test_a_record_of_the_wrong_kind_or_size_is_named_without_a_hang_or_traceback(self):
         """F1c, F1e: only a regular file is read, no link followed and no FIFO opened, at most 16384 bytes."""
         import threading
@@ -515,6 +573,12 @@ class InstallStep(Fixture):
             "`cannot runx`": (lambda p: open(p, "w").write(json.dumps(
                 {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot runx", "output": ""}})),
                               "`failed.status` is no failing exit code or reason"),
+            "step 0": (lambda p: open(p, "w").write(json.dumps(  # round 3 (a): mutant `0 <= step`
+                {"steps": steps, "failed": {"step": 0, "argv": steps[1], "status": 1, "output": ""}})),
+                       "`failed.step` is no step number of its 2 steps"),
+            "`cannot run: ` with an empty reason": (lambda p: open(p, "w").write(json.dumps(  # round 3 (f)
+                {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run: ", "output": ""}})),
+                                                    "`failed.status` is no failing exit code or reason"),
         }
         self.good = os.path.join(self.tmp, "good.json")
         with open(self.good, "w") as f:
