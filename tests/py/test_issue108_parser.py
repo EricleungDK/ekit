@@ -190,6 +190,68 @@ class ParserStderr(ParserRun):
                         checks["R1"]["note"][:200])
 
 
+class CountingReader:
+    """a file opened for reading that counts the bytes its reads return (round 5 K1: what `_end` takes)"""
+
+    def __init__(self, path):
+        self.f = open(path, "rb", buffering=0)
+        self.got = 0
+
+    def fileno(self):
+        return self.f.fileno()
+
+    def seek(self, *a):
+        return self.f.seek(*a)
+
+    def read(self, n=-1):
+        data = self.f.read(n) if n is not None and n >= 0 else self.f.readall()
+        self.got += len(data)
+        return data
+
+    def close(self):
+        self.f.close()
+
+
+class StderrEnd(unittest.TestCase):
+    """round 5 K1, K3: `_end` reads a parser's stderr from its end only, and returns exactly the text a reader can trust."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def end_of(self, data):
+        path = os.path.join(self.tmp, "stderr")
+        with open(path, "wb") as f:
+            f.write(data)
+        r = CountingReader(path)
+        try:
+            return parser_cmd._end(r, parser_cmd.TAIL_BYTES), r.got
+        finally:
+            r.close()
+
+    def test_the_read_takes_only_the_end_of_a_huge_stderr(self):
+        """K1: on a sparse 64 MiB stderr the read takes 8192 bytes, in this process; in a child limited to 512 MB of
+        address space a sparse 4 GiB one is read too (on Windows the read is the only bound). Kills a whole read."""
+        path = os.path.join(self.tmp, "stderr")
+        with open(path, "wb") as f:
+            f.truncate(64 * 2 ** 20)
+        r = CountingReader(path)
+        try:
+            self.assertEqual((parser_cmd._end(r, parser_cmd.TAIL_BYTES), r.got), ("\0" * 8192, 8192))
+        finally:
+            r.close()
+        with open(path, "wb") as f:
+            f.truncate(4 * 2 ** 30)
+        child = ("import resource, sys\nresource.setrlimit(resource.RLIMIT_AS, (2 ** 29, 2 ** 29))\n"
+                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                 f"with open({path!r}, 'rb') as f:\n    print(len(parser_cmd._end(f, parser_cmd.TAIL_BYTES)))\n")
+        import subprocess
+        r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (0, "8192\n"), r.stderr[-2000:])
+
+
+
 def wheel(at):
     """a wheel of `mini-facts` 1.0.0 in the dir at, written by hand (no build tool, no network): its console script
     `mini-facts` runs the stub parser. pip makes the script as each OS needs it (bin/mini-facts; Scripts\\mini-facts.exe)."""
