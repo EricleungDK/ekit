@@ -60,8 +60,8 @@ def _line(text, limit=CELL_MAX):
     for c in s:
         shown = _shown(c)
         if n + len(shown) > limit:
-            while n > limit - 1:  # room for the ellipsis: an escape goes whole
-                n -= len(out.pop())
+            if n > limit - 1:  # no room for the ellipsis: the last piece goes, an escape whole (n <= limit: one does)
+                out.pop()
             return "".join(out) + "…"
         out.append(shown)
         n += len(shown)
@@ -305,7 +305,7 @@ def _ready_made(waivable):
 def _body(env, shown, json_text, omit_lines=False):
     entries = env["entries"]
     head_line = _line(headline(env), LINE_MAX).strip() or "(no summary)"  # `****`, `** **`: a rule; ` x`: literal stars
-    lines = [MARKER, "## mech-review", "", f"**{_text(head_line, limit=LINE_MAX)}**", ""]
+    lines = [MARKER, "## mech-review", "", f"**{_text(head_line, limit=None)}**", ""]
     stacks = _stack_rows(env)
     if stacks:
         lines += stacks + [""]

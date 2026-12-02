@@ -413,6 +413,8 @@ class TestEveryField(Inert):
                       self.assertInert(envelope([entry(problem="a" * (n - 6) + "\u202e")])))
         self.assertIn("| " + "a" * (n - 5) + "… |",  # one over: the escape does not fit beside the ellipsis
                       self.assertInert(envelope([entry(problem="a" * (n - 5) + "\u202e")])))
+        self.assertIn("| " + "a" * (n - 1) + "… |",  # the text before the escape fills the room beside the ellipsis
+                      self.assertInert(envelope([entry(problem="a" * (n - 1) + "\u202e")])))
 
     def test_a_file_and_a_line_both_at_the_cell_bound_are_kept_whole(self):
         n = comment.CELL_MAX
@@ -424,6 +426,8 @@ class TestEveryField(Inert):
         body = self.assertInert(envelope([w], R1={"status": "n/a", "note": "x | y"}))
         self.assertIn("\nDid not run: R1 (x \\| y)\n", body)
         self.assertIn("\nWaived: R2-deadbeef by `eric`: a\\|b\n", body)
+        body = self.assertInert(envelope([], R1={"status": "n/a", "note": "a|b @x"}))
+        self.assertIn("\nDid not run: R1 (`a|b @x`)\n", body)  # outside the table a span keeps its pipe as written
 
     def test_the_five_slowest_mutants_are_named(self):
         slow = [{"name": f"m{i}", "s": 1} for i in range(1, 7)]
