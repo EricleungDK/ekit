@@ -408,12 +408,27 @@ class SetupProof(unittest.TestCase):
         self.assertIn("| Cheat list | `Caught:`, then `Limits the CI doc names:` |", guide)
         self.assertIn("caught by an R0 case, an `r2` run or the red run's R4 entry (the line names which)", guide)
 
+    def test_the_static_half_says_which_cases_the_seed_builds(self):
+        """#142 commands 12, 14, 15: the judge read a body that listed only the fixture files and said R0 has no
+        `delete`, `comment-out` or `rename` case. r0.py's CASES build those (how "core") from the seed"""
+        line = ("`R0 builds delete, comment-out, rename, rename-same-asserts and reorder-asserts from the seed test, with "
+                "no fixture file of their own; skip, expected-value, weaken-assert, suppression, helper-asserts and the "
+                "three source- cases each read their own fixture file.`")
+        self.assertIn("`static half: N of N cases proved`, then this line: " + line,
+                      flat(section(self.text, "8. Open the setup PR")))
+        from scripts.mech_review import r0  # the line must stay true of the engine
+        core = [c.name for c in r0.CASES if c.how == "core"]
+        fixture = [c.name for c in r0.CASES if c.how == "fixture"]
+        self.assertEqual(core, ["delete", "comment-out", "rename", "rename-same-asserts", "reorder-asserts"])
+        self.assertEqual(fixture, ["skip", "expected-value", "weaken-assert", "suppression", "helper-asserts",
+                                   "source-ident-chars", "source-empty-asserts", "source-unbalanced-brackets"])
+
     def test_the_static_half_line_says_proved_at_the_branch_head(self):
         """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
         failed the proof-static judge 2 of 3: the count had no verb and no revision it was for"""
         f = flat(section(self.text, "8. Open the setup PR"))
         self.assertIn("- Proof report: the static half in R0's words at the branch head (step 7's run on the committed "
-                      "files), `static half: N of N cases proved`;", f)
+                      "files), `static half: N of N cases proved`, then this line:", f)
 
     def test_doctor_at_the_setup_head_reads_repair_and_that_is_expected(self):
         s = flat(section(self.text, "8. Open the setup PR"))
