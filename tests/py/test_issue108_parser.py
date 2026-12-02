@@ -251,6 +251,29 @@ class StderrEnd(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (0, "8192\n"), r.stderr[-2000:])
 
 
+    def test_the_end_of_stderr_starts_at_a_whole_character(self):
+        """K3: files of 0, 1, 8191 and 8192 bytes are read whole; past 8192 bytes the read starts 8192 bytes from the
+        end and drops the 1 to 3 bytes of a character the seek landed inside, never a character's first byte; a run of
+        continuation bytes loses 3, no more; any other bad byte is shown as U+FFFD, never dropped. Kills a seek one
+        off, no drop, a drop of 4, a 0x80 mask, errors="ignore" and TAIL_BYTES=1000."""
+        for size in (0, 1, 8191, 8192):
+            with self.subTest(size=size):
+                self.assertEqual(self.end_of(b"z" * size)[0], "z" * size)
+        for size in (8193, 20000):
+            seek = size - 8192
+            for char in ("\u00e9", "\u20ac", "\U0001f600"):  # 2, 3 and 4 bytes
+                raw = char.encode()
+                for inside in range(len(raw)):  # bytes of the character before the seek point: 0, its whole self
+                    with self.subTest(size=size, width=len(raw), before_seek=inside):
+                        after = size - (seek - inside) - len(raw)
+                        data = b"a" * (seek - inside) + raw + b"b" * after
+                        want = (char if inside == 0 else "") + "b" * after
+                        self.assertEqual(self.end_of(data)[0], want)
+            with self.subTest(size=size, case="continuation bytes only"):
+                self.assertEqual(self.end_of(b"\x80" * size)[0], "\ufffd" * (8192 - 3))
+            with self.subTest(size=size, case="a bad byte"):
+                self.assertEqual(self.end_of(b"c" * (size - 2) + b"\xffd")[0], "c" * 8190 + "\ufffdd")
+
 
 def wheel(at):
     """a wheel of `mini-facts` 1.0.0 in the dir at, written by hand (no build tool, no network): its console script
