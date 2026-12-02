@@ -267,7 +267,7 @@ class TestInvisibleCharacters(Inert):
     IGNORABLE = ("\u034f", "\ufe0f", "\U000e0100", "\u17b4", "\u17b5", "\u115f", "\u1160", "\u3164", "\uffa0",
                  "\u00ad", "\u061c", "\u180b", "\u180f", "\u200b", "\u200f", "\u202a", "\u202e", "\u2060",
                  "\u206f", "\ufe00", "\ufeff", "\ufff0", "\ufff8", "\U0001bca0", "\U0001bca3", "\U0001d173",
-                 "\U0001d17a", "\U000e0000", "\U000e0fff")
+                 "\U0001d17a", "\U000e0000", "\U000e0fff", "\U000e007f", "\U000e01ef")
     OTHER_HIDDEN = ("\ue000", "\U0010fffd", "\u0378")  # private use (Co), unassigned (Cn)
 
     def test_default_ignorable_private_use_and_unassigned_characters_are_shown_as_escapes(self):
@@ -363,7 +363,7 @@ class TestEveryField(Inert):
             self.assertIn(f"line 2: starts a block: {rule!r}", problems(f"{comment.MARKER}\n\n{rule}\n", None))
 
     def test_the_headline_the_head_and_a_crash_reason_are_cut_at_line_max(self):
-        n = comment.LINE_MAX
+        n = 1000  # the CI doc's bound for these lines
         env = envelope([])
         env["summary"], env["head"] = "s" * (n + 500), "h" * (n + 500)
         body = self.assertInert(env)
