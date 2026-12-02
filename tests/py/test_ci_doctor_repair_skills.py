@@ -603,7 +603,9 @@ class FailingEvalCases(unittest.TestCase):
         # fact as a line of its own, in given words
         self.assertIn("a line of the body in these words, the manifest named: ``Later PRs: until `<manifest>` lands, "
                       "a PR that does not add it passes this check green, so the check can be required right after "
-                      "this merge.``", f)
+                      "this merge. The PR that adds `<manifest>` turns this plan entry `current`.``", f)
+        # #142 command 16: a run's body never said the entry turns `current` (turns-current failed): it rides on the
+        # given line now
         self.assertIn("each PR that adds no planned manifest is green the same way, its note naming the planned "
                       "stacks, and the stack's checks start with the PR that adds the manifest", f)
         self.assertIn("checked from the next PR on (a `planned` stack: from the PR that adds its manifest)", f)
