@@ -6,6 +6,7 @@ list a second check beside both. Through cli.main in this process: the load erro
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import unittest
@@ -15,7 +16,7 @@ import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import adapter_file, programs
 from test_adapter_cli import BASE, Repo, r2
 from test_adapter_mutation_cli import ELEMENTS, STUB, Case, adapter_text
-from test_parser_cli import parser_toml
+from test_parser_cli import parser_home, parser_toml
 
 # the issue's list: each program runs the program (or the make recipe) it is given
 LAUNCHERS = ("setsid", "stdbuf", "unshare", "chroot", "flock", "strace", "script", "watch", "make",
@@ -293,6 +294,18 @@ class DenyListWholeNames(unittest.TestCase):
                 self.assertEqual(adapter_file.load(path).parser["command"][0], word)
                 r = r2(self.repo, self.base, self.head, adapter=path)
                 self.assertNotEqual(r.returncode, 2, r.stderr)
+
+    def test_an_installed_parser_with_such_a_name_runs(self):  # the run-time deny-list check is reached and passes
+        home = parser_home(self)
+        ran = os.path.join(self.tmp, "ran.jsonl")
+        path = os.path.join(self.tmp, "perf.toml")
+        with open(path, "w") as f:
+            f.write(parser_toml("--record " + shlex.quote(ran), package="perf-lint"))
+        self.assertTrue(home)
+        r = r2(self.repo, self.base, self.head, adapter=path)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        self.assertNotIn("CI", [e["check"] for e in json.loads(r.stdout)["entries"]], r.stdout)  # no parser failure
+        self.assertTrue(os.path.exists(ran), "the parser perf-lint did not run")
 
 
 class ToolDenyListWholeNames(Case):
