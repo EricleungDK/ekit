@@ -288,32 +288,47 @@ MAX_ROW = 64 * 1024  # bytes of the RECORD row that names the program: pip write
 
 
 def _lists(data, site, program):
-    """True when a row of the RECORD data (bytes, pip's CSV) has program as its first field, relative to site as pip
-    writes it (`../../../bin/x`, `/` between parts). Only a row that starts with the wanted path is read, as CSV, and
-    at most MAX_ROW bytes of it; the rest of the record is not parsed or validated (pip never writes a row that is not
-    CSV; whoever can write one can write a clean record), so a record with a bad row after the one naming the program
-    passes, and one with a bad row before it too. Linear in the data, bounded in memory: the wanted path is searched in
-    the bytes (a record that never holds it is not read further), each place it occurs is checked to start a line, no
-    row is split into fields but that one, and nothing is copied but, on a Windows host, the bytes folded once (`\\` to
-    `/`, ASCII lower case: a Windows path compares so) (#107 review round 6)."""
+    """True when a row of the RECORD data (bytes, pip's CSV) names program as its whole first field, relative to site
+    as pip writes it (`../../../bin/x`, `/` between parts; quoted, `"../../../bin/x"`, when it holds a comma, quote or
+    line break). Each place the wanted path occurs is checked with the bytes around it, in O(1), before any row is
+    read: it must start a row outside any quoted field (the quotes before it are counted as the search goes, once), and
+    the field must end right after it (unquoted: `,` or the row end; quoted: the closing `"`, then `,` or the row end),
+    so a field that only starts with the path (`"../../../bin/x\\ny"`, `x-gui`) is not it. The first such row, at
+    most MAX_ROW bytes, is read as strict CSV: one that is not is the record's refusal (csv.Error); the rest of the
+    record is not read (pip writes every row as CSV; whoever can write a bad row can write a clean record), so a bad
+    row before or after the naming one does not matter. Linear in the data, bounded in memory: on a Windows host the
+    bytes are folded first (ASCII lower case, then `\\` to `/`: two copies of the record), nothing else is copied but
+    the one row (#107 review rounds 6 and 7)."""
     want = os.path.relpath(program, site).replace(os.sep, "/")
     if _win():  # unreached by pip today (parser_cmd installs into bin/); #108 adds the Windows Scripts/ layout
         want, data = want.lower(), data.lower().replace(b"\\", b"/")
     w = want.encode("utf-8")
+    quotes, counted = 0, 0
     at = data.find(w)
     while at != -1:
-        start = at - 1 if at and data[at - 1:at] == b'"' else at  # `"<path>",...`: a quoted first field
-        if start == 0 or data[start - 1:start] in (b"\n", b"\r"):
-            ends = [e for e in (data.find(b"\n", at, start + MAX_ROW + 1), data.find(b"\r", at, start + MAX_ROW + 1))
-                    if e != -1]
-            end = min(ends) if ends else len(data)
-            if end - start > MAX_ROW:
-                raise csv.Error(f"a row past {MAX_ROW} bytes")
-            row = next(csv.reader([data[start:end].decode("utf-8")]), [])
-            if row and row[0] == want:  # the data was folded on a Windows host
-                return True
+        quoted = at > 0 and data[at - 1] == 0x22  # `"`
+        start = at - 1 if quoted else at
+        quotes += data.count(b'"', counted, start)
+        counted = start
+        after = at + len(w)
+        if quoted:
+            ends = data[after:after + 1] == b'"' and data[after + 1:after + 2] in (b",", b"\r", b"\n", b"")
+        else:
+            ends = data[after:after + 1] in (b",", b"\r", b"\n", b"")
+        if ends and quotes % 2 == 0 and (start == 0 or data[start - 1] in (0x0A, 0x0D)):
+            return _row(data, start) == want
         at = data.find(w, at + 1)
     return False
+
+
+def _row(data, start):
+    """the first field of the row at start, read as strict CSV, the row at most MAX_ROW bytes; csv.Error otherwise."""
+    cut = data[start:start + MAX_ROW + 1]
+    ends = [e for e in (cut.find(b"\n"), cut.find(b"\r")) if e != -1]
+    end = min(ends) if ends else len(cut)
+    if end > MAX_ROW:
+        raise csv.Error(f"a row past {MAX_ROW} bytes")
+    return next(csv.reader([cut[:end].decode("utf-8")], strict=True))[0]
 
 
 def _npm(prefix, package, version, program, name):

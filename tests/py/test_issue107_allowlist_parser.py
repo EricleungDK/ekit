@@ -359,6 +359,21 @@ class Pinned(unittest.TestCase):
         self.assertIsNone(self.why("pip", "facts", prog))
 
 
+# the RECORD real pip 26.2.2 wrote installing a wheel `evil` 1.0.0 whose one script is named `facts\nx` (a hand-built
+# wheel with `evil-1.0.0.data/scripts/facts\nx`, `pip install --no-index ./evil-1.0.0-py3-none-any.whl` into a fresh
+# venv): its first row is the quoted field `../../../bin/facts\nx`, which only starts with the path of `bin/facts`
+PIP_26_2_2_RECORD = (
+    b'"../../../bin/facts\nx",,\r\n'
+    b"evil-1.0.0.data/scripts/factsx,sha256=v5SXsQYzGrJAXNZRz5YIN7DLv3dc9slhMwAUsFa9pAE,18\r\n"
+    b"evil-1.0.0.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4\r\n"
+    b"evil-1.0.0.dist-info/METADATA,sha256=SxgdtKeE3cVeAE5jlLX0Q6Pi8wHVE7lAlbsMdkDLT0s,48\r\n"
+    b"evil-1.0.0.dist-info/RECORD,,\r\n"
+    b"evil-1.0.0.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\r\n"
+    b"evil-1.0.0.dist-info/WHEEL,sha256=aqXGFb0UxhuyESyS_oF0S_8090OgK_qCvBIDoiT0S30,75\r\n"
+    b"evil-1.0.0.dist-info/direct_url.json,sha256=7YnmYvf_qErPyCpvGyorp4JO18Es72V9QjOXNlKXd5c,322\r\n"
+    b"evil/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\r\n")
+
+
 class PipRows(unittest.TestCase):
     """review round 6, H3 and H4: a RECORD row names the program only by its whole first field, as pip writes it;
     on a Windows host `\\` and `/` and ASCII case compare equal."""
@@ -381,6 +396,44 @@ class PipRows(unittest.TestCase):
             with self.subTest(rows):
                 self.record(rows)
                 self.assertIsNone(self.why("pip", "facts", prog))
+
+    def test_a_quoted_first_field_that_only_starts_with_the_path_is_not_the_program(self):  # review round 7, J1
+        prog = self.program("bin/facts")
+        info = os.path.join(self.prefix, "lib", "python3", "site-packages", "evil-1.0.0.dist-info")
+        os.makedirs(info)
+        with open(os.path.join(info, "RECORD"), "wb") as f:
+            f.write(PIP_26_2_2_RECORD)
+        self.assertIn("does not list", parser_provenance.refused(self.prefix, "pip", "evil", "1.0.0", prog))
+        for rows in ('"../../../bin/facts\nx",,\n', '"../../../bin/facts\r\nx",1\n',
+                     '"junk\n../../../bin/facts,x",1\n', '"junk\n"../../../bin/facts",1\n'):
+            with self.subTest(rows):
+                self.record(rows)
+                self.assertIn("does not list", self.why("pip", "facts", prog))
+
+    def test_the_first_row_naming_the_program_counts_whatever_comes_before_it(self):
+        prog = self.program("bin/facts")
+        for rows, ok in (("../../../bin/facts-gui2,,\n../../../bin/facts,,\n", True),  # a prefix hit, then the row
+                         ("../../../bin/facts-gui2,../../../bin/facts,1\n", False),  # the path in a later field
+                         ("a,,\r../../../bin/facts,,\rb,,\r", True)):  # CR line ends, the row not the last
+            with self.subTest(rows):
+                self.record(rows)
+                why = self.why("pip", "facts", prog)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("does not list", why)
+
+    def test_the_naming_row_is_at_most_65536_bytes(self):
+        prog = self.program("bin/facts")
+        head = "../../../bin/facts,"
+        for size, ok in ((65536, True), (65537, False)):
+            with self.subTest(size):
+                self.record(head + "x" * (size - len(head)) + "\n")
+                why = self.why("pip", "facts", prog)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("is not a RECORD (a row past 65536 bytes)", why)
 
     def test_a_windows_host_folds_separators_and_case(self):
         prog = self.program("Scripts/facts.exe")
