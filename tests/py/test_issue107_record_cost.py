@@ -6,7 +6,7 @@ that is killed past the bound: a regression is a failed assert, never a hung sui
 peak memory (getrusage), so the bound is the check's, not the interpreter start's.
 
 Caps (literals, as the docs state them): a pip RECORD 8 MiB, a package.json, .crates2.json or gemspec 1 MiB. Bounds:
-TIME_S per check (measured on an idle box at well under a tenth of it; the headroom is for a loaded CI runner) and
+TIME_S per check (measured on an idle box at 1.8 s at worst; the headroom is for a loaded CI runner) and
 PEAK_MIB of peak memory for the child, interpreter included."""
 import json
 import os
@@ -21,7 +21,7 @@ from scripts.mech_review import parser_provenance
 RECORD_CAP = 8 * 1024 * 1024
 JSON_CAP = 1024 * 1024
 GEM_CAP = 1024 * 1024
-TIME_S = 6.0  # seconds for one refused() call, MAX_RECORDS records read
+TIME_S = 8.0  # seconds for one refused() call: the worst measured is 1.8 s (4 RECORDs read row by row)
 PEAK_MIB = 160  # peak RSS of the child, a 3.x interpreter (about 10 MiB) included
 CHILD = r"""
 import json, resource, sys, time
@@ -95,13 +95,15 @@ class Cost(unittest.TestCase):
             "one huge field": fill('"', "x", '"\n' + WANT, RECORD_CAP),
             "quotes": fill("", '"",\n', WANT, RECORD_CAP),
             "no row lists it": fill("", "a\n", "", RECORD_CAP),
+            # the wanted path in the text but in no row's first field: every row of every record is read
+            "the path only in a later field": fill("", "a\n", "x," + WANT, RECORD_CAP),
         }
         for label, body in shapes.items():
             for versions in (("1.0.0",), ("1", "1.0", "1.0.0", "1.0.0.0")):  # alone, and MAX_RECORDS records
                 with self.subTest(label, records=len(versions)):
                     prefix, prog = self.pip(body, versions)
                     why = self.bounded(f"pip {label} x{len(versions)}", prefix, "pip", prog)
-                    if label in ("one huge field", "no row lists it"):
+                    if label in ("one huge field", "no row lists it", "the path only in a later field"):
                         self.assertIsInstance(why, str)
                     else:
                         self.assertIsNone(why)  # the last row lists it: every row was read
