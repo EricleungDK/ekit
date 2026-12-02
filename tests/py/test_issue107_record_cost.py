@@ -43,10 +43,13 @@ print(json.dumps({"s": time.perf_counter() - t, "why": why, "peak_mib": peak_mib
 WANT = "../../../bin/facts,,\n"
 
 
+def _size(text):
+    return len(text.encode("utf-8"))
+
+
 def fill(head, unit, tail, cap):
     """head, then unit repeated, then tail: as many units as keep the whole at most cap bytes of UTF-8."""
-    size = lambda t: len(t.encode("utf-8"))  # noqa: E731
-    n = (cap - size(head) - size(tail)) // size(unit)
+    n = (cap - _size(head) - _size(tail)) // _size(unit)
     return head + unit * n + tail
 
 
