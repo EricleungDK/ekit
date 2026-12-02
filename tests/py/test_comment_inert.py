@@ -172,13 +172,13 @@ class TestTableCells(Inert):
         self.assertIn("| `names no such bin (@everyone ![x](https://e.vil/p.png)` |", body)
 
     def test_a_cut_at_every_place_near_the_bound_leaves_no_span_open_no_half_escape_and_the_row_whole(self):
-        for tail in ("`@x <b>`", "a\\|b `c|d` e", "\\\\\\|", "`` `@x` ``", "|||", "\\", "`", "‮‮"):
+        for tail in ("`@x <b>`", "a\\|b `c|d` e", "\\\\\\|", "`` `@x` ``", "|||", "\\", "`", "\u202e\u202e"):
             for k in range(comment.CELL_MAX - 12, comment.CELL_MAX + 4):
                 with self.subTest(tail=tail, k=k):
                     self.assertInert(envelope([entry(problem="p" * k + tail, file="f" * k + tail, forbidden=tail * 40)]))
 
     def test_an_escape_is_never_cut_in_half(self):
-        body = comment.render(envelope([entry(problem="a" * (comment.CELL_MAX - 3) + "‮" * 3)]))
+        body = comment.render(envelope([entry(problem="a" * (comment.CELL_MAX - 3) + "\u202e" * 3)]))
         self.assertIn("| " + "a" * (comment.CELL_MAX - 3) + "… |", body)  # the escape is six characters: no room
 
     def test_an_ordinary_problem_with_its_own_code_span_reads_as_written(self):
@@ -217,7 +217,7 @@ class TestNotRunLine(Inert):
 
 
 class TestInvisibleCharacters(Inert):
-    TEXT = "a‮b⁦c​d\x1b[31me\x85f g h﻿i\udc80j\U000e0041k"
+    TEXT = "a\u202eb\u2066c\u200bd\x1b[31me\x85f\u2028g\u2029h\ufeffi\udc80j\U000e0041k"
     SHOWN = "a\\u202eb\\u2066c\\u200bd\\x1b[31me\\x85f\\u2028g\\u2029h\\ufeffi\\udc80j\\U000e0041k"
 
     def test_controls_bidi_zero_width_and_lone_surrogates_are_shown_as_escapes(self):
@@ -305,8 +305,8 @@ class TestResultJson(unittest.TestCase):
 
 
 ALPHABET = list("`````\\\\|||@<>[]()!*_~#$&:/.-+=1 aZ\n\r\t") + ["www.", "://", "GH-", "<!--", "</details>", "&amp;",
-                                                                    "‮", "⁦", "​", "\x00", "\x1b", "\x85",
-                                                                    " ", "\udc80", "﻿", "é", "…"]
+                                                                    "\u202e", "\u2066", "\u200b", "\x00", "\x1b", "\x85",
+                                                                    "\u2028", "\udc80", "\ufeff", "é", "…"]
 
 
 class TestFuzz(Inert):
