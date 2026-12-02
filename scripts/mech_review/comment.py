@@ -5,6 +5,7 @@ Stdlib only.
 """
 import json
 import re
+import unicodedata
 
 from .mutants import risk_of, risk_text
 from .waiver import MARKER, PLACEHOLDER
@@ -15,23 +16,106 @@ WAIVER_LINES_MAX = 20  # per kind: Waived, Waiver ignored
 CUT_NOTE = "Comment cut at the size limit. Full result: `mech-review-json` artifact of this run."
 
 
-def _line(text):
-    """One line, cut to CELL_MAX like a table cell."""
-    s = str(text).replace("\r", " ").replace("\n", " ")
-    if len(s) > CELL_MAX:
-        s = s[:CELL_MAX - 1] + "…"
-    return s
+LINE_MAX = 1000  # a line that is no cell: the headline, the head, a crash reason
+_HIDDEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")  # controls, bidi and zero-width, lone surrogates, line separators
+# Default_Ignorable_Code_Point, from Unicode DerivedCoreProperties.txt (15.0; checked against Perl's Unicode::UCD 15.0.0):
+# the [first, last] ranges, sorted. Characters that draw nothing whatever their category: variation selectors, the
+# combining grapheme joiner, Hangul fillers (letters to isalnum), Khmer inherent vowels, tag characters.
+_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+              (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+              (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+              (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_IGNORABLE_RE = re.compile("[" + "".join(f"\\U{a:08x}-\\U{b:08x}" for a, b in _IGNORABLE) + "]")
+_PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#>")  # with letters and digits: text that renders as itself, outside a code span
+# what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1),
+# an emoji shortcode (:shipit:, :+1:; not file.py:12: or a::b). Accepted as plain, all pointing at GitHub's or the repo
+# admin's own targets: a shortcode of digits only (:100:) or glued to another colon, a bare hex string (a commit link
+# when one exists) and a repo's own autolink prefix (JIRA-123).
+_LINKS = re.compile(r"://|www\.|\]\(|#\d|\bgh-\d|(?<!:):(?:[\w+-]*[a-z][\w+-]*|[+-]1):(?!:)", re.I)
+_RUN = re.compile(r"`+")
+# an underscore run with a letter or digit on both sides: inside a word, so it opens and closes no emphasis (CommonMark:
+# both left- and right-flanking, and it follows a letter or digit)
+_IN_WORD = re.compile(r"(?<=[^\W_])_+(?=[^\W_])")
+_NOT_PLAIN = re.compile("[^\\w" + re.escape("".join(sorted(_PLAIN))) + "]|_")  # \w: isalnum, and the underscore
+
+
+def _shown(ch):
+    """A character as the comment shows it: line breaks and tabs as a space, an invisible one (a _HIDDEN category or
+    _IGNORABLE) as its escape."""
+    if ch in "\r\n\t":
+        return " "
+    if (ch.isprintable() or unicodedata.category(ch) not in _HIDDEN) and not _IGNORABLE_RE.match(ch):
+        return ch
+    o = ord(ch)
+    return f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}" if o < 0x10000 else f"\\U{o:08x}"
+
+
+def _line(text, limit=CELL_MAX):
+    """One line, cut to `limit` (CELL_MAX like a table cell) with an ellipsis. A control, bidi or zero-width character
+    or a lone surrogate is shown as its escape (\\u202e), never emitted, and a cut never halves an escape."""
+    s = str(text)[:limit + 1]  # each character shows as one or more
+    if s.isprintable() and not _IGNORABLE_RE.search(s):  # the common case: isprintable is False for every _HIDDEN
+        return s if len(s) <= limit else s[:limit - 1] + "…"
+    shown = [_shown(c) for c in s]
+    if sum(map(len, shown)) <= limit:
+        return "".join(shown)
+    out, n = [], 0
+    for s in shown:
+        if n + len(s) > limit - 1:
+            break
+        out.append(s)
+        n += len(s)
+    return "".join(out) + "…"
+
+
+def _pieces(text):
+    """[(is a code span, piece)]: the well-formed code spans of a line (CommonMark: a backtick run closed by the next
+    run of the same length) and the text between them, in order. A run left open stays in the text between."""
+    out, pos, scan = [], 0, 0
+    while True:
+        m = _RUN.search(text, scan)
+        if not m:
+            return out + [(False, text[pos:])]
+        close = re.compile(f"(?<!`){m.group()}(?!`)").search(text, m.end())
+        if close is None:
+            scan = m.end()
+            continue
+        out += [(False, text[pos:m.start()]), (True, text[m.start():close.end()])]
+        pos = scan = close.end()
+
+
+def _plain(piece):
+    """True when text between code spans renders as itself: letters, digits and _PLAIN only (underscores only inside a
+    word: x_add__mutmut_1, not __init__), and no autolink."""
+    return not _NOT_PLAIN.search(_IN_WORD.sub("", piece)) and not _LINKS.search(piece)
+
+
+def _text(text, lead=False, limit=CELL_MAX, cell=False):
+    """PR-controlled text made inert, after the cut: one line (_line), then as written when every part outside its own
+    code spans is plain (its pipes escaped), else the whole line as one code span (_span), so no mention, link, image,
+    HTML, entity, emphasis or block renders. `lead`: the text starts a line, so it is as written only when it starts
+    with a letter. `cell`: in a table cell every pipe is escaped, in a code span too, so the backslash run before each
+    pipe is odd: a table scanner that pairs `\\x` sees no cell end, and cmark-gfm, which drops one backslash before a
+    pipe, shows an even run in the text as it was (an odd one with one backslash more)."""
+    s = _line(text, limit)
+    parts = _pieces(s)
+    if all(_plain(p) for is_span, p in parts if not is_span) and (s[:1].isalpha() or not lead):
+        s = "".join(p if is_span or cell else p.replace("|", "\\|") for is_span, p in parts)
+    else:
+        s = _span(s)
+    return re.sub(r"(\\*)\|", lambda m: m.group(1) + "\\" * (len(m.group(1)) % 2) + "\\|", s) if cell else s
 
 
 def _cell(text):
-    return _line(text).replace("|", "\\|")
+    """A table cell: _text with every pipe escaped."""
+    return _text(text, cell=True)
 
 
 def _span(text):
     """A code span for text from the PR outside the table: no markdown, HTML or @-ping. Its delimiter is longer than
-    any backtick run inside; text that starts or ends with a backtick is padded with a space."""
+    any backtick run inside; text that starts or ends with a backtick is padded with a space, and empty text is one."""
     d = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    pad = " " if text.startswith("`") or text.endswith("`") or not text else ""
     return f"{d}{pad}{text}{pad}{d}"
 
 
@@ -108,7 +192,7 @@ def _timing_lines(env):
         lines.append(f"R3 by risk class, tested/total: {risk}")
     slow = [x for x in (t.get("slowest") or []) if isinstance(x, dict) and _num(x.get("s"))]
     if c.get("status") == "partial" and slow:
-        names = [f"{_cell(x.get('name', '')).replace('`', chr(39))} {_fmt(x['s'])}s" for x in slow[:5]]
+        names = [f"{_text(str(x.get('name', '')).replace('`', chr(39)))} {_fmt(x['s'])}s" for x in slow[:5]]
         lines.append("R3 slowest: " + ", ".join(names))
     return lines
 
@@ -122,7 +206,8 @@ def _table(entries, by_stack=False):
     ]
     for e in entries:
         stack = f" {_cell(e.get('stack', ''))} |" if by_stack else ""
-        rows.append(f"| {_cell(e['id'])} |{stack} {_cell(_label(e))} | {_cell(e['file'])}:{e['line']} | "
+        at = _text(f"{_line(e['file'])}:{_line(e['line'])}", limit=2 * CELL_MAX + 1, cell=True)  # one text: no URL across
+        rows.append(f"| {_cell(e['id'])} |{stack} {_cell(_label(e))} | {at} | "
                     f"{_cell(e['problem'])} | {_cell(e['forbidden'])} |")
     return "\n".join(rows)
 
@@ -142,7 +227,7 @@ def _each_stack(env, lines_of):
     stacks = env.get("stacks") or []
     if not stacks:
         return lines_of(env)
-    return [f"{_cell(s['name'])}: {line}" for s in stacks for line in lines_of({"checks": s["checks"]})]
+    return [f"{_text(s['name'], lead=True)}: {line}" for s in stacks for line in lines_of({"checks": s["checks"]})]
 
 
 CHECK_ORDER = ("R0", "R1", "R2", "R3", "R4", "D")
@@ -152,7 +237,7 @@ def _not_run_lines(env):
     """One line under the headline when a check is n/a: it did not run, and its note names the input to set.
     The status and the JSON are unchanged."""
     checks = env.get("checks") or {}
-    na = [f"{c} ({(checks.get(c) or {}).get('note', '')})" for c in CHECK_ORDER
+    na = [f"{c} ({_text((checks.get(c) or {}).get('note', ''))})" for c in CHECK_ORDER
           if (checks.get(c) or {}).get("status") == "n/a"]
     return ["Did not run: " + "; ".join(na)] if na else []
 
@@ -173,7 +258,7 @@ def _plan_lines(env):
 
 def _login(name):
     """A login in code style, so nobody is pinged; a backtick cannot close the span."""
-    return f"`{_cell(name).replace('`', chr(39))}`"
+    return _span(_line(name).replace('`', chr(39)))
 
 
 def _capped(lines, what):
@@ -185,10 +270,10 @@ def _capped(lines, what):
 def _waiver_lines(env):
     """One line per waived entry: who let it through, and why. Then one per ignored waiver (`waivers_ignored`, set
     by mech-comment.py): who posted it and why it did not count. Each kind is capped, so the comment fits."""
-    return (_capped([f"Waived: {_cell(e['id'])} by {_login((e.get('waiver') or {}).get('by', '?'))}: "
-                     f"{_cell((e.get('waiver') or {}).get('reason', ''))}"
+    return (_capped([f"Waived: {_text(e['id'])} by {_login((e.get('waiver') or {}).get('by', '?'))}: "
+                     f"{_text((e.get('waiver') or {}).get('reason', ''))}"
                      for e in env["entries"] if e["severity"] == "waived"], "waived")
-            + _capped([f"Waiver ignored: {_cell(r['id'])} by {_login(r['by'])}: {_cell(r['why'])}"
+            + _capped([f"Waiver ignored: {_text(r['id'])} by {_login(r['by'])}: {_text(r['why'])}"
                        for r in env.get("waivers_ignored") or []], "ignored"))
 
 
@@ -208,16 +293,19 @@ def _ready_made(waivable):
     """Per waivable entry a label and a code block holding the line to post; with 2 or more, one block for all."""
     lines = []
     for e in waivable:
-        lines += ["", f"{_cell(e['id'])} · {_span(_line(e['problem']))} ({_span(_line(e['file']) + ':' + str(e['line']))})",
-                  *_code(f"/mech-waive {e['id']} {PLACEHOLDER}")]
+        at = _span(_line(e['file']) + ':' + _line(e['line']))
+        lines += ["", f"{_text(e['id'], lead=True)} · {_span(_line(e['problem']))} ({at})",
+                  *_code(f"/mech-waive {_line(e['id'])} {PLACEHOLDER}")]
     if len(waivable) >= 2:
-        lines += ["", "All fail entries at once", *_code("\n".join(f"/mech-waive {e['id']} {PLACEHOLDER}" for e in waivable))]
+        lines += ["", "All fail entries at once",
+                  *_code("\n".join(f"/mech-waive {_line(e['id'])} {PLACEHOLDER}" for e in waivable))]
     return lines
 
 
 def _body(env, shown, json_text, omit_lines=False):
     entries = env["entries"]
-    lines = [MARKER, "## mech-review", "", f"**{headline(env)}**", ""]
+    head_line = _line(headline(env), LINE_MAX).strip() or "(no summary)"  # `****`, `** **`: a rule; ` x`: literal stars
+    lines = [MARKER, "## mech-review", "", f"**{_text(head_line, limit=LINE_MAX)}**", ""]
     stacks = _stack_rows(env)
     if stacks:
         lines += stacks + [""]
@@ -236,7 +324,7 @@ def _body(env, shown, json_text, omit_lines=False):
     timing = _each_stack(env, _timing_lines)
     if timing:
         lines += timing + [""]
-    lines += [f"head `{env['head']}`", ""]
+    lines += [f"head {_span(_line(env['head'], LINE_MAX))}", ""]
     if not entries:
         lines.append("No entries.")
     else:
@@ -274,9 +362,9 @@ def render_crash(head, reason):
         MARKER,
         "## mech-review",
         "",
-        f"**no result** for head `{head}`",
+        f"**no result** for head {_span(_line(head, LINE_MAX))}",
         "",
-        f"reason: {reason}",
+        f"reason: {_text(reason, limit=LINE_MAX)}",
         "",
         "The check fails. See the job log.",
         "",
