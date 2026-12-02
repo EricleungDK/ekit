@@ -1,7 +1,8 @@
 """Windows smoke: ekit in the real shells of a Windows machine, where the unit tests (tests/py) fake them.
 
-    python tests/windows-smoke.py      (CI: the hooks-windows job; locally: verify step (a))
-    python tests/windows-smoke.py mech (the mech-review checks below alone, #108)
+    python tests/windows-smoke.py      (locally: verify step (a); no CI job runs the shell and hook checks)
+    python tests/windows-smoke.py mech (the mech-review checks below alone, #108; CI: the tests workflow's windows-mech
+                                        job, once the owner adds it)
 
 Each check prints `ok` or `FAIL`; exit 1 when any fails. Not Windows: nothing to check, exit 0.
 - the hook command in plain PowerShell: python3, py -3, python in that order, the version check, one message, stdin
@@ -15,8 +16,11 @@ Each check prints `ok` or `FAIL`; exit 1 when any fails. Not Windows: nothing to
   them (one whose last native command fails: a FAIL with that code), and a timeout that stops the tree (a background
   child included) and is a FAIL;
 - mech-review (#108): `parser-install --run` installs a pip-declared parser (a local wheel, no index) into the
-  Windows venv layout and `red` finds it (R1 and R4 pass on the parser's facts); the R0 runtime half (`red --r0`) on
-  a Windows target OS with a project dir below the repo root passes its census and runner controls.
+  Windows venv layout and `red` finds it (R1 and R4 pass on the parser's facts, B1); a parser that exits 3 makes R1
+  and R4 n/a with one CI env entry naming `exited with status 3` (B4); a package the index lacks fails install step 2,
+  which R1's note names (B5); a file named `-x.mini` reaches the parser as a path (B3); the R0 runtime half (`red
+  --r0`) on a Windows target OS with a project dir below the repo root passes its census and runner controls, with a
+  runner listing `/` paths and one listing native `\\` paths (B2).
 """
 import ast
 import json
@@ -351,18 +355,20 @@ def git_repo(path, *commits):
     return shas
 
 
-def mini_facts_wheel(at):
-    """a wheel of `mini-facts` 1.0.0 (written by hand: no build tool, no network) whose console script runs the stub
-    parser tests/fixtures/parser/mini_facts.py; pip makes Scripts\\mini-facts.exe of it on Windows."""
+def mini_facts_wheel(at, name="mini-facts", first=""):
+    """a wheel of `name` 1.0.0 (written by hand: no build tool, no network) whose console script runs first (lines of
+    Python, e.g. an early exit), then the stub parser tests/fixtures/parser/mini_facts.py; pip makes
+    Scripts\\<name>.exe of it on Windows."""
     stub = os.path.join(ROOT, "tests", "fixtures", "parser", "mini_facts.py")
-    info = "mini_facts-1.0.0.dist-info/"
-    files = {"mini_facts_pkg/__init__.py": f"import runpy, sys\n\n\ndef main():\n    sys.argv = [{stub!r}] + "
-                                          f"sys.argv[1:]\n    runpy.run_path({stub!r}, run_name='__main__')\n",
-             info + "METADATA": "Metadata-Version: 2.1\nName: mini-facts\nVersion: 1.0.0\n",
+    mod = name.replace("-", "_")
+    info = f"{mod}-1.0.0.dist-info/"
+    files = {f"{mod}_pkg/__init__.py": f"import runpy, sys\n\n\ndef main():\n{first}    sys.argv = [{stub!r}] + "
+                                       f"sys.argv[1:]\n    runpy.run_path({stub!r}, run_name='__main__')\n",
+             info + "METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0.0\n",
              info + "WHEEL": "Wheel-Version: 1.0\nGenerator: ekit-smoke\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-             info + "entry_points.txt": "[console_scripts]\nmini-facts = mini_facts_pkg:main\n"}
+             info + "entry_points.txt": f"[console_scripts]\n{name} = {mod}_pkg:main\n"}
     files[info + "RECORD"] = "".join(f"{p},,\n" for p in files) + info + "RECORD,,\n"
-    with zipfile.ZipFile(os.path.join(at, "mini_facts-1.0.0-py3-none-any.whl"), "w") as z:
+    with zipfile.ZipFile(os.path.join(at, f"{mod}-1.0.0-py3-none-any.whl"), "w") as z:
         for p, text in files.items():
             z.writestr(p, text)
 
@@ -431,6 +437,49 @@ def parser_on_windows(tmp):
           rc == 0 and [checks.get(c, {}).get("status") for c in ("R1", "R4")] == ["pass", "pass"], (rc, out, err))
 
 
+def adapter_for(name):
+    """PARSER_ADAPTER declaring the pip package `name` as its parser."""
+    return PARSER_ADAPTER.replace('command = "mini-facts"', f'command = "{name}"').replace(
+        'package = "mini-facts"', f'package = "{name}"')
+
+
+def parser_failures_on_windows(tmp):
+    print("mech-review: a failing parser, a failed install step and a path like an option (#108 B4, B5, B3)")
+    home, wheels = os.path.join(tmp, "parsers-f"), os.path.join(tmp, "wheels-f")
+    os.makedirs(wheels)
+    mini_facts_wheel(wheels, "fail-facts", "    sys.exit(3)\n")
+    mini_facts_wheel(wheels, "b3-facts", "    if sys.argv[-1].startswith('-'):\n        sys.exit(9)\n")
+    runner = os.path.join(tmp, "minitest-f.py")
+    with open(runner, "w") as f:
+        f.write(MINI_RUNNER)
+    env = dict(os.environ, EKIT_PARSER_HOME=home, PIP_NO_INDEX="1", PIP_FIND_LINKS=wheels,
+               PIP_CONFIG_FILE=os.devnull, PIP_DISABLE_PIP_VERSION_CHECK="1", MECH_TEST_STUB=runner)
+    fresh = MINI_TEST.replace("  })\n})", '  })\n  test("fresh", {\n    assertEquals(2, add(1, 1))\n  })\n})')
+    for name, want in (("fail-facts", "exited with status 3"), ("absent-facts", "install step 2 of 2 failed (exit 1)")):
+        repo = os.path.join(tmp, f"repo-{name}")
+        base, head = git_repo(repo, {".ekit/adapters/mini.toml": adapter_for(name), "mini.json": "{}\n",
+                                     "src/calc.mini": "fn add(a, b) { a + b }\n", "tests/calc.mini": MINI_TEST},
+                              {"src/calc.mini": "fn add(a, b) { a + b } # fixed\n", "tests/calc.mini": fresh})
+        engine("parser-install", "--repo", repo, "--base", base, "--stack", "mini", "--run", env=env)
+        rc, out, err = engine("red", "--repo", repo, "--base", base, "--head", head, "--stack", "mini", "--test-paths",
+                              "tests/**", "--head-branch", "claude/x", env=env)
+        got = json.loads(out) if rc in (0, 1) and out.strip() else {}
+        checks, entries = got.get("checks", {}), got.get("entries", [])
+        ci = [e for e in entries if e.get("check") == "CI" and e.get("class") == "env"]
+        check(f"red with `{name}`: R1 and R4 n/a, one CI env entry, the note naming `{want}`",
+              rc == 1 and [checks.get(c, {}).get("status") for c in ("R1", "R4")] == ["n/a", "n/a"] and len(ci) == 1
+              and want in checks["R1"].get("note", "") and want in ci[0].get("problem", ""), (rc, out[-3000:], err[-2000:]))
+    repo = os.path.join(tmp, "repo-b3")
+    base, head = git_repo(repo, {".ekit/adapters/mini.toml": adapter_for("b3-facts"), "mini.json": "{}\n",
+                                 "src/calc.mini": "fn add(a, b) { a + b }\n"},
+                          {"-x.mini": "# lint-off unused\nfn x() { 1 }\n"})
+    engine("parser-install", "--repo", repo, "--base", base, "--stack", "mini", "--run", env=env)
+    rc, out, err = engine("r2", "--repo", repo, "--base", base, "--head", head, "--stack", "mini", env=env)
+    problems = [e.get("problem") for e in (json.loads(out).get("entries", []) if rc in (0, 1) and out.strip() else [])]
+    check("a file named -x.mini reaches the parser as a path (R2 reads its suppression; the parser exits 9 on an "
+          "option-like last word)", problems == ["`lint-off unused` added without a reason"], (rc, out[-3000:], err))
+
+
 def r0_runtime_on_windows(tmp):
     print("mech-review: the R0 runtime half with a project dir below the root (#108)")
     tests_py = os.path.join(ROOT, "tests", "py")
@@ -457,6 +506,19 @@ def r0_runtime_on_windows(tmp):
     check("red --r0 --project-dir sub: the run part passes (census 2/2, controls read right)",
           rc == 0 and r0.get("status") == "pass" and r0.get("census", {}).get("repo") ==
           {"found": 2, "listed": 2, "misses": []}, (rc, r0.get("note"), err[-2000:]))
+    # the same runner listing the OS's own paths (`tests\\calc.mini` on Windows): r0_runtime reads them as git's
+    native = ast.literal_eval(consts["STUB"]).replace('.replace(os.sep, "/")', "")
+    with open(stub, "w") as f:
+        f.write(native)
+    rc, out, err = engine("red", "--repo", repo, "--base", base, "--head", base, "--stack", "minirun", "--adapter",
+                          adapter, "--fixtures", os.path.join(fixtures, "minirun.r0"), "--test-paths", "sub/tests/**",
+                          "--project-dir", "sub", "--r0", os.path.join(tmp, "r0-cache-native"),
+                          env=dict(os.environ, MECH_TEST_STUB=stub))
+    r0 = json.loads(out)["checks"].get("R0", {}) if rc in (0, 1) and out.strip() else {}
+    check("red --r0 --project-dir sub with a runner listing native paths: the census reads them as the repo's (2/2)",
+          native != ast.literal_eval(consts["STUB"]) and rc == 0 and r0.get("status") == "pass"
+          and r0.get("census", {}).get("repo") == {"found": 2, "listed": 2, "misses": []},
+          (rc, r0.get("note"), err[-2000:]))
 
 
 def main():
@@ -469,6 +531,7 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             tmp = os.path.realpath(tmp)
             parser_on_windows(tmp)
+            parser_failures_on_windows(tmp)
             r0_runtime_on_windows(tmp)
         print(f"windows-smoke mech: {'FAIL ' + str(len(FAILS)) if FAILS else 'ALL PASS'}")
         return 1 if FAILS else 0
@@ -486,6 +549,7 @@ def main():
         scenario_timeout(tmp)
         scenario_run_py(tmp)
         parser_on_windows(tmp)
+        parser_failures_on_windows(tmp)
         r0_runtime_on_windows(tmp)
     print(f"windows-smoke: {'FAIL ' + str(len(FAILS)) if FAILS else 'ALL PASS'}")
     return 1 if FAILS else 0
