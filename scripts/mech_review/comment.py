@@ -3,6 +3,7 @@
 Pure render + exit code here; find-or-edit transport is injected (call(method, url, payload) -> JSON).
 Stdlib only.
 """
+import bisect
 import json
 import re
 import unicodedata
@@ -18,6 +19,14 @@ CUT_NOTE = "Comment cut at the size limit. Full result: `mech-review-json` artif
 
 LINE_MAX = 1000  # a line that is no cell: the headline, the head, a crash reason
 _HIDDEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")  # controls, bidi and zero-width, lone surrogates, line separators
+# Default_Ignorable_Code_Point, from Unicode DerivedCoreProperties.txt (15.0; checked against Perl's Unicode::UCD 15.0.0):
+# the [first, last] ranges, sorted. Characters that draw nothing whatever their category: variation selectors, the
+# combining grapheme joiner, Hangul fillers (letters to isalnum), Khmer inherent vowels, tag characters.
+_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+              (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+              (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+              (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_IGNORABLE_FIRST = [a for a, _ in _IGNORABLE]
 _PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#>")  # with letters and digits: text that renders as itself, outside a code span
 # what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1)
 _LINKS = re.compile(r"://|www\.|\]\(|#\d|\bgh-\d", re.I)
@@ -28,12 +37,14 @@ _IN_WORD = re.compile(r"(?<=[^\W_])_+(?=[^\W_])")
 
 
 def _shown(ch):
-    """A character as the comment shows it: line breaks and tabs as a space, an invisible one as its escape."""
+    """A character as the comment shows it: line breaks and tabs as a space, an invisible one (a _HIDDEN category or
+    _IGNORABLE) as its escape."""
     if ch in "\r\n\t":
         return " "
-    if unicodedata.category(ch) not in _HIDDEN:
-        return ch
     o = ord(ch)
+    at = bisect.bisect_right(_IGNORABLE_FIRST, o) - 1
+    if unicodedata.category(ch) not in _HIDDEN and not (at >= 0 and o <= _IGNORABLE[at][1]):
+        return ch
     return f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}" if o < 0x10000 else f"\\U{o:08x}"
 
 

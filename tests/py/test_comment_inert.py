@@ -242,6 +242,25 @@ class TestInvisibleCharacters(Inert):
         self.assertIn(f"| `{self.SHOWN}` |", body)
         self.assertIn(f"Did not run: R1 (`{self.SHOWN}`)", body)
 
+    # Default_Ignorable_Code_Point (Unicode DerivedCoreProperties.txt): the reviewer's examples and each range's edges
+    IGNORABLE = ("\u034f", "\ufe0f", "\U000e0100", "\u17b4", "\u17b5", "\u115f", "\u1160", "\u3164", "\uffa0",
+                 "\u00ad", "\u061c", "\u180b", "\u180f", "\u200b", "\u200f", "\u202a", "\u202e", "\u2060",
+                 "\u206f", "\ufe00", "\ufeff", "\ufff0", "\ufff8", "\U0001bca0", "\U0001bca3", "\U0001d173",
+                 "\U0001d17a", "\U000e0000", "\U000e0fff")
+    OTHER_HIDDEN = ("\ue000", "\U0010fffd", "\u0378")  # private use (Co), unassigned (Cn)
+
+    def test_default_ignorable_private_use_and_unassigned_characters_are_shown_as_escapes(self):
+        for ch in self.IGNORABLE + self.OTHER_HIDDEN:
+            o = ord(ch)
+            shown = f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}" if o < 0x10000 else f"\\U{o:08x}"
+            with self.subTest(ch=shown):
+                self.assertIn(f"| `test_a{shown}` |", self.assertInert(envelope([entry(problem="test_a" + ch)])))
+
+    def test_a_letter_next_to_an_ignorable_range_is_shown_as_itself(self):
+        for ch in ("\u17b3", "\u1161", "\u3165", "\u180a", "\u2070"):
+            with self.subTest(ch=hex(ord(ch))):
+                self.assertIn(ch, body_text(self.assertInert(envelope([entry(problem="test_a" + ch)]))))
+
     def test_a_file_name_with_a_lone_surrogate_is_posted_and_written_to_the_job_summary(self):
         name = os.fsdecode(b"src/a\xff.py")  # how os.listdir hands a name that is no UTF-8
         with tempfile.TemporaryDirectory() as tmp:
