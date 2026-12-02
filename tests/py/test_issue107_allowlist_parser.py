@@ -257,6 +257,32 @@ class Records(unittest.TestCase):
         self.assertIsNone(self.why("gem", "facts", prog))
         self.assertIn("lists no executable fä", self.why("gem", "facts", self.program("bin/fä")))  # escaped: not read
 
+    def test_an_unclosed_string_ends_the_names(self):  # review round 7, J4: in-process
+        self.assertEqual(parser_provenance._quoted('"facts'), [])
+        self.assertEqual(parser_provenance._quoted('"a".freeze, "facts'), ["a"])
+        prog = self.program("bin/facts")
+        os.makedirs(os.path.join(self.prefix, "specifications"))
+        with open(os.path.join(self.prefix, "specifications", "facts-1.0.0.gemspec"), "w") as f:
+            f.write(gemspec("facts", "1.0.0", '["facts]'))
+        self.assertIn("lists no executable facts", self.why("gem", "facts", prog))
+
+    def test_the_last_executables_line_counts_and_only_as_rubygems_writes_it(self):  # review round 7
+        prog = self.program("bin/facts")
+        os.makedirs(os.path.join(self.prefix, "specifications"))
+        for exes, ok in (('["facts".freeze]\n  s.executables = ["other".freeze]', False),  # Ruby takes the last
+                         ('["other".freeze]\n  s.executables = ["facts".freeze]', True),
+                         ('["facts"].freeze', True),
+                         ('["x".freeze] # ["facts"]', False),  # a comment after it is no name
+                         ('["facts"].freeze + "x"', False)):
+            with self.subTest(exes):
+                with open(os.path.join(self.prefix, "specifications", "facts-1.0.0.gemspec"), "w") as f:
+                    f.write(gemspec("facts", "1.0.0", exes))
+                why = self.why("gem", "facts", prog)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("lists no executable facts", why)
+
     def test_gem_spec_is_the_packages_own_at_the_pinned_version(self):  # review F6
         prog = self.program("bin/rb-facts")
         specs = os.path.join(self.prefix, "specifications")

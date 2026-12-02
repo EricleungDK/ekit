@@ -377,7 +377,10 @@ def _cargo(prefix, package, version, program, name):
 # a gemspec's lines, as rubygems writes them (Specification#to_ruby; a CR before a line end is tolerated). Linear:
 # `[ \t]` never crosses a line (`\s` under re.M does, and made each line start scan to the end: #107 review round 5),
 # and the quoted names are read by _quoted in one pass
-EXECUTABLES = re.compile(r"^[ \t]*s\.executables[ \t]*=[ \t]*\[([^\n]*)\][ \t]*\r?$", re.M)
+# the last `s.executables` line is the one Ruby keeps; it counts only in the form rubygems writes (a list, `.freeze` at
+# most after it): anything else after the `]` (a comment, an expression) is no list of names
+EXECUTABLES_LINE = re.compile(r"^[ \t]*s\.executables\b[^\n]*", re.M)
+EXECUTABLES = re.compile(r"[ \t]*s\.executables[ \t]*=[ \t]*\[([^\]\n]*)\](?:\.freeze)?[ \t]*\r?")
 SPEC_NAME = re.compile(r'^[ \t]*s\.name[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*\r?$', re.M)
 SPEC_VERSION = re.compile(r'^[ \t]*s\.version[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*\r?$', re.M)
 
@@ -425,7 +428,8 @@ def _gem(prefix, package, version, program, name):
         if got != (package, version):
             other.append(f"{spec} names gem {got[0]} {got[1]}")
             continue
-        m = EXECUTABLES.search(text)
+        lines = EXECUTABLES_LINE.findall(text)
+        m = EXECUTABLES.fullmatch(lines[-1]) if lines else None
         names = _quoted(m.group(1)) if m else []
         if (SHIM.sub("", name) if _win() else name) in names:
             return None
