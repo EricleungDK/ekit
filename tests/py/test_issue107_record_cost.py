@@ -3,7 +3,7 @@ is written at its size cap in the worst shapes found (short CSV rows, one huge f
 depth cap, a long flat array, a long string; a gemspec of newlines, of spaces inside `s.executables = [`, one long line,
 many `s.name` lines), alone and as MAX_RECORDS records, and parser_provenance.refused runs on it in a child process
 that is killed past the bound: a regression is a failed assert, never a hung suite. The child reports its own time and
-peak memory (getrusage), so the bound is the check's, not the interpreter start's.
+peak memory (VmHWM, else getrusage), so the bound is the check's, not the interpreter start's.
 
 Caps (literals, as the docs state them): a pip RECORD 8 MiB, a package.json, .crates2.json or gemspec 1 MiB. Bounds:
 TIME_S per check (measured on an idle box at 1.8 s at worst; the headroom is for a loaded CI runner) and
@@ -22,15 +22,22 @@ RECORD_CAP = 8 * 1024 * 1024
 JSON_CAP = 1024 * 1024
 GEM_CAP = 1024 * 1024
 TIME_S = 8.0  # seconds for one refused() call: the worst measured is 1.8 s (4 RECORDs read row by row)
-PEAK_MIB = 160  # peak RSS of the child, a 3.x interpreter (about 10 MiB) included
+PEAK_MIB = 100  # peak RSS (VmHWM) of the child, the interpreter included: the worst measured is 62 MiB
 CHILD = r"""
 import json, resource, sys, time
 sys.path.insert(0, sys.argv[1])
 from scripts.mech_review import parser_provenance
 t = time.perf_counter()
 why = parser_provenance.refused(*json.loads(sys.argv[2]))
-print(json.dumps({"s": time.perf_counter() - t, "why": why,
-                  "peak_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024}))
+def peak_mib():
+    # VmHWM: this process's own peak (getrusage's ru_maxrss keeps the parent's across exec on Linux: a child of a
+    # large test run would report the runner's size)
+    try:
+        with open("/proc/self/status") as f:
+            return next(int(ln.split()[1]) for ln in f if ln.startswith("VmHWM:")) / 1024
+    except (OSError, StopIteration):
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024)
+print(json.dumps({"s": time.perf_counter() - t, "why": why, "peak_mib": peak_mib()}))
 """
 WANT = "../../../bin/facts,,\n"
 
