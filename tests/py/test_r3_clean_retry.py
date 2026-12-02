@@ -188,6 +188,15 @@ class TestCleanRunRetry(Repo):
         self.assertEqual([e["problem"] for e in env["entries"]],
                          [PREFIX + " (shard 0/2; failing tests: tests/test_calc.py::test_sub, tests/test_io.py::test_read[a b])"])
 
+    def test_a_flaky_clean_run_that_failed_on_two_tests_names_both_in_the_note(self):
+        fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1, flaky=True)
+        fake.FAILED = (SUMMARY + "FAILED tests/test_calc.py::test_sub - AssertionError\n"
+                                 "ERROR tests/test_io.py::test_read - OSError\n")
+        fake.RECORDED = {"tests/test_calc.py::test_sub": True, "tests/test_io.py::test_read": True}
+        r3 = self.mutants_cli(fake, 10, "--shard", "0/1")[0]["checks"]["R3"]
+        self.assertTrue(r3["note"].endswith("; the listing's clean run failed (tests/test_calc.py::test_sub, "
+                                            "tests/test_io.py::test_read), its retry passed"), r3["note"])
+
     def test_a_run_that_is_no_shard_names_the_test_and_keeps_the_hint(self):
         fake = self.fake({SUB1: "killed", SUB2: "killed"}, fail_run=1)
         env = self.mutants_cli(fake, 10)[0]
