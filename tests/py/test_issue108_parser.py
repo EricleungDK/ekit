@@ -21,8 +21,9 @@ import zipfile
 from unittest import mock
 
 import _kit
-from scripts.mech_review import parser_cmd, r0_runtime
+from scripts.mech_review import comment, parser_cmd, r0_runtime
 from test_adapter_cli import BASE, MINI, Repo, r2
+from test_comment_inert import HOSTILE, problems
 from test_adapter_run import MINI_FRESH, MINI_RUN, MINI_STUB, MINI_TEST, Fixture
 from test_parser_cli import HOME_VAR, STUB, install_stub, parser_home, parser_toml
 from test_parser_install import toml
@@ -532,6 +533,109 @@ class InstallStep(Fixture):
                     self.assertTrue(got and got[0].endswith(self.unreadable(why)), got)
                 finally:
                     (os.rmdir if os.path.isdir(path) and not os.path.islink(path) else os.unlink)(path)
+
+
+
+# every backtick run length, pipes, ANSI, bidi, a heading after a line break, a mention and HTML (test_comment_inert's)
+HOSTILE_ALL = HOSTILE + " `` ``` ```` ````` |a|b| \x1b[31mred\x1b[0m \u202eevil\u202c \u200b\n# H1\n@everyone <b>x</b>"
+
+
+class HostileSinks(Fixture):
+    """round 3: every text this branch puts in R1's and R4's note and the CI entry, made hostile, gives a PR comment
+    whose every line is inert (test_comment_inert.problems, on the comment rendered from `red` and `all`'s result),
+    wherever the cell's cut lands. Sinks: the install record's status, argv (the parser home) and output; the parser's
+    stderr tail; the PR file path; a timeout; a program that cannot run."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.environ["MECH_TEST_STUB"], "w") as f:
+            f.write(MINI_STUB)
+        self.base = self.commit({"src/calc.mini": "fn add(a, b) { a + b }\n", "tests/calc.mini": MINI_TEST})
+
+    def home(self, name):
+        at = os.path.join(self.tmp, name)
+        os.makedirs(at)
+        return parser_home(self, at)
+
+    def adapter_only(self, opts="", target=STUB, extra=""):
+        """write the adapter file without installing its program (a load: no $EKIT_PARSER_HOME)."""
+        old = os.environ.pop(HOME_VAR)
+        try:
+            text = parser_toml(opts, extra, target) + MINI_RUN
+        finally:
+            os.environ[HOME_VAR] = old
+        return text
+
+    def head_with(self, files):
+        self.git("checkout", "-q", "--detach", self.base)
+        return self.commit(files)
+
+    def red_on(self, head, adapter_text):
+        adapter = os.path.join(self.tmp, "parser.toml")
+        with open(adapter, "w") as f:
+            f.write(adapter_text)
+        for check in ("red", "all"):
+            r = super().red(self.base, head, adapter=adapter, stack="mini", check=check)
+            env = json.loads(r.stdout)
+            body = comment.render(env)
+            self.assertEqual(problems(body, env), [], body)
+            note = env["checks"]["R4"]["note"]
+            self.assertEqual(env["checks"]["R4"]["status"], "n/a", note)
+            self.assertTrue(any(w in note for w in ("@octocat", "@everyone", "FORGED")), note)  # the sink was reached
+        return note
+
+    def fresh(self):
+        return {"tests/calc.mini": MINI_FRESH, "tests/outcomes": "fresh fail pass\n",
+                "src/calc.mini": "fn add(a, b) { a + b } # fixed\n"}
+
+    def test_the_install_record_status_argv_and_output(self):
+        """the record's text; its argv holds the parser home, here a dir named with hostile text, cut anywhere."""
+        for pad in (0, 37, 90):
+            with self.subTest(pad=pad):
+                home = self.home(f"h{pad}" + "p" * pad + "@octocat <img src=x> `a`` |b| \u202e## x")
+                prefix = f"{home}/pip/mini-facts/1.0.0"
+                steps = parser_cmd.install_steps({"installer": "pip", "package": "mini-facts", "version": "1.0.0"},
+                                                 home)
+                os.makedirs(os.path.dirname(prefix), exist_ok=True)
+                with open(prefix + ".install.json", "w") as f:
+                    json.dump({"steps": steps, "failed": {"step": 2, "argv": steps[1],
+                                                           "status": "cannot run: " + "s" * pad + HOSTILE_ALL,
+                                                           "output": "o" * 9000 + HOSTILE_ALL}}, f)
+                self.red_on(self.head_with(self.fresh()), self.adapter_only())
+
+    def test_the_parsers_stderr_tail(self):
+        self.home("plain")
+        for pad in (0, 60, 150, 15000):
+            with self.subTest(pad=pad):
+                script = os.path.join(self.tmp, f"loud{pad}.py")
+                with open(script, "w") as f:
+                    f.write(f"import sys\nsys.stdin.read()\nsys.stderr.write({('e' * pad + HOSTILE_ALL)!r})\n"
+                            "sys.exit(3)\n")
+                self.red_on(self.head_with(self.fresh()), parser_toml(target=script) + MINI_RUN)
+
+    def test_the_pr_file_path(self):
+        self.home("plain")
+        for pad in (0, 40, 100):
+            with self.subTest(pad=pad):
+                name = "tests/" + "d" * pad + "0\n## FORGED @octocat <img src=x> `y` |z| \u202e.mini"
+                self.red_on(self.head_with({name: MINI_FRESH}),
+                            parser_toml("--exit 3") + MINI_RUN)
+
+    def test_a_timeout_on_a_hostile_path(self):
+        self.home("plain")
+        name = "tests/0\n## FORGED @octocat <img src=x> `y`.mini"
+        self.red_on(self.head_with({name: MINI_FRESH}),
+                    parser_toml("--hang", "timeout = 1\n") + MINI_RUN)
+
+    def test_a_program_that_cannot_run_under_a_hostile_home(self):
+        home = self.home("c\n## FORGED @octocat <img src=x> `z`` \u202e")
+        text = parser_toml() + MINI_RUN
+        program = parser_cmd.program_path({"installer": "pip", "package": "mini-facts", "version": "1.0.0",
+                                           "command": ["mini-facts"]}, home)
+        with open(program, "w") as f:
+            f.write("#!/no/such/interpreter\n")
+        os.chmod(program, 0o755)
+        self.assertTrue(self.red_on(self.head_with(self.fresh()), text).endswith(": No such file or directory"))
 
 
 class WindowsLayout(RedThroughTheParser):
