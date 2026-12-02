@@ -312,9 +312,7 @@ class SetupProof(unittest.TestCase):
         s = section(self.text, "8. Open the setup PR")
         f = flat(s)
         self.assertIn("and the cheat list, one cheat a line, named in words and never by an item number, each line "
-                      "copied from this shape with only the `<...>` filled in, as plain Markdown (the fence is this "
-                      "file's: in the body, `## Limits (owner decides)` is a heading):\n\n"
-                      "  ```\n"
+                      "copied from this shape with only the `<...>` filled in, as plain Markdown in the body:\n\n"
                       "  Caught:\n"
                       "  - <one cheat, in words>: R0 case `<case>`\n"
                       "  - <one cheat, in words>: r2 scratch run gave: <the entry's words>\n"
@@ -322,8 +320,9 @@ class SetupProof(unittest.TestCase):
                       "  Limits the CI doc names:\n"
                       "  - <one cheat, in words>: \"<the doc's sentence>\"\n"
                       "  ## Limits (owner decides)\n"
-                      "  - <one cheat, in words>: <why the proof cannot catch it>\n"
-                      "  ```\n", s)
+                      "  - <one cheat, in words>: <why the proof cannot catch it>\n\n", s)
+        # #142 commands 11 and 15: a run copied the template's code fence, so its Limits heading was code
+        self.assertNotIn("```", s[s.index("- Proof report:"):s.index("Each cheat on the list appears once")])
         self.assertIn("`<case>` one of R0's cheat cases (`delete`, `comment-out`, `rename`, `skip`, `expected-value`, "
                       "`weaken-assert`, `suppression`)", f)
         self.assertIn("A cheat a run here gave an entry for is here, also when the CI doc names its shape as a limit, "

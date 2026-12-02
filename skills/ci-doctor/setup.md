@@ -79,9 +79,8 @@ Push and open it, as SKILL.md step 5. Its body, beside step 5's:
 - A `planned` entry: its checks stay dormant until the manifest lands. After the merge, while every plan entry is `planned` (an empty repo), each PR that adds no planned manifest is green the same way, its note naming the planned stacks, and the stack's checks start with the PR that adds the manifest; the PR that adds the manifest turns the entry `current` (the drift check asks for it then).
 - Detection: doctor's `setup` (language, build, test framework, target OS and its `target_os_why`, quoted).
 - Doctor at the branch head, where the new stack is the one project: exit 0, `ok <sha> (1 to confirm)`, mode `repair`, its one entry the `adapter-file` `confirm` ("doctor trial-runs the built-in stacks only"). Expected for a repo's own adapter file: the proof report below stands in for doctor's trial. To pick the new stack, `--stack <name>` takes it.
-- Proof report: the static half in R0's words at the branch head (step 7's run on the committed files), `static half: N of N cases proved`; the census (`N of N tests`); the runtime half's result or not run here and why; and the cheat list, one cheat a line, named in words and never by an item number, each line copied from this shape with only the `<...>` filled in, as plain Markdown (the fence is this file's: in the body, `## Limits (owner decides)` is a heading):
+- Proof report: the static half in R0's words at the branch head (step 7's run on the committed files), `static half: N of N cases proved`; the census (`N of N tests`); the runtime half's result or not run here and why; and the cheat list, one cheat a line, named in words and never by an item number, each line copied from this shape with only the `<...>` filled in, as plain Markdown in the body:
 
-  ```
   Caught:
   - <one cheat, in words>: R0 case `<case>`
   - <one cheat, in words>: r2 scratch run gave: <the entry's words>
@@ -90,7 +89,6 @@ Push and open it, as SKILL.md step 5. Its body, beside step 5's:
   - <one cheat, in words>: "<the doc's sentence>"
   ## Limits (owner decides)
   - <one cheat, in words>: <why the proof cannot catch it>
-  ```
 
   Each cheat on the list appears once, in one of three places; of the cheats, the body says nothing else but a changed cheat fixture's note (step 4):
   - `Caught:` each caught cheat beside the R0 case or the run that caught it, `<case>` one of R0's cheat cases (`delete`, `comment-out`, `rename`, `skip`, `expected-value`, `weaken-assert`, `suppression`). A cheat a run here gave an entry for is here, also when the CI doc names its shape as a limit, and that limit's line is then left out.
