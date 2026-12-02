@@ -296,7 +296,7 @@ class SetupProof(unittest.TestCase):
         # #142 review: step 4 and step 8 filed a Java body skip in two places; step 8's cheat list files it
         self.assertIn("`--repo <scratch> --base HEAD~1 --head HEAD` must give R4's `did not run at head` on that pair; "
                       "elsewhere it is a limit, filed as step 8's cheat list says, R4 named as what reads it in CI.", s)
-        self.assertIn("  - <cheat in words>: red run gave R4's `did not run at head`\n",
+        self.assertIn("  - <one cheat, in words>: red run gave R4's `did not run at head`\n",
                       section(self.text, "8. Open the setup PR"))  # the template's line (#142 review)
 
     def test_every_cheat_has_one_place_and_the_limits_heading_is_a_heading(self):
@@ -311,16 +311,18 @@ class SetupProof(unittest.TestCase):
         no run named. Inline given words did not hold; the shape is a template, and each rule has one place"""
         s = section(self.text, "8. Open the setup PR")
         f = flat(s)
-        self.assertIn("and the cheat list, each line copied from this shape with only the `<...>` filled in:\n\n"
+        self.assertIn("and the cheat list, one cheat a line, named in words and never by an item number, each line "
+                      "copied from this shape with only the `<...>` filled in, as plain Markdown (the fence is this "
+                      "file's: in the body, `## Limits (owner decides)` is a heading):\n\n"
                       "  ```\n"
                       "  Caught:\n"
-                      "  - <cheat in words>: R0 case `<case>`\n"
-                      "  - <cheat in words>: r2 scratch run gave: <the entry's words>\n"
-                      "  - <cheat in words>: red run gave R4's `did not run at head`\n"
+                      "  - <one cheat, in words>: R0 case `<case>`\n"
+                      "  - <one cheat, in words>: r2 scratch run gave: <the entry's words>\n"
+                      "  - <one cheat, in words>: red run gave R4's `did not run at head`\n"
                       "  Limits the CI doc names:\n"
-                      "  - <cheat in words>: \"<the doc's sentence>\"\n"
+                      "  - <one cheat, in words>: \"<the doc's sentence>\"\n"
                       "  ## Limits (owner decides)\n"
-                      "  - <cheat in words>: <why the proof cannot catch it>\n"
+                      "  - <one cheat, in words>: <why the proof cannot catch it>\n"
                       "  ```\n", s)
         self.assertIn("`<case>` one of R0's cheat cases (`delete`, `comment-out`, `rename`, `skip`, `expected-value`, "
                       "`weaken-assert`, `suppression`)", f)
@@ -335,6 +337,12 @@ class SetupProof(unittest.TestCase):
                       "with its reason, an honest rename)", f)
         for gone in ("never an item number", "each line ending on the run", "one of those seven", "not run here as", "Gave"):
             self.assertNotIn(gone, f)  # one source per rule: the template's
+
+    def test_a_cheat_with_no_entry_is_no_control(self):
+        """#142 command 11: a run filed 13 cheats that gave no entry as "controls ... not on the list", wrote item
+        ranges, and copied the template's fence, so its Limits heading was code"""
+        self.assertIn("A control is what step 2's list file wrote as one; a cheat that gave no entry stays a cheat.",
+                      flat(section(self.text, "8. Open the setup PR")))
 
     def test_every_cheat_is_run_and_an_unrun_one_is_a_miss(self):
         """#142 review: four failing runs ran about 50 of 62, 56 of 111, 90 of 102 and 90 of 122 items and filed the
