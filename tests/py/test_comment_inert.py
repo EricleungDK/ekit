@@ -31,7 +31,8 @@ TABLE_HEADERS = ("| id | severity | file:line | problem | forbidden |",
 LIVE = re.compile(r"[@<&~$\\*]|\]\(|://|(?i:www\.)|#\d|(?i:\bgh-\d)")
 # a block a line can start: a backtick fence only when no backtick follows its run (CommonMark: a backtick fence's info
 # string holds none), so a line that starts with a code span starts no fence
-BLOCK_START = re.compile(r"^( {4}|\t| {0,3}(#|>|[-*+](\s|$)|\d+[.)](\s|$)|=+\s*$|-+\s*$|`{3,}[^`]*$|~{3}|\|))")
+BLOCK_START = re.compile(r"^( {4}|\t| {0,3}(#|>|[-*+](\s|$)|\d+[.)](\s|$)|=+\s*$|-+\s*$|`{3,}[^`]*$|~{3}|\|"
+                         r"|(?P<rule>[-*_])[ \t]*((?P=rule)[ \t]*){2,}$))")  # the last: a thematic break, *** or - - - or ___
 INVISIBLE = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 
 
@@ -325,6 +326,21 @@ class TestEveryField(Inert):
         body = comment.render_crash("@octocat\n## x", "r2 job: " + HOSTILE)
         self.assertEqual(problems(body, None), [], body)
         self.assertIn("FORGED", body)
+
+    def test_a_headline_is_never_a_rule_and_shows_no_literal_asterisks(self):
+        for summary in ("", " ", "\t", "  x ", "***", "- - -", "___", "* * *", "_ _ _"):
+            with self.subTest(summary=summary):
+                env = envelope([])
+                env["summary"] = summary
+                [line] = [x for x in self.assertInert(env).split("\n") if x.startswith("**")]
+                self.assertRegex(line, r"^\*\*\S(.*\S)?\*\*$")
+        env = envelope([])
+        env["summary"] = ""
+        self.assertIn("\n**(no summary)**\n", comment.render(env))
+
+    def test_the_checker_sees_a_thematic_break(self):
+        for rule in ("****", "** **", "---", "- - -", "___", "_ _ _", "* * *"):
+            self.assertIn(f"line 2: starts a block: {rule!r}", problems(f"{comment.MARKER}\n\n{rule}\n", None))
 
     def test_an_ordinary_crash_reason_reads_as_today(self):
         self.assertIn("\nreason: r2 job: no JSON; red job: no JSON\n", comment.render_crash(SHA, "r2 job: no JSON; red job: no JSON"))

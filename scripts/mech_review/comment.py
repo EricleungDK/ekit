@@ -298,7 +298,8 @@ def _ready_made(waivable):
 
 def _body(env, shown, json_text, omit_lines=False):
     entries = env["entries"]
-    lines = [MARKER, "## mech-review", "", f"**{_text(headline(env), limit=LINE_MAX)}**", ""]
+    head_line = _line(headline(env), LINE_MAX).strip() or "(no summary)"  # `****`, `** **`: a rule; ` x`: literal stars
+    lines = [MARKER, "## mech-review", "", f"**{_text(head_line, limit=LINE_MAX)}**", ""]
     stacks = _stack_rows(env)
     if stacks:
         lines += stacks + [""]
