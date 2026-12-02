@@ -46,26 +46,26 @@ def _shown(ch):
         return " "
     if (ch.isprintable() or unicodedata.category(ch) not in _HIDDEN) and not _IGNORABLE_RE.match(ch):
         return ch
-    o = ord(ch)
-    return f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}" if o < 0x10000 else f"\\U{o:08x}"
+    return ascii(ch)[1:-1]  # \x1b, \u202e, \U000e0100: Python's own escape (\t, \n and \r never get here)
 
 
 def _line(text, limit=CELL_MAX):
     """One line, cut to `limit` (CELL_MAX like a table cell) with an ellipsis. A control, bidi or zero-width character
-    or a lone surrogate is shown as its escape (\\u202e), never emitted, and a cut never halves an escape."""
-    s = str(text)[:limit + 1]  # each character shows as one or more
+    or a lone surrogate is shown as its escape (\\u202e), never emitted, and a cut never halves an escape. `limit`
+    None (no cut) is for text _line already made: it holds nothing to escape, so it takes the first return."""
+    s = str(text)
     if s.isprintable() and not _IGNORABLE_RE.search(s):  # the common case: isprintable is False for every _HIDDEN
-        return s if len(s) <= limit else s[:limit - 1] + "…"
-    shown = [_shown(c) for c in s]
-    if sum(map(len, shown)) <= limit:
-        return "".join(shown)
+        return s if limit is None or len(s) <= limit else s[:limit - 1] + "…"
     out, n = [], 0
-    for s in shown:
-        if n + len(s) > limit - 1:
-            break
-        out.append(s)
-        n += len(s)
-    return "".join(out) + "…"
+    for c in s:
+        shown = _shown(c)
+        if n + len(shown) > limit:
+            while n > limit - 1:  # room for the ellipsis: an escape goes whole
+                n -= len(out.pop())
+            return "".join(out) + "…"
+        out.append(shown)
+        n += len(shown)
+    return "".join(out)
 
 
 def _pieces(text):
@@ -206,7 +206,7 @@ def _table(entries, by_stack=False):
     ]
     for e in entries:
         stack = f" {_cell(e.get('stack', ''))} |" if by_stack else ""
-        at = _text(f"{_line(e['file'])}:{_line(e['line'])}", limit=2 * CELL_MAX + 1, cell=True)  # one text: no URL across
+        at = _text(f"{_line(e['file'])}:{_line(e['line'])}", limit=None, cell=True)  # one text: no URL across; cut apart
         rows.append(f"| {_cell(e['id'])} |{stack} {_cell(_label(e))} | {at} | "
                     f"{_cell(e['problem'])} | {_cell(e['forbidden'])} |")
     return "\n".join(rows)

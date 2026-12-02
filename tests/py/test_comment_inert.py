@@ -403,7 +403,32 @@ class TestEveryField(Inert):
         self.assertIn("| " + "f" * (n - 1) + "…:7 |", self.assertInert(envelope([entry(file="f" * (n + 50))])))
 
     def test_a_tab_shows_as_a_space(self):
-        self.assertIn("| a b |", self.assertInert(envelope([entry(problem="a\tb")])))
+        self.assertIn("| a bX |", self.assertInert(envelope([entry(problem="a\tbX")])))
+
+    def test_a_line_with_an_escape_is_cut_at_the_same_bound(self):
+        n = comment.CELL_MAX  # an escape is six characters: \u202e
+        self.assertIn("| `\\u202e" + "a" * (n - 7) + "…` |",
+                      self.assertInert(envelope([entry(problem="\u202e" + "a" * 300)])))
+        self.assertIn("| `" + "a" * (n - 6) + "\\u202e` |",  # exactly at the bound: kept whole
+                      self.assertInert(envelope([entry(problem="a" * (n - 6) + "\u202e")])))
+        self.assertIn("| " + "a" * (n - 5) + "… |",  # one over: the escape does not fit beside the ellipsis
+                      self.assertInert(envelope([entry(problem="a" * (n - 5) + "\u202e")])))
+
+    def test_a_file_and_a_line_both_at_the_cell_bound_are_kept_whole(self):
+        n = comment.CELL_MAX
+        self.assertIn("| " + "f" * n + ":" + "1" * n + " |",
+                      self.assertInert(envelope([entry(file="f" * n, line="1" * n)])))
+
+    def test_a_pipe_outside_the_table_is_escaped_in_plain_text(self):
+        w = entry(severity="waived", waiver={"by": "eric", "reason": "a|b"})
+        body = self.assertInert(envelope([w], R1={"status": "n/a", "note": "x | y"}))
+        self.assertIn("\nDid not run: R1 (x \\| y)\n", body)
+        self.assertIn("\nWaived: R2-deadbeef by `eric`: a\\|b\n", body)
+
+    def test_the_five_slowest_mutants_are_named(self):
+        slow = [{"name": f"m{i}", "s": 1} for i in range(1, 7)]
+        env = envelope([], R3={"status": "partial", "tested": 1, "total": 2, "timing": {"wall_s": 1, "slowest": slow}})
+        self.assertIn("\nR3 slowest: m1 1s, m2 1s, m3 1s, m4 1s, m5 1s\n", self.assertInert(env))
 
     def test_an_engine_made_id_is_in_its_waive_line_byte_for_byte(self):
         body = self.assertInert(envelope([entry(id="R2-0badc0de"), entry(id="CI-1a2b3c4d", check="R4")]))
