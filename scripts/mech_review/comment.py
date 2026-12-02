@@ -18,7 +18,7 @@ CUT_NOTE = "Comment cut at the size limit. Full result: `mech-review-json` artif
 
 LINE_MAX = 1000  # a line that is no cell: the headline, the head, a crash reason
 _HIDDEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")  # controls, bidi and zero-width, lone surrogates, line separators
-_PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#")  # with letters and digits: text that renders as itself, outside a code span
+_PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#>")  # with letters and digits: text that renders as itself, outside a code span
 # what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1)
 _LINKS = re.compile(r"://|www\.|\]\(|#\d|\bgh-\d", re.I)
 _RUN = re.compile(r"`+")

@@ -189,6 +189,10 @@ class TestTableCells(Inert):
         body = self.assertInert(envelope([entry(problem="see [a](x) and ![i](y.png)", forbidden="#[ignore] or [x] !")]))
         self.assertIn("| `see [a](x) and ![i](y.png)` | #[ignore] or [x] ! |", body)
 
+    def test_a_mutants_problem_reads_as_written(self):
+        body = self.assertInert(envelope([entry(problem="MISSED mutant src/a.py:6: return n + 2 -> return n - 2")]))
+        self.assertIn("| MISSED mutant src/a.py:6: return n + 2 -> return n - 2 |", body)
+
     def test_a_snake_case_name_stays_plain_and_an_emphasis_underscore_does_not(self):
         body = self.assertInert(envelope([entry(file="tests/test_a_b.py", problem="_x_ y")]))
         self.assertIn("| tests/test_a_b.py:7 | `_x_ y` |", body)
