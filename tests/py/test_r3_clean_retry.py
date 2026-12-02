@@ -1,8 +1,8 @@
 """#155: a python R3 run whose clean run (mutmut's stats run or its clean test run, before any mutant) fails once is
 run once more, the same command, before the check gives up. A retry that passes tests the mutants, and the note names
 the test that failed the first time; a retry that fails too, or one the budget cannot hold, is the baseline fail, its
-entry naming the shard and the failing test, its hint saying to re-run all jobs (the shard's result is saved: GitHub's
-"Re-run failed jobs" would merge the same one again).
+entry naming the shard and the failing test, its hint saying how to re-run it (the shard's result is saved, and the
+report job merges it as saved: ekit's workflow fails that shard's job, so GitHub's "Re-run failed jobs" re-runs it).
 
 The engine's command line in this process (`_kit.run_cli`, as test_r3_unconfirmed's Cli); mutmut is its timed fake,
 whose failed run leaves pytest's record of failed tests as pytest does (test_mutmut_run.pytest_records); the tests on
@@ -105,8 +105,8 @@ class TestCleanRunRetry(Repo):
         self.assertEqual((e["check"], e["class"], e["severity"]), ("R3", "agent-fixable", "fail"))
         self.assertEqual(e["problem"], PREFIX + f" (shard 1/4; failing test: {FAILED_TEST})")
         self.assertEqual(e["hint"], "fix the failing tests first: mutation needs an unmutated tree that passes. This "
-                                    "shard's result is saved, so re-running only the failed jobs retests nothing (the "
-                                    "shard job ended as success and the report job merges the same saved result): "
+                                    "shard's result is saved and the report job merges it as saved: re-run this "
+                                    "shard's job (ekit's workflow fails it, so \"Re-run failed jobs\" re-runs it), or "
                                     "re-run all jobs, or push a commit")
 
 

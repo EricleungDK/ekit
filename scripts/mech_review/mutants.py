@@ -1482,9 +1482,11 @@ def _run_stopped(rc, text, normal_ends, shard=None, tests=None):
             said = f"failing test{'s' if len(tests) > 1 else ''}: {', '.join(tests)}" if tests else NO_RECORD
             problem += f" ({'; '.join(where + [said])})"
         if shard:
-            hint += (". This shard's result is saved, so re-running only the failed jobs retests nothing (the shard "
-                     "job ended as success and the report job merges the same saved result): re-run all jobs, or push "
-                     "a commit")
+            # the report job merges the saved result as it is; ekit's workflow fails such a shard's job (#155), so
+            # "Re-run failed jobs" retests it there. A CI that lets the job pass needs all jobs re-run
+            hint += (". This shard's result is saved and the report job merges it as saved: re-run this shard's job "
+                     "(ekit's workflow fails it, so \"Re-run failed jobs\" re-runs it), or re-run all jobs, or push a "
+                     "commit")
         return _check("fail", "baseline tests fail at head: mutants not run"), finalize([
             entry("R3", "", 0, "baseline", "agent-fixable", "fail", problem, hint,
                   "a mutation check that did not run")])

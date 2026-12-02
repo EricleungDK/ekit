@@ -75,7 +75,8 @@ eq "broken merge entries, one per shard" "$(jq -r '[.entries[] | select(.check==
 for k in 0 1; do
   hint=$(jq -r --arg s "(shard $k/2;" '[.entries[] | select(.check=="R3" and (.problem | contains($s)))][0].hint' <<<"$out")
   has "broken merge shard $k/2 hint: re-run all jobs" "$hint" "re-run all jobs"
-  has "broken merge shard $k/2 hint: why not only the failed ones" "$hint" "re-running only the failed jobs retests nothing"
+  has "broken merge shard $k/2 hint: re-run this shard's failed job" "$hint" "re-run this shard's job (ekit's workflow fails it, so \"Re-run failed jobs\" re-runs it)"
+  hasnt "broken merge shard $k/2 hint: no claim that re-running the failed jobs retests nothing" "$hint" "retests nothing"
 done
 hasnt "broken never all pass" "$(jq -r .summary <<<"$out")" "all pass"
 
