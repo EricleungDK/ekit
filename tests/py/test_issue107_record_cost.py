@@ -6,7 +6,7 @@ that is killed past the bound: a regression is a failed assert, never a hung sui
 peak memory (VmHWM, else getrusage), so the bound is the check's, not the interpreter start's.
 
 Caps (literals, as the docs state them): a pip RECORD 8 MiB, a package.json, .crates2.json or gemspec 1 MiB. Bounds:
-TIME_S per check (measured on an idle box at 0.44 s at worst; the headroom is for a loaded CI runner) and
+TIME_S per check (measured at 0.70 s at worst, load average 2.8; the headroom is for a loaded CI runner) and
 PEAK_MIB of peak memory for the child, interpreter included."""
 import json
 import os
@@ -21,7 +21,7 @@ from scripts.mech_review import parser_provenance
 RECORD_CAP = 8 * 1024 * 1024
 JSON_CAP = 1024 * 1024
 GEM_CAP = 1024 * 1024
-TIME_S = 4.0  # seconds for one refused() call: the worst measured is 0.44 s (4 gemspecs of escaped quotes)
+TIME_S = 4.0  # seconds for one refused() call: the worst measured is 0.70 s (4 RECORDs of prefix hits, load 2.8)
 PEAK_MIB = 80  # peak RSS (VmHWM) of the child, the interpreter included: the worst measured is 61 MiB (JSON)
 CHILD = r"""
 import json, resource, sys, time
