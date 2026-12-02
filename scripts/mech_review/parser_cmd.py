@@ -230,7 +230,7 @@ def _valid_record(got, steps):
 
 # what oneline writes as an escape (#108 round 4, the convention of parser_provenance._line, #107): a backslash and the
 # line breaks and tab by name; every control, format, surrogate, private-use or unassigned character, U+2028 and U+2029,
-# and the default-ignorable ones, as \\uXXXX or \\UXXXXXXXX. IGNORABLE is comment._IGNORABLE's table (a test pins
+# every space separator but U+0020 (Zs: not printable), and the default-ignorable ones, as \\uXXXX or \\UXXXXXXXX. IGNORABLE is comment._IGNORABLE's table (a test pins
 # them equal): importing comment here is a cycle (comment -> mutants -> red -> this module).
 ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t", "\\": "\\\\"}
 HIDDEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
@@ -245,7 +245,7 @@ def _piece(c, backslash=True):
     """c as oneline writes it: itself, or its one escape (a backslash kept as it is when not backslash)."""
     if c in ESCAPES and (backslash or c != "\\"):
         return ESCAPES[c]
-    if unicodedata.category(c) in HIDDEN or _IGNORABLE_RE.match(c):
+    if unicodedata.category(c) in HIDDEN or (c != " " and unicodedata.category(c) == "Zs") or _IGNORABLE_RE.match(c):
         return f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}"
     return c
 

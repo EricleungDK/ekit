@@ -756,6 +756,32 @@ class InstallStep(Fixture):
         self.assertEqual((rc, got["failed"]["status"]), (1, "cannot run: (no reason)"))
         self.assertIn("install step 1 of 2 failed (cannot run: `(no reason)`)", self.note())
 
+    def test_oneline_escapes_each_kind_of_hidden_character(self):
+        """round 5 nits: one case each, so dropping any one kind is caught: a carriage return; a lone surrogate (a
+        surrogate-escaped path, which a strict encoder cannot print); an unassigned (Cn) and a private-use (Co) code
+        point; the line and paragraph separators (Zl, Zp); the space separators other than U+0020 (Zs: no-break, ideo-
+        graphic, en to hair, ogham, medium mathematical, narrow no-break), which are not printable; the width boundary
+        (U+FFFF in 4 hex digits, U+1000C in 8)."""
+        one = parser_cmd.oneline
+        for text, want in (("\r", "\\r"), ("\udc80", "\\udc80"), ("\u0378", "\\u0378"), ("\ue000", "\\ue000"),
+                           ("\u2028\u2029", "\\u2028\\u2029"),
+                           ("a b\u00a0\u3000\u2000\u200a\u1680\u205f\u202f",
+                            "a b\\u00a0\\u3000\\u2000\\u200a\\u1680\\u205f\\u202f"),
+                           ("\uffff", "\\uffff"), ("\U0001000c", "\\U0001000c")):
+            with self.subTest(text=text.encode("unicode_escape", "backslashreplace").decode()):
+                got = one(text, 200)
+                self.assertEqual(got, want)
+                self.assertTrue(got.isprintable(), got)
+
+    def test_oneline_on_an_escaped_message_keeps_what_is_not_an_escape(self):
+        """round 5 nits, escaped=True: a lone trailing backslash and one before a letter that starts no escape stay as
+        they are (one character each); an escape with hex letters is kept whole across a cut."""
+        one = parser_cmd.oneline
+        self.assertEqual(one("ab\\", 50, escaped=True), "ab\\")
+        self.assertEqual(one("\\q\\x", 50, escaped=True), "\\q\\x")
+        self.assertEqual(one("\\q" * 10, 6, escaped=True), "\\q\\q\\…")
+        self.assertEqual(one("\\u00ad" * 5, 14, "middle", escaped=True), "\\u00ad…\\u00ad")
+
     def test_oneline_escapes_every_hidden_character_one_way_and_never_cuts_an_escape(self):
         """round 4 N1: a backslash is escaped, so attacker text `\\u202e` reads apart from an escaped U+202E; escapes
         are fixed width (\\uXXXX, \\UXXXXXXXX, and \\n \\r \\t \\\\); default-ignorable characters
