@@ -860,24 +860,29 @@ class LeftOut(Tmp):
 class LeftOutRealGit(Tmp):
     """#156 on a real repo: git answers the git calls (run_cmd, as a run with no fake does), the fake every step."""
 
-    def git(self, *argv):
-        subprocess.run(["git", "-C", self.tmp, "-c", "user.name=t", "-c", "user.email=t@t", *argv], check=True,
-                       capture_output=True)
+    def git(self, *argv, stdin=b""):
+        """git in the repo; argv may hold bytes (a name that is not UTF-8). Its stdout, as bytes."""
+        return subprocess.run(["git", "-C", self.tmp, "-c", "user.name=t", "-c", "user.email=t@t", *argv],
+                              check=True, capture_output=True, input=stdin).stdout
 
     def head_adds(self, *names):
-        """main holds one file; HEAD, a branch off it, adds each name (bytes: any name the file system takes)"""
+        """main holds one file; HEAD, a branch off it, adds each name (bytes) as an empty file. The names go into
+        git's index by plumbing, never onto the disk (macOS refuses a name that is not UTF-8), each marked
+        skip-worktree, so no git command looks for it there and `git status --porcelain` stays empty, as for a clean
+        checkout of HEAD."""
         self.git("init", "-q", "-b", "main")
         self.git("config", "core.quotePath", "false")  # a user's config that has git print such a name raw
         open(os.path.join(self.tmp, "README.md"), "w").close()
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
         self.git("checkout", "-q", "-b", "claude/x")
-        for name in names:
-            path = os.path.join(os.fsencode(self.tmp), name)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            open(path, "wb").close()
-        self.git("add", "-A")
+        blob = self.git("hash-object", "-w", "--stdin").decode().strip()
+        for name in names:  # skip-worktree before the commit: no git command then stats the name (#156, macOS)
+            self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},".encode() + name)
+            self.git("update-index", "--skip-worktree", b"--", name)
         self.git("commit", "-q", "-m", "head")
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+        self.assertEqual(self.git("diff", "--name-only", "-z", "main...HEAD"), b"".join(n + b"\0" for n in names))
         fake = Fake()
         return lambda argv, cwd=None: ci.run_cmd(argv, cwd) if argv[0] == "git" else fake(argv, cwd)
 
