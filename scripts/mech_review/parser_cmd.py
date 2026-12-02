@@ -434,14 +434,28 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
             if os.fstat(fout.fileno()).st_size > MAX_OUTPUT:  # the size, whatever offset the command left
                 raise ParserError(f"printed more than {MAX_OUTPUT} bytes")
             if rc != 0:
-                full = os.fstat(ferr.fileno()).st_size > MAX_OUTPUT
+                full = os.fstat(ferr.fileno()).st_size >= WRITE_MAX
                 tail = oneline(_end(ferr, TAIL_BYTES).strip(), STDERR_SHOWN, "tail")
-                raise ParserError(f"exited with status {rc}"
-                                  + (f" (its stderr reached the {MAX_OUTPUT}-byte limit)" if full else "")
+                raise ParserError(_how_it_ended(rc)
+                                  + (f" (its stderr reached the {WRITE_MAX}-byte limit)" if full else "")
                                   + (f": {tail}" if tail else ""))
             fout.seek(0)
             out = fout.read()
     return check(out, text)
+
+
+def _how_it_ended(rc):
+    """a failed parser's end (#108 round 5): its exit status, or the signal that stopped it, by name; for SIGXFSZ, that
+    a file it wrote (its stderr, or a file of its own) reached the write limit."""
+    if rc >= 0:
+        return f"exited with status {rc}"
+    try:
+        name = signal.Signals(-rc).name
+    except ValueError:
+        name = "an unknown signal"
+    xfsz = getattr(signal, "SIGXFSZ", None)
+    return (f"killed by signal {-rc} ({name})"
+            + (f": a file it wrote reached the {WRITE_MAX}-byte limit" if xfsz is not None and -rc == xfsz else ""))
 
 
 def _limit_writes():

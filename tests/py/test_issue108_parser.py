@@ -14,6 +14,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -188,9 +189,9 @@ class ParserStderr(ParserRun):
         import subprocess
         r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-        self.assertRegex(r.stdout, r"^exited with status \d+ \(its stderr reached the 16777216-byte limit\)", r.stdout)
+        self.assertRegex(r.stdout, r"^exited with status \d+ \(its stderr reached the 16777217-byte limit\)", r.stdout)
         note = self.loud("x" * (17 * 2 ** 20))  # in this process too: what reached the limit is named
-        self.assertIn("(its stderr reached the 16777216-byte limit)", note)
+        self.assertIn("(its stderr reached the 16777217-byte limit)", note)
         script = os.path.join(self.tmp, "probe.py")  # and the parser itself is stopped there: its write past it fails
         with open(script, "w") as f:
             f.write("import sys\nsys.stdin.read()\ntry:\n    sys.stderr.buffer.write(b'x' * (17 * 2 ** 20))\n"
@@ -217,6 +218,25 @@ class ParserStderr(ParserRun):
         lift = f"try:\n    {lift}except (ValueError, OSError):\n    pass\n"
         self.assertIn(": exited with status 7 ", self.probe(16777218, lift))
         self.assertIn(": exited with status 3 ", self.probe(16777217))
+
+    def test_a_parser_killed_by_a_signal_is_named_so(self):
+        """round 5 K4: a parser a signal stopped reads `killed by signal N (NAME)`, never a bare negative status; one
+        stopped by SIGXFSZ (a file of its own, here a cache in its home, past the write limit) also says so."""
+        script = os.path.join(self.tmp, "cache.py")
+        with open(script, "w") as f:
+            f.write("import os, signal, sys\nsys.stdin.read()\nsignal.signal(signal.SIGXFSZ, signal.SIG_DFL)\n"
+                    "with open(os.path.join(os.environ['HOME'], 'cache'), 'wb') as f:\n"
+                    "    f.write(b'x' * (17 * 2 ** 20))\n")
+        _, checks, _ = self.red(target=script)
+        self.assertTrue(checks["R1"]["note"].endswith(
+            f"src/calc.mini: killed by signal {int(signal.SIGXFSZ)} (SIGXFSZ): a file it wrote reached the "
+            "16777217-byte limit"), checks["R1"]["note"])
+        with open(script, "w") as f:
+            f.write("import os, signal, sys\nsys.stdin.read()\nos.kill(os.getpid(), signal.SIGTERM)\n")
+        _, checks, _ = self.red(target=script)
+        self.assertTrue(checks["R1"]["note"].endswith(f"src/calc.mini: killed by signal {int(signal.SIGTERM)} (SIGTERM)"),
+                        checks["R1"]["note"])
+
 
     def under_limits(self, soft, hard, size):
         """the message of a parser writing size bytes to stderr, run by an engine whose own RLIMIT_FSIZE is (soft,
