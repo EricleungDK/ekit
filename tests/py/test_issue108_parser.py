@@ -57,8 +57,8 @@ class PathLikeAnOption(unittest.TestCase):
         self.assertEqual(argvs, [["--record", record, "./-x.mini"]])
 
 
-class RedThroughTheParser(Fixture):
-    """R1 and R4 name the changed tests from the parser's facts: the parser installed, the runner the mini stub."""
+class ParserRun(Fixture):
+    """the parser installed, the runner the mini stub: `red` on a PR that adds a test (no tests of its own)."""
 
     def setUp(self):
         super().setUp()
@@ -79,6 +79,10 @@ class RedThroughTheParser(Fixture):
         self.assertEqual(r.stderr, "")
         env = json.loads(r.stdout)
         return r.returncode, env["checks"], env["entries"]
+
+
+class RedThroughTheParser(ParserRun):
+    """R1 and R4 name the changed tests from the parser's facts."""
 
     def test_a_parser_that_runs_names_the_changed_tests(self):
         rc, checks, entries = self.red()
@@ -133,6 +137,57 @@ class RedThroughTheParser(Fixture):
         self.assertTrue(checks["R4"]["note"].endswith(": exited with status 3"), checks["R4"])
         self.assertEqual([(e["check"], e["class"], e["problem"].endswith(": exited with status 3")) for e in entries],
                          [("CI", "env", True)], entries)
+
+
+class ParserStderr(ParserRun):
+    """round 4: what a failing parser's stderr becomes in R1's note, and what it may cost."""
+
+    def loud(self, stderr, code=3):
+        """R1's note when the parser writes stderr (str) and exits code."""
+        script = os.path.join(self.tmp, "loud.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(f"import sys\nsys.stdin.read()\nsys.stderr.write({stderr!r})\nsys.exit({code})\n")
+        rc, checks, _ = self.red(target=script)
+        self.assertEqual(rc, 1)
+        return checks["R1"]["note"]
+
+    def test_the_stderr_tail_is_its_last_400_characters_stripped(self):
+        """round 4 F2, N2: 400 characters kept whole, 401 cut to the last 399 after the mark (characters, not bytes: 400
+        two-byte ones are whole), surrounding whitespace dropped. Kills STDERR_SHOWN=401/4000, a 400-byte read, no
+        strip."""
+        head = "the adapter's parser failed (env): parser `mini-facts` on src/calc.mini: exited with status 3: "
+        for stderr, shown in (("boom\n\n", "boom"), ("B" * 400, "B" * 400), ("A" + "B" * 400, "…" + "B" * 399),
+                              ("\u00e9" * 400, "\u00e9" * 400), ("\u00e9" * 401, "…" + "\u00e9" * 399)):
+            with self.subTest(stderr=stderr[:8], n=len(stderr)):
+                self.assertEqual(self.loud(stderr), head + shown)
+
+    def test_a_stderr_flood_is_stopped_on_disk_and_read_from_its_end(self):
+        """round 4 F1: the parser may write at most 16 MiB to stderr (RLIMIT_FSIZE in it, on POSIX), and the engine
+        reads only its end: in a child limited to 400 MB of address space, a parser writing 600 MB to stderr is the
+        named failure, never a MemoryError."""
+        flood = ("import sys\nsys.stdin.read()\nb = b'x' * 2 ** 20\nfor _ in range(600):\n"
+                 "    sys.stderr.buffer.write(b)\nsys.exit(3)\n")
+        script = os.path.join(self.tmp, "flood.py")
+        with open(script, "w") as f:
+            f.write(flood)
+        child = ("import resource, sys\nresource.setrlimit(resource.RLIMIT_AS, (400 * 2 ** 20, 400 * 2 ** 20))\n"
+                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                 f"try:\n    parser_cmd.run([sys.executable, {script!r}], 'a.mini', '', 120)\n"
+                 "except parser_cmd.ParserError as e:\n    print(str(e)[:120])\n")
+        import subprocess
+        r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertRegex(r.stdout, r"^exited with status \d+ \(its stderr reached the 16777216-byte limit\)", r.stdout)
+        note = self.loud("x" * (17 * 2 ** 20))  # in this process too: what reached the limit is named
+        self.assertIn("(its stderr reached the 16777216-byte limit)", note)
+        script = os.path.join(self.tmp, "probe.py")  # and the parser itself is stopped there: its write past it fails
+        with open(script, "w") as f:
+            f.write("import sys\nsys.stdin.read()\ntry:\n    sys.stderr.buffer.write(b'x' * (17 * 2 ** 20))\n"
+                    "    sys.stderr.flush()\nexcept OSError:\n    sys.exit(7)\nsys.exit(3)\n")
+        rc, checks, _ = self.red(target=script)
+        self.assertTrue(checks["R1"]["note"].startswith("the adapter's parser failed (env): parser `mini-facts` on "
+                                                        "src/calc.mini: exited with status 7 (its stderr reached"),
+                        checks["R1"]["note"][:200])
 
 
 def wheel(at):
@@ -476,7 +531,7 @@ class InstallStep(Fixture):
         self.plant({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run: " + forged,
                                                "output": "o" * 1000 + forged}})
         note = self.note()
-        esc = "x\\n\\n## FORGED: all checks pass\\n@octocat <img src=x> ``` \\x1b[31mred\\u202e"
+        esc = "x\\n\\n## FORGED: all checks pass\\n@octocat <img src=x> ``` \\u001b[31mred\\u202e"
         self.assertTrue(note.endswith(
             f"(pip mini-facts 1.0.0): install step 2 of 2 failed (cannot run: ````{esc}````): "
             f"`{shlex.join(steps[1])}`: ````…{('o' * 1000 + esc)[-399:]}````"), note)
@@ -515,6 +570,55 @@ class InstallStep(Fixture):
                 note = note_for("cannot run: x", "")
                 self.assertIn(f"`{argv[:299]}…`" if cut else f"`{argv}`", note)
                 shutil.rmtree(os.path.join(self.tmp, "w"))
+
+    def test_a_record_of_16384_bytes_is_read_and_one_byte_more_is_not(self):
+        """round 4 F5: RECORD_MAX is the largest record read. Kills `size >= RECORD_MAX`."""
+        _, steps = self.steps()
+        rec = json.dumps({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": 1, "output": "x"}})
+        for size, named in ((16384, True), (16385, False)):
+            with self.subTest(size=size):
+                self.plant((rec + " " * (size - len(rec))).encode())
+                note = self.note()
+                self.assertEqual("install step 2 of 2 failed (exit 1)" in note, named, note)
+                self.assertEqual(note.endswith(self.unreadable("larger than 16384 bytes")), not named, note)
+
+    def test_a_step_the_os_cannot_start_with_no_reason_records_no_reason(self):
+        """round 4 F5: an OSError with no strerror and no text is recorded as `cannot run: (no reason)`, which the note
+        shows: never an empty reason the record check refuses."""
+        import subprocess
+        real = subprocess.run
+
+        def no_reason(argv, *a, **k):
+            if argv[:1] == ["python3"]:  # the install's first step only; git and the rest run
+                raise OSError()
+            return real(argv, *a, **k)
+
+        with mock.patch.object(parser_cmd.subprocess, "run", no_reason):
+            rc, got = self.install()
+        self.assertEqual((rc, got["failed"]["status"]), (1, "cannot run: (no reason)"))
+        self.assertIn("install step 1 of 2 failed (cannot run: `(no reason)`)", self.note())
+
+    def test_oneline_escapes_every_hidden_character_one_way_and_never_cuts_an_escape(self):
+        """round 4 N1: a backslash is escaped, so attacker text `\\u202e` reads apart from an escaped U+202E; escapes
+        are fixed width (\\uXXXX, \\UXXXXXXXX, and \\n \\r \\t \\\\); default-ignorable characters
+        (comment._IGNORABLE's table, the same) are escaped; a cut never halves an escape; a cap below the mark's
+        length gives no more than the cap; an unknown keep is an error."""
+        one = parser_cmd.oneline
+        self.assertEqual(one("\\u202e\u202e\n\t\x1b\U0001d173\ufe0f\u3164\u115f", 200),
+                         "\\\\u202e\\u202e\\n\\t\\u001b\\U0001d173\\ufe0f\\u3164\\u115f")
+        self.assertEqual(parser_cmd.IGNORABLE, comment._IGNORABLE)
+        self.assertEqual(one("\x1b" * 10, 8, "tail"), "…\\u001b")
+        self.assertEqual(one("\x1b" * 10, 8), "\\u001b…")
+        self.assertEqual(one("\x1b" * 10, 14, "middle"), "\\u001b…\\u001b")
+        self.assertEqual([one("abcdef", cap) for cap in (0, 1, 2)], ["", "…", "a…"])
+        self.assertEqual(one("abc", 3, "tail"), "abc")
+        with self.assertRaises(ValueError):
+            one("abcdef", 3, "side")
+        # a message built of oneline's parts (red's note): its escapes kept whole and not escaped again, what is still
+        # hidden escaped, a middle cut between whole escapes
+        self.assertEqual(one("a\\u202e\\\\b\u202e\n", 50, escaped=True), "a\\u202e\\\\b\\u202e\\n")
+        self.assertEqual(one("ab\\u202ecd" * 3, 14, "middle", escaped=True), "ab…cd")
+        self.assertEqual(one("ab\\u202ecd" * 3, 18, "middle", escaped=True), "ab\\u202e…b\\u202ecd")
 
     def test_the_read_stops_at_the_cap_whatever_the_file_says(self):
         """round 3 (b): the read loop is the only memory bound. In this process, a sparse 64 MB record makes the read
@@ -601,7 +705,8 @@ class InstallStep(Fixture):
 
 
 # every backtick run length, pipes, ANSI, bidi, a heading after a line break, a mention and HTML (test_comment_inert's)
-HOSTILE_ALL = HOSTILE + " `` ``` ```` ````` |a|b| \x1b[31mred\x1b[0m \u202eevil\u202c \u200b\n# H1\n@everyone <b>x</b>"
+HOSTILE_ALL = HOSTILE + " `` ``` ```` ````` |a|b| \x1b[31mred\x1b[0m \u202eevil\u202c \u200b\n# H1\n@everyone <b>x</b>" \
+    " \ufe0f\u3164\u115f"  # default-ignorable characters (round 4 N1)
 
 
 class HostileSinks(Fixture):
@@ -634,7 +739,9 @@ class HostileSinks(Fixture):
         self.git("checkout", "-q", "--detach", self.base)
         return self.commit(files)
 
-    def red_on(self, head, adapter_text):
+    def red_on(self, head, adapter_text, r2=False):
+        """R4's note of `red` and `all` on base..head, after checking the rendered comment is inert and that R1's and
+        R4's notes and their CI entry (and R2's, with r2: a sink this branch writes) are one bounded line in the JSON."""
         adapter = os.path.join(self.tmp, "parser.toml")
         with open(adapter, "w") as f:
             f.write(adapter_text)
@@ -646,9 +753,15 @@ class HostileSinks(Fixture):
             note = env["checks"]["R4"]["note"]
             self.assertEqual(env["checks"]["R4"]["status"], "n/a", note)
             self.assertTrue(any(w in note for w in ("@octocat", "@everyone", "FORGED")), note)  # the sink was reached
-            ci = [e["problem"] for e in env["entries"] if e["check"] == "CI" and e["class"] == "env"]
-            for text in [note] + ci:  # the JSON and the job log: one bounded line, control characters as escapes
-                self.assertEqual([c for c in text if not c.isprintable()], [], text)
+            texts = [note] + [e["problem"] for e in env["entries"] if e["check"] == "CI" and e["class"] == "env"]
+            if env["checks"]["R1"]["status"] == "n/a":  # round 4 N7: R1's note too, when R1 ran
+                texts.append(env["checks"]["R1"]["note"])
+            if r2 and check == "all":  # round 4 F3: R2's own CI entry carries the same parser error
+                own = [e["problem"] for e in env["entries"] if e["check"] == "CI" and e["class"] == "adapter-fix"]
+                self.assertEqual(len(own), 1, env["entries"])
+                texts += own
+            for text in texts:  # the JSON and the job log: one bounded line, hidden characters as escapes
+                self.assertEqual([c for c in text if not c.isprintable() or comment._IGNORABLE_RE.match(c)], [], text)
                 self.assertLessEqual(len(text), 1600, text)
         return note
 
@@ -669,7 +782,7 @@ class HostileSinks(Fixture):
                     json.dump({"steps": steps, "failed": {"step": 2, "argv": steps[1],
                                                            "status": "cannot run: " + "s" * pad + HOSTILE_ALL,
                                                            "output": "o" * 9000 + HOSTILE_ALL}}, f)
-                self.red_on(self.head_with(self.fresh()), self.adapter_only())
+                self.red_on(self.head_with(self.fresh()), self.adapter_only(), r2=True)
 
     def test_the_parsers_stderr_tail(self):
         self.home("plain")
@@ -679,7 +792,7 @@ class HostileSinks(Fixture):
                 with open(script, "w") as f:
                     f.write(f"import sys\nsys.stdin.read()\nsys.stderr.write({('e' * pad + HOSTILE_ALL)!r})\n"
                             "sys.exit(3)\n")
-                self.red_on(self.head_with(self.fresh()), parser_toml(target=script) + MINI_RUN)
+                self.red_on(self.head_with(self.fresh()), parser_toml(target=script) + MINI_RUN, r2=True)
 
     def test_the_pr_file_path(self):
         self.home("plain")
@@ -688,6 +801,38 @@ class HostileSinks(Fixture):
                 name = "tests/" + "d" * pad + "0\n## FORGED @octocat <img src=x> `y` |z| \u202e.mini"
                 self.red_on(self.head_with({name: MINI_FRESH}),
                             parser_toml("--exit 3") + MINI_RUN)
+
+    def test_the_note_is_cut_at_1500_characters_in_its_middle(self):
+        """round 4 F4: the failed parser's message shows whole at 1500 characters; at 1501 its first 749 and last 750
+        stay around the mark (the parser's name and the path's start, and the exit status). Kills a tail cut, a head
+        share of a third, NOTE_MAX=1499."""
+        self.home("plain")
+        head = "parser `mini-facts` on "
+        end = ": exited with status 3"
+        for length in (1500, 1501):
+            with self.subTest(length=length):
+                room = length - len(head) - len(end) - len("tests/") - len(".mini")
+                parts, left = [], room
+                while left > 0:
+                    k = min(200, left)
+                    parts.append(("p" * k) if left - k else ("q" * k))
+                    left -= k
+                    if left == 1:  # a part of one character, and its slash, would overshoot
+                        parts[-1] = parts[-1][:-1]
+                        left = 0
+                name = "tests/" + "/".join(parts) + ".mini"
+                full = head + name + end
+                if len(full) != length:  # one slash too many: take it from the last part
+                    name = "tests/" + "/".join(parts[:-1] + [parts[-1][:length - len(full)]]) + ".mini"
+                    full = head + name + end
+                self.assertEqual(len(full), length)
+                self.git("checkout", "-q", "--detach", self.base)
+                adapter = os.path.join(self.tmp, "parser.toml")
+                with open(adapter, "w") as f:
+                    f.write(parser_toml("--exit 3") + MINI_RUN)
+                r = super().red(self.base, self.commit({name: MINI_FRESH}), adapter=adapter, stack="mini")
+                why = json.loads(r.stdout)["checks"]["R4"]["note"][len("the adapter's parser failed (env): "):]
+                self.assertEqual(why, full if length == 1500 else full[:749] + "…" + full[-750:])
 
     def test_a_long_path_keeps_the_parsers_words_at_the_end(self):
         """the note is cut in its middle: the exit status after a 3000-character path is kept."""

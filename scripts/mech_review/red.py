@@ -177,7 +177,7 @@ def parser_failed(err):
     """(R1 or R4 check, entries) when the adapter's parser failed (#108): the check is n/a, naming the parser and why
     (its exit code, or the install step that failed), with one `CI` entry of class `env` (the engine keeps one for R1
     and R4), never a usage exit. R2 makes the same failure its own `adapter-fix` entry."""
-    why = oneline(str(err), NOTE_MAX, "middle")  # one bounded line: the PR's path and the parser's stderr are in it
+    why = oneline(str(err), NOTE_MAX, "middle", escaped=True)  # one bounded line: the PR's path and the parser's stderr are in it
     return check("n/a", f"the adapter's parser failed (env): {why}"), [entry(
         "CI", "", 0, PARSER_RUN, "env", "fail",
         f"the adapter's parser failed, so R1 and R4 cannot name the changed tests: {why}",

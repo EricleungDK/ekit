@@ -30,6 +30,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
+
+try:
+    import resource  # POSIX: what the parser may write is bounded (#108 round 4)
+except ImportError:  # Windows
+    resource = None
 
 FORMAT = 1
 MAX_OUTPUT = 16 * 1024 * 1024  # bytes of stdout: more is refused, not read
@@ -132,6 +138,7 @@ def record_path(parser, at):
 
 
 RECORD_MAX = 16384  # bytes: a record `install` writes is far smaller (its steps, 400 characters of output)
+TAIL_BYTES = 8192  # bytes read from the end of a failing parser's stderr: 401 characters of 4 bytes, and its last blanks
 STDERR_SHOWN = 400  # characters of a failing parser's stderr its error shows: its last ones, one line (#108 round 3)
 NOTE_FIELD = {"argv": 300, "status": 200, "output": 400}  # characters of each record field a note shows (#108 F1)
 
@@ -219,20 +226,69 @@ def _valid_record(got, steps):
     return got, None
 
 
-def oneline(text, cap, keep="head"):
-    """text as one line of at most cap characters (#108 round 3): each character Python cannot print (line breaks, ANSI
-    escapes, bidi and zero-width controls) written as its escape, then cut with `…`, keeping its head, its tail or both
-    ends (keep: head, tail, middle). For the note and CI entry R1 and R4 print to stderr and keep in the result JSON,
-    read by people and tools beside the PR comment; the comment makes the text inert itself (comment._text)."""
-    s = "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in text)
-    if len(s) <= cap:
-        return s
+# what oneline writes as an escape (#108 round 4, the convention of parser_provenance._line, #107): a backslash and the
+# line breaks and tab by name; every control, format, surrogate, private-use or unassigned character, U+2028 and U+2029,
+# and the default-ignorable ones, as \\uXXXX or \\UXXXXXXXX. IGNORABLE is comment._IGNORABLE's table (a test pins
+# them equal): importing comment here is a cycle (comment -> mutants -> red -> this module).
+ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t", "\\": "\\\\"}
+HIDDEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+             (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+             (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+             (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_IGNORABLE_RE = re.compile("[" + "".join(f"\\U{a:08x}-\\U{b:08x}" for a, b in IGNORABLE) + "]")
+
+
+def _piece(c, backslash=True):
+    """c as oneline writes it: itself, or its one escape (a backslash kept as it is when not backslash)."""
+    if c in ESCAPES and (backslash or c != "\\"):
+        return ESCAPES[c]
+    if unicodedata.category(c) in HIDDEN or _IGNORABLE_RE.match(c):
+        return f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}"
+    return c
+
+
+_ESCAPE = re.compile(r"\\(?:u[0-9a-f]{4}|U[0-9a-f]{8}|[nrt\\])|.", re.S)  # an escape oneline wrote, or one character
+
+
+def _fit(units, room, escaped):
+    """the units (characters, or escapes already written when escaped) as oneline writes them, in order, as many whole
+    ones as fit in room characters."""
+    out, n = [], 0
+    for u in units:
+        piece = u if len(u) > 1 else _piece(u, not escaped)
+        if n + len(piece) > room:
+            break
+        out.append(piece)
+        n += len(piece)
+    return out
+
+
+def oneline(text, cap, keep="head", escaped=False):
+    """text as one line of at most cap characters (#108 rounds 3, 4): each hidden character (above) written as its one
+    escape, then, when longer, cut with `…` between whole escapes, keeping its head, its tail or both ends (keep: head,
+    tail, middle; anything else is a ValueError). Only as much text is read as the cut can keep. escaped: text that
+    already holds oneline's escapes (a message built of oneline's parts and other text): those are kept whole, a
+    backslash is not escaped again, any hidden character still there is. For the note and CI entry R1 and R4 print to
+    stderr and keep in the result JSON, read by people and tools beside the PR comment; the comment makes the text inert
+    itself (comment._text)."""
+    if keep not in ("head", "tail", "middle"):
+        raise ValueError(f"keep: `{keep}`: want head, tail or middle")
+    if cap < 1:
+        return ""
+    units = _ESCAPE.findall(text) if escaped else text
+    if len(units) <= cap:  # every unit shows as one or more characters: more units are cut anyway
+        whole = "".join(_fit(units, len(text) * 10, escaped))
+        if len(whole) <= cap:
+            return whole
+    room = cap - 1
+    if keep == "head":
+        return "".join(_fit(units[:room], room, escaped)) + "…"
     if keep == "tail":
-        return "…" + s[-(cap - 1):]
-    if keep == "middle":
-        head = (cap - 1) // 2
-        return s[:head] + "…" + s[-(cap - 1 - head):]
-    return s[:cap - 1] + "…"
+        return "…" + "".join(reversed(_fit(list(reversed(units[-room:])), room, escaped)))
+    head = room // 2
+    return ("".join(_fit(units[:head], head, escaped)) + "…"
+            + "".join(reversed(_fit(list(reversed(units[-(room - head):])), room - head, escaped))))
 
 
 def shown(text, cap, tail=False):
@@ -301,7 +357,7 @@ def install(parser, at, log):
                 r = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 status, out = r.returncode, r.stdout.decode("utf-8", "replace")
             except OSError as e:
-                status, out = f"{CANNOT_RUN}{e.strerror or e or '(no reason)'}", ""
+                status, out = f"{CANNOT_RUN}{e.strerror or str(e) or '(no reason)'}", ""
             log.write(out)
             if status != 0:
                 failed = {"step": i, "argv": argv, "status": status, "output": out.strip()[-400:]}
@@ -363,7 +419,8 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
             fin.seek(0)
             try:
                 proc = subprocess.Popen(list(argv) + [as_path(path)], stdin=fin, stdout=fout, stderr=ferr, cwd=work,
-                                        env=env, start_new_session=True)
+                                        env=env, start_new_session=True,
+                                        preexec_fn=_limit_writes if resource is not None else None)
             except (OSError, ValueError) as e:
                 raise ParserError(f"cannot run `{argv[0]}`: {getattr(e, 'strerror', None) or e}") from None
             try:
@@ -373,15 +430,39 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
                 raise ParserError(f"timed out after {timeout}s") from None
             finally:
                 _kill(proc)  # whatever it left running in its session
-            if rc != 0:
-                ferr.seek(0)
-                tail = oneline(ferr.read()[-4000:].decode("utf-8", "replace").strip(), STDERR_SHOWN, "tail")
-                raise ParserError(f"exited with status {rc}" + (f": {tail}" if tail else ""))
             if os.fstat(fout.fileno()).st_size > MAX_OUTPUT:  # the size, whatever offset the command left
                 raise ParserError(f"printed more than {MAX_OUTPUT} bytes")
+            if rc != 0:
+                full = os.fstat(ferr.fileno()).st_size > MAX_OUTPUT
+                tail = oneline(_end(ferr, TAIL_BYTES).strip(), STDERR_SHOWN, "tail")
+                raise ParserError(f"exited with status {rc}"
+                                  + (f" (its stderr reached the {MAX_OUTPUT}-byte limit)" if full else "")
+                                  + (f": {tail}" if tail else ""))
             fout.seek(0)
             out = fout.read()
     return check(out, text)
+
+
+def _limit_writes():
+    """in the parser, before it starts (POSIX): no file it writes, its stdout and stderr among them, past MAX_OUTPUT and
+    a byte (#108 round 4: a flood fills no disk; Python then gets EFBIG, another program SIGXFSZ)."""
+    hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
+    limit = MAX_OUTPUT + 1 if hard == resource.RLIM_INFINITY else min(MAX_OUTPUT + 1, hard)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+
+def _end(f, n):
+    """the last n bytes of the file f as text (#108 round 4: read from its end, never the whole file), a character
+    the seek landed inside dropped, any other bad byte replaced."""
+    size = os.fstat(f.fileno()).st_size
+    f.seek(max(0, size - n))
+    data = f.read(n)
+    if size > n:
+        cut = 0
+        while cut < 3 and cut < len(data) and data[cut] & 0xC0 == 0x80:  # UTF-8 continuation bytes
+            cut += 1
+        data = data[cut:]
+    return data.decode("utf-8", "replace")
 
 
 def _win_env(work):
