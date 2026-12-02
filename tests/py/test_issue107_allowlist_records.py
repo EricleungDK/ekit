@@ -255,9 +255,12 @@ class Boundaries(_Prefixes):
         prefix, rec, prog = self.prefix("gem")
         with open(rec, "rb") as f:
             body = f.read()
-        for plat in ("a", "b", "c", "d"):
+        for plat in ("a", "b", "c"):
             with open(rec.replace(".gemspec", f"-{plat}.gemspec"), "wb") as f:
                 f.write(body)
+        self.assertIsNone(self.why("gem", prefix, prog))  # review S1: exactly 4 specs are read
+        with open(rec.replace(".gemspec", "-d.gemspec"), "wb") as f:
+            f.write(body)
         self.assertIn("5 install records of facts 1.0.0, more than 4 (an install writes one)",
                       self.why("gem", prefix, prog))
 
