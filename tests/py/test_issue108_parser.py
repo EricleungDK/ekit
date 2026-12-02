@@ -897,7 +897,7 @@ class HostileSinks(Fixture):
         self.git("checkout", "-q", "--detach", self.base)
         return self.commit(files)
 
-    def red_on(self, head, adapter_text, r2=False):
+    def red_on(self, head, adapter_text, r2=True):
         """R4's note of `red` and `all` on base..head, after checking the rendered comment is inert and that R1's and
         R4's notes and their CI entry (and R2's, with r2: a sink this branch writes) are one bounded line in the JSON."""
         adapter = os.path.join(self.tmp, "parser.toml")
@@ -991,6 +991,16 @@ class HostileSinks(Fixture):
                 r = super().red(self.base, self.commit({name: MINI_FRESH}), adapter=adapter, stack="mini")
                 why = json.loads(r.stdout)["checks"]["R4"]["note"][len("the adapter's parser failed (env): "):]
                 self.assertEqual(why, full if length == 1500 else full[:749] + "…" + full[-750:])
+
+    def test_facts_the_schema_refuses_with_a_hostile_key(self):
+        """round 5 K5: a parser printing a key twice, the key holding a bidi override, a mention and HTML: the refusal
+        names the key, and R2's entry carries it as one bounded line too."""
+        self.home("plain")
+        emit = os.path.join(self.tmp, "dup.json")
+        key = "dup\u202e## FORGED @octocat <img src=x> " + "k" * 70000
+        with open(emit, "w", encoding="utf-8") as f:
+            f.write("{" + json.dumps(key) + ": 1, " + json.dumps(key) + ": 2}")
+        self.red_on(self.head_with(self.fresh()), parser_toml("--emit " + shlex.quote(emit)) + MINI_RUN)
 
     def test_a_long_path_keeps_the_parsers_words_at_the_end(self):
         """the note is cut in its middle: the exit status after a 3000-character path is kept."""

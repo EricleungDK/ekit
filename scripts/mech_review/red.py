@@ -16,7 +16,7 @@ import tempfile
 
 from .gitio import Die, blob, changes, git
 from .globs import any_glob
-from .parser_cmd import ParserError, oneline
+from .parser_cmd import NOTE_MAX, ParserError, oneline
 from .report import entry
 
 TEST_RUNS = 5  # R4: each new or changed test, this many times at head
@@ -169,7 +169,6 @@ def unparseable(rv):
     return out
 
 
-NOTE_MAX = 1500  # characters of a failed parser's message in R1's and R4's note: both ends kept (the path, the cause)
 PARSER_RUN = "parser-run"  # the key of R1's and R4's one CI entry for a failed parser (the engine keeps the first)
 
 

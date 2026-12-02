@@ -140,6 +140,7 @@ def record_path(parser, at):
 
 RECORD_MAX = 16384  # bytes: a record `install` writes is far smaller (its steps, 400 characters of output)
 TAIL_BYTES = 8192  # bytes read from the end of a failing parser's stderr: 401 characters of 4 bytes, and its last blanks
+NOTE_MAX = 1500  # characters of a failed parser's message in R1's, R4's and R2's entries: both ends kept (#108)
 STDERR_SHOWN = 400  # characters of a failing parser's stderr its error shows: its last ones, one line (#108 round 3)
 NOTE_FIELD = {"argv": 300, "status": 200, "output": 400}  # characters of each record field a note shows (#108 F1)
 
