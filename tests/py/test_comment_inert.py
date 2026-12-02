@@ -223,6 +223,14 @@ class TestTableCells(Inert):
             with self.subTest(text=text):
                 self.assertIn(f"| {text} |", self.assertInert(envelope([entry(problem=text)])))
 
+    def test_a_pipe_after_backslashes_gets_one_escape_or_two_so_its_run_is_odd(self):
+        # each pipe in a cell needs an odd backslash run before it (a scanner that pairs `\x` sees no cell end);
+        # cmark-gfm then drops one backslash, so an even run in the source shows as it was
+        for source, cell in (("`a|b`", "`a\\|b`"), ("`a\\|b`", "`a\\\\\\|b`"),
+                             ("`a\\\\|b`", "`a\\\\\\|b`"), ("`a\\\\\\|b`", "`a\\\\\\\\\\|b`")):
+            with self.subTest(source=source):
+                self.assertIn(f"| {cell} |", self.assertInert(envelope([entry(problem=source)])))
+
     def test_a_snake_case_name_stays_plain_and_an_emphasis_underscore_does_not(self):
         body = self.assertInert(envelope([entry(file="tests/test_a_b.py", problem="_x_ y")]))
         self.assertIn("| tests/test_a_b.py:7 | `_x_ y` |", body)

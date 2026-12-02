@@ -92,15 +92,16 @@ def _text(text, lead=False, limit=CELL_MAX, cell=False):
     """PR-controlled text made inert, after the cut: one line (_line), then as written when every part outside its own
     code spans is plain (its pipes escaped), else the whole line as one code span (_span), so no mention, link, image,
     HTML, entity, emphasis or block renders. `lead`: the text starts a line, so it is as written only when it starts
-    with a letter. `cell`: in a table cell every pipe is escaped, in a code span too, and a backslash before one is
-    doubled, so no cell ends early."""
+    with a letter. `cell`: in a table cell every pipe is escaped, in a code span too, so the backslash run before each
+    pipe is odd: a table scanner that pairs `\\x` sees no cell end, and cmark-gfm, which drops one backslash before a
+    pipe, shows an even run in the text as it was (an odd one with one backslash more)."""
     s = _line(text, limit)
     parts = _pieces(s)
     if all(_plain(p) for is_span, p in parts if not is_span) and (s[:1].isalpha() or not lead):
         s = "".join(p if is_span or cell else p.replace("|", "\\|") for is_span, p in parts)
     else:
         s = _span(s)
-    return re.sub(r"(\\*)\|", lambda m: m.group(1) * 2 + "\\|", s) if cell else s
+    return re.sub(r"(\\*)\|", lambda m: m.group(1) + "\\" * (len(m.group(1)) % 2) + "\\|", s) if cell else s
 
 
 def _cell(text):
