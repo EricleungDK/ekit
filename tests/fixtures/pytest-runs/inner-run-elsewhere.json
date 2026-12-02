@@ -1,0 +1,32 @@
+{
+ "pytest": "9.2.0",
+ "argv": [
+  "-m",
+  "pytest",
+  "--rootdir=.",
+  "--tb=native",
+  "-q",
+  "-x",
+  "tests"
+ ],
+ "files": {
+  "tests/test_meta.py": "import os\nimport subprocess\nimport sys\nimport unittest\n\nimport pytest\n\nINNER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), \"inner\")\n\n\ndef inner_run():\n    return subprocess.run([sys.executable, \"-m\", \"pytest\", \"-q\", \"-p\", \"no:cacheprovider\", \"tests\"], cwd=INNER,\n                          capture_output=True, text=True)\n\n\nclass T(unittest.TestCase):\n    def test_meta(self):\n        r = inner_run()\n        self.assertEqual(r.returncode, 0, r.stdout)\n\n\ndef test_fails_with_its_output():\n    pytest.fail(inner_run().stdout)\n",
+  "inner/tests/test_inner.py": "def test_p():\n    assert 0\n"
+ },
+ "runs": [
+  {
+   "CI": null,
+   "output": "F\n=================================== FAILURES ===================================\n_________________________________ T.test_meta __________________________________\nTraceback (most recent call last):\n  File \"<python>/lib/python3.13/unittest/case.py\", line 58, in testPartExecutor\n    yield\n  File \"<python>/lib/python3.13/unittest/case.py\", line 651, in run\n    self._callTestMethod(testMethod)\n    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^\n  File \"<python>/lib/python3.13/unittest/case.py\", line 606, in _callTestMethod\n    if method() is not None:\n       ~~~~~~^^\n  File \"<run>/tests/test_meta.py\", line 19, in test_meta\n    self.assertEqual(r.returncode, 0, r.stdout)\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<python>/lib/python3.13/unittest/case.py\", line 907, in assertEqual\n    assertion_func(first, second, msg=msg)\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<python>/lib/python3.13/unittest/case.py\", line 900, in _baseAssertEqual\n    raise self.failureException(msg)\nAssertionError: 1 != 0 : F                                                                        [100%]\n=================================== FAILURES ===================================\n____________________________________ test_p ____________________________________\n\n    def test_p():\n>       assert 0\nE       assert 0\n\ntests/test_inner.py:2: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_inner.py::test_p - assert 0\n1 failed in 0.01s\n\n=========================== short test summary info ============================\nFAILED tests/test_meta.py::T::test_meta - AssertionError: 1 != 0 : F         ...\n!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!\n1 failed in 0.19s\n",
+   "record": {
+    "tests/test_meta.py::T::test_meta": true
+   }
+  },
+  {
+   "CI": "true",
+   "output": "F\n=================================== FAILURES ===================================\n_________________________________ T.test_meta __________________________________\nTraceback (most recent call last):\n  File \"<python>/lib/python3.13/unittest/case.py\", line 58, in testPartExecutor\n    yield\n  File \"<python>/lib/python3.13/unittest/case.py\", line 651, in run\n    self._callTestMethod(testMethod)\n    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^\n  File \"<python>/lib/python3.13/unittest/case.py\", line 606, in _callTestMethod\n    if method() is not None:\n       ~~~~~~^^\n  File \"<run>/tests/test_meta.py\", line 19, in test_meta\n    self.assertEqual(r.returncode, 0, r.stdout)\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<python>/lib/python3.13/unittest/case.py\", line 907, in assertEqual\n    assertion_func(first, second, msg=msg)\n    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<python>/lib/python3.13/unittest/case.py\", line 900, in _baseAssertEqual\n    raise self.failureException(msg)\nAssertionError: 1 != 0 : F                                                                        [100%]\n=================================== FAILURES ===================================\n____________________________________ test_p ____________________________________\n\n    def test_p():\n>       assert 0\nE       assert 0\n\ntests/test_inner.py:2: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_inner.py::test_p - assert 0\n1 failed in 0.01s\n\n=========================== short test summary info ============================\nFAILED tests/test_meta.py::T::test_meta - AssertionError: 1 != 0 : F                                                                        [100%]\n=================================== FAILURES ===================================\n____________________________________ test_p ____________________________________\n\n    def test_p():\n>       assert 0\nE       assert 0\n\ntests/test_inner.py:2: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_inner.py::test_p - assert 0\n1 failed in 0.01s\n!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!\n1 failed in 0.15s\n",
+   "record": {
+    "tests/test_meta.py::T::test_meta": true
+   }
+  }
+ ]
+}

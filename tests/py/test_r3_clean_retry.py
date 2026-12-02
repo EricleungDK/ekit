@@ -7,13 +7,16 @@ entry naming the shard and the failing test, its hint saying to re-run all jobs 
 The engine's command line in this process (`_kit.run_cli`, as test_r3_unconfirmed's Cli); mutmut is its timed fake,
 whose failed run leaves pytest's record of failed tests as pytest does (test_mutmut_run.pytest_records); the tests on
 real pytest's output hand on the record that run wrote. The repo is DiffOfSub's: its diff changes `sub` (SUB1 and
-SUB2)."""
+SUB2).
+
+The real pytest runs (pytest 9.2.0, CI's pin; each case with CI unset and CI=true) are fixtures, so the suite needs no
+pytest: tests/fixtures/pytest-runs/<case>.json, written by the capture script beside them, which holds each case's
+test files and flags. Regenerate them after changing a case:
+    python3 tests/fixtures/pytest-runs/capture.py --python <a python with pytest 9.2.0>"""
 import contextlib
 import io
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import types
 import unittest
@@ -321,112 +324,26 @@ class TestRetryThatDidNotPass(Repo):
 
 
 SUMMARY = "=========================== short test summary info ============================\n"
-CASES = """\
-import logging
-import pytest
+# real pytest runs (#155): captured by tests/fixtures/pytest-runs/capture.py, which holds each case's test files and
+# flags; the suite's python needs no pytest
+RUNS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fixtures", "pytest-runs")
 
 
-def test_logs():
-    logging.getLogger("app").error("db down - retrying")
-    print("FAILED to connect - oops")
-    print("ERROR here - too")
-    assert 0
+def pytest_runs(case):
+    """real pytest 9.2.0 on a case's test files (RUNS/<case>.json), with mutmut 3.8.1's flags (`--rootdir=. --tb=native
+    -q`, run in the dir) and the case's: twice, outside CI and with CI=true (GitHub Actions sets it; pytest then does
+    not cut a summary line's message, so a message of several lines continues on the next lines). Each run: (its
+    output, stdout and stderr, as mutmut prints it; the failed tests pytest recorded in its cache, {node id: True}, as
+    it wrote them)"""
+    with open(os.path.join(RUNS, case + ".json"), encoding="utf-8") as f:
+        runs = json.load(f)["runs"]
+    assert [r["CI"] for r in runs] == [None, "true"], case
+    return [(r["output"], r["record"]) for r in runs]
 
 
-@pytest.mark.parametrize("v", ["x]"])
-def test_br(v):
-    assert 0
-
-
-@pytest.mark.parametrize("v", ["a - b"])
-def test_dash(v):
-    assert 0, "x [1] - y"
-
-
-def test_ok():
-    pass
-
-
-@pytest.mark.xfail(strict=False)
-def test_xp():
-    pass
-
-
-def test_inner():
-    # an inner run's output: a summary of its own printed, and a message holding summary-like lines
-    print("=========================== short test summary info ============================")
-    print("FAILED tests/test_io.py::test_p - assert 0")
-    pytest.fail("collected 2 items\\nFAILED tests/inner/test_x.py::test_y - assert 0\\nERROR tests/test_z.py\\n1 failed")
-
-
-@pytest.fixture
-def db():
-    raise RuntimeError("no db - sorry\\nsecond line")
-
-
-def test_fx(db):
-    pass
-"""
-COLLECT = "import nosuchmodule_ekit\n"
-# a test that fails with another pytest run's whole output as its message, unindented (#155 round 4): under CI=true
-# pytest prints that message inside its own summary, the inner run's summary header and FAILED lines included. The
-# inner run's tests sit in inner/, out of the outer run (`tests`); its record is its own (-p no:cacheprovider)
-INNER_RUN = """\
-import os
-import subprocess
-import sys
-import unittest
-
-import pytest
-
-INNER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "inner")
-
-
-def inner_run():
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=INNER,
-                          capture_output=True, text=True)
-
-
-class T(unittest.TestCase):
-    def test_meta(self):
-        r = inner_run()
-        self.assertEqual(r.returncode, 0, r.stdout)
-
-
-def test_fails_with_its_output():
-    pytest.fail(inner_run().stdout)
-"""
-INNER_FAILS = "def test_p():\n    assert 0\n"
-
-
-def pytest_runs(files, *flags):
-    """real pytest on these test files, with mutmut 3.8.1's flags (`--rootdir=. --tb=native -q`, run in the dir):
-    twice, outside CI and with CI=true (GitHub Actions sets it; pytest then does not cut a summary line's message, so
-    a message of several lines continues on the next lines). Each run: (its output, stdout and stderr, as mutmut
-    prints it; the failed tests pytest recorded in its cache, {node id: True}, as it wrote them)"""
-    runs = []
-    for env in (None, "true"):
-        with tempfile.TemporaryDirectory() as d:  # a fresh cache each run
-            for name, text in files.items():
-                os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
-                with open(os.path.join(d, name), "w") as f:
-                    f.write(text)
-            base = {k: v for k, v in os.environ.items()
-                    if not k.startswith("PYTEST_") and k not in ("CI", "BUILD_NUMBER")}
-            r = subprocess.run([sys.executable, "-m", "pytest", "--rootdir=.", "--tb=native", "-q", *flags], cwd=d,
-                               env=dict(base, CI=env) if env else base, capture_output=True, text=True)
-            try:
-                with open(os.path.join(d, ".pytest_cache", "v", "cache", "lastfailed"), encoding="utf-8") as f:
-                    record = json.load(f)
-            except FileNotFoundError:
-                record = {}
-            runs.append((r.stdout + r.stderr, record))
-    return runs
-
-
-def pytest_outputs(files, *flags):
+def pytest_outputs(case):
     """the outputs of pytest_runs: outside CI, then with CI=true"""
-    return [out for out, _ in pytest_runs(files, *flags)]
+    return [out for out, _ in pytest_runs(case)]
 
 
 BRACKETED = ["tests/t.py::test_x[a", "tests/t.py::test_y]a[ - b]", "tests/t.py::test_z]", "tests/t.py::test_w[x]",
@@ -437,8 +354,8 @@ class TestFailingTestsNamed(Repo):
     """the tests the entry names: those pytest recorded as failed in the run (a failure, an error in collection or a
     fixture), in the order mutmut's output first shows them; nothing the output alone shows (captured logs and output,
     an inner run's summary, a message's own lines)"""
-    files = {"tests/test_calc.py": "", "tests/test_io.py": "", "tests/test_a.py": CASES, "tests/test_b.py": COLLECT,
-             "tests/t.py": ""}
+    files = {"tests/test_calc.py": "", "tests/test_io.py": "", "tests/test_a.py": "", "tests/test_b.py": "",
+             "tests/test_meta.py": "", "tests/t.py": ""}
 
     def named(self, output, ends=None, recorded=None):
         """the names the entry gives when the failed clean run printed output and pytest recorded `recorded`"""
@@ -449,54 +366,52 @@ class TestFailingTestsNamed(Repo):
         self.assertTrue(e["problem"].startswith(PREFIX + " (shard 0/2; "), e["problem"])
         return e["problem"][len(PREFIX + " (shard 0/2; "):-1]
 
-    def real(self, files, *flags):
-        """the names from real pytest's run (its output and its record), the same with CI set and unset"""
-        (plain, plain_record), (ci, ci_record) = pytest_runs(files, *flags)
+    def real(self, case):
+        """the names from real pytest's run of a case (its output and its record), the same with CI set and unset"""
+        (plain, plain_record), (ci, ci_record) = pytest_runs(case)
         got = self.named(plain, recorded=plain_record)
         self.assertEqual(self.named(ci, recorded=ci_record), got)
         return got
 
     def test_real_pytest_output_names_the_summarys_tests_only(self):
-        plain, ci = pytest_outputs({"tests/test_a.py": CASES})
+        plain, ci = pytest_outputs("summary")
         self.assertIn("FAILED tests/test_a.py::test_dash[a - b] - AssertionError: x [1] - y\nassert 0\n", ci)
         self.assertNotIn("\nassert 0\n", plain.rpartition("short test summary info")[2])  # CI's summary only
-        self.assertEqual(self.real({"tests/test_a.py": CASES}),
+        self.assertEqual(self.real("summary"),
                          "failing tests: tests/test_a.py::test_logs, tests/test_a.py::test_br[x]], "
                          "tests/test_a.py::test_dash[a - b], tests/test_a.py::test_inner, tests/test_a.py::test_fx")
 
     def test_real_pytest_output_with_every_summary_line_names_the_failures_after_the_passes(self):
-        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-rA"),
+        self.assertEqual(self.real("every-summary-line"),
                          "failing tests: tests/test_a.py::test_fx, tests/test_a.py::test_logs, "
                          "tests/test_a.py::test_br[x]], tests/test_a.py::test_dash[a - b], tests/test_a.py::test_inner")
 
     def test_real_pytest_output_of_the_clean_run_names_its_first_failure(self):
-        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-x", "-k", "dash or fx"),
+        self.assertEqual(self.real("first-failure"),
                          "failing test: tests/test_a.py::test_dash[a - b]")
 
     def test_a_message_holding_another_runs_output_names_the_test_that_failed(self):
         # the inner run's file is not in this repo: its summary was read as the last one, and no test was named
-        self.assertEqual(self.real({"tests/test_meta.py": INNER_RUN, "inner/tests/test_inner.py": INNER_FAILS},
-                                   "-x", "tests"),
+        self.assertEqual(self.real("inner-run-elsewhere"),
                          "failing test: tests/test_meta.py::T::test_meta")
 
     def test_a_message_holding_another_runs_output_never_names_the_inner_runs_test(self):
         # the inner run's test file has a namesake at head (tests/test_io.py): its test was named in place of this one
-        self.assertEqual(self.real({"tests/test_meta.py": INNER_RUN, "inner/tests/test_io.py": INNER_FAILS},
-                                   "-x", "tests", "-k", "fails_with_its_output"),
+        self.assertEqual(self.real("inner-run-namesake"),
                          "failing test: tests/test_meta.py::test_fails_with_its_output")
 
     def test_real_pytest_output_of_a_collection_error_names_the_file(self):
-        self.assertEqual(self.real({"tests/test_a.py": CASES, "tests/test_b.py": COLLECT}),
+        self.assertEqual(self.real("collection-error"),
                          "failing test: tests/test_b.py")
 
     def test_real_coloured_pytest_output_is_read(self):
-        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-x", "--color=yes"),
+        self.assertEqual(self.real("coloured"),
                          "failing test: tests/test_a.py::test_logs")
 
     def test_output_with_no_summary_names_no_test(self):
         # -rN: pytest prints no summary; with no record from pytest, the lines a test prints or logs, and its
         # message's, name nothing
-        plain, ci = pytest_outputs({"tests/test_a.py": CASES}, "-rN", "-k", "not inner")
+        plain, ci = pytest_outputs("no-summary")
         for out in (plain, ci):
             self.assertIn("FAILED to connect - oops", out)
             self.assertEqual(self.named(out + "FAILED tests/t.py::test_x - E\n"), "pytest recorded no failing test")
@@ -505,7 +420,7 @@ class TestFailingTestsNamed(Repo):
         # the output shows none of them: they come in the record's order, which differs between pytest versions (the
         # order they failed in from pytest 7; sorted by node id before)
         named = []
-        for out, record in pytest_runs({"tests/test_a.py": CASES}, "-rN", "-k", "not inner"):
+        for out, record in pytest_runs("no-summary"):
             self.assertEqual(sorted(record), ["tests/test_a.py::test_br[x]]", "tests/test_a.py::test_dash[a - b]",
                                               "tests/test_a.py::test_fx", "tests/test_a.py::test_logs"])
             named.append(self.named(out, recorded=record))
@@ -514,7 +429,7 @@ class TestFailingTestsNamed(Repo):
 
     def test_a_failing_test_the_output_does_not_show_is_named_after_those_it_shows(self):
         # -rf: the summary shows the failures, not test_fx's fixture error
-        self.assertEqual(self.real({"tests/test_a.py": CASES}, "-rf", "-k", "not inner"),
+        self.assertEqual(self.real("failures-only"),
                          "failing tests: tests/test_a.py::test_logs, tests/test_a.py::test_br[x]], "
                          "tests/test_a.py::test_dash[a - b], tests/test_a.py::test_fx")
 
