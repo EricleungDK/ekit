@@ -122,7 +122,14 @@ class HostileRecords(_Prefixes):
                     why = self.why(installer, prefix, prog)
                 self.assertIn("Permission denied", why)
         prefix, _, prog = self.prefix("pip")
-        with mock.patch.object(parser_provenance.os, "listdir", side_effect=PermissionError(13, "Permission denied")):
+        scan = os.scandir
+
+        def no_site(path="."):  # the site-packages dir does not list (glob's own scans still do)
+            if str(path).endswith("site-packages"):
+                raise PermissionError(13, "Permission denied", path)
+            return scan(path)
+
+        with mock.patch.object(parser_provenance.os, "scandir", no_site):
             self.assertIn("Permission denied", self.why("pip", prefix, prog))
 
     def test_a_site_packages_that_is_a_file_is_a_named_refusal(self):
@@ -274,6 +281,26 @@ class Boundaries(_Prefixes):
         self.assertIn("5 install records of facts 1.0.0, more than 4 (an install writes one)",
                       self.why("gem", prefix, prog))
 
+    def test_a_listing_past_100000_entries_is_refused_unread(self):  # review round 6: the dir scans are bounded
+        for installer, where in (("pip", "lib/python3/site-packages"), ("gem", "specifications")):
+            with self.subTest(installer):
+                prefix, rec, prog = self.prefix(installer)
+                d = os.path.join(prefix, where)
+                have = len(os.listdir(d))
+                for i in range(100000 - have):
+                    os.close(os.open(os.path.join(d, f"z{i}"), os.O_CREAT | os.O_WRONLY, 0o644))
+                self.assertIsNone(self.why(installer, prefix, prog))  # exactly 100000 entries are read
+                os.close(os.open(os.path.join(d, "z-last"), os.O_CREAT | os.O_WRONLY, 0o644))
+                self.assertIn("holds more than 100000 entries", self.why(installer, prefix, prog))
+
+    def test_a_crlf_gemspec_reads(self):  # rubygems writes LF; a CR before it is tolerated
+        prefix, rec, prog = self.prefix("gem")
+        with open(rec, "rb") as f:
+            body = f.read()
+        with open(rec, "wb") as f:
+            f.write(body.replace(b"\n", b"\r\n"))
+        self.assertIsNone(self.why("gem", prefix, prog))
+
     def test_a_gemspec_backup_is_no_record(self):
         prefix, rec, prog = self.prefix("gem")
         os.rename(rec, rec + ".bak")
@@ -296,6 +323,8 @@ class OneLine(unittest.TestCase):
         line = parser_provenance._line
         self.assertEqual(line("a\\n"), "a\\\\n")  # a backslash is escaped, so `\\n` is never a newline's escape
         self.assertEqual(line("\ue000\u0378\U000f0000"), "\\ue000\\u0378\\U000f0000")  # Co, Cn, astral Co
+        self.assertEqual(line("\uffff"), "\\uffff")  # the last code point with four digits (Cn)
+        self.assertEqual(line("\U000e0001"), "\\U000e0001")  # past it, eight (Cf: LANGUAGE TAG)
 
 
 class HostileThroughR2(unittest.TestCase):

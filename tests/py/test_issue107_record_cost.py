@@ -117,6 +117,7 @@ class Cost(unittest.TestCase):
             "one quoted field of newlines": fill('"', "\n", '"\n' + WANT, RECORD_CAP),
             "CR line ends": fill("", "a\r", WANT.replace("\n", "\r"), RECORD_CAP),
             "the file name, never the path": fill("", "facts", "\n", RECORD_CAP),
+            "rows of the file name, never the path": fill("", "facts\n", "", RECORD_CAP),
         }
         for label, body in shapes.items():
             for versions in (("1.0.0",), ("1", "1.0", "1.0.0", "1.0.0.0")):  # alone, and MAX_RECORDS records
@@ -124,7 +125,8 @@ class Cost(unittest.TestCase):
                     prefix, prog = self.pip(body, versions)
                     why = self.bounded(f"pip {label} x{len(versions)}", prefix, "pip", prog)
                     if label in ("no row lists it", "the path only in a later field", "one row of commas ending in the path",
-                                 "one row of commas, an astral character", "the file name, never the path"):
+                                 "one row of commas, an astral character", "the file name, never the path",
+                                 "rows of the file name, never the path"):
                         self.assertIsInstance(why, str)
                     else:
                         self.assertIsNone(why)  # the last row lists it: every row was read

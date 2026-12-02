@@ -190,11 +190,22 @@ def _too_many(n, package, version):
     return f"{n} install records of {package} {version}, more than {MAX_RECORDS} (an install writes one)"
 
 
+MAX_ENTRIES = 100000  # names a scan of site-packages or specifications/ reads: a large venv holds some thousands
+
+
 def _listdir(path):
+    """the sorted names in the dir at path, at most MAX_ENTRIES (a dir with more is refused, named, past that many: the
+    scan stops there, so its cost is bounded whatever the dir holds); _Unread otherwise."""
+    names = []
     try:
-        return sorted(os.listdir(path))
+        with os.scandir(path) as it:
+            for entry in it:
+                if len(names) == MAX_ENTRIES:
+                    raise _Unread(f"{path} holds more than {MAX_ENTRIES} entries")
+                names.append(entry.name)
     except OSError as e:
         raise _Unread(f"{path}: {e.strerror or e}") from None
+    return sorted(names)
 
 
 def _under(path, top):
@@ -348,11 +359,12 @@ def _cargo(prefix, package, version, program, name):
     return f"its install record ({path}) lists no bin {name} for it"
 
 
-# a gemspec's lines, as rubygems writes them (Specification#to_ruby). Linear: `[ \t]` never crosses a line (`\s` under
-# re.M does, and made each line start scan to the end: #107 review round 5), and a quoted name is found by its quotes
-EXECUTABLES = re.compile(r"^[ \t]*s\.executables[ \t]*=[ \t]*\[([^\n]*)\][ \t]*$", re.M)
-SPEC_NAME = re.compile(r'^[ \t]*s\.name[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*$', re.M)
-SPEC_VERSION = re.compile(r'^[ \t]*s\.version[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*$', re.M)
+# a gemspec's lines, as rubygems writes them (Specification#to_ruby; a CR before a line end is tolerated). Linear:
+# `[ \t]` never crosses a line (`\s` under re.M does, and made each line start scan to the end: #107 review round 5),
+# and the quoted names are read by _quoted in one pass
+EXECUTABLES = re.compile(r"^[ \t]*s\.executables[ \t]*=[ \t]*\[([^\n]*)\][ \t]*\r?$", re.M)
+SPEC_NAME = re.compile(r'^[ \t]*s\.name[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*\r?$', re.M)
+SPEC_VERSION = re.compile(r'^[ \t]*s\.version[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*\r?$', re.M)
 
 
 def _quoted(text):
