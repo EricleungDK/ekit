@@ -1,12 +1,11 @@
 """#107 Launchers: a program that runs the program it is given (setsid, stdbuf, unshare, chroot, flock, strace, script,
 watch, make, the ld-linux and musl loaders) is refused as an adapter file's parser and as its mutation tool, any case,
 `.exe` or not, one test per program for each rule; the owner's decision on it (docs/adr/0002): the mutation tool is one
-the engine lists (adapter_file.TOOLS), the parser one its declared package installed (parser_provenance), the deny
-list a second check beside both. Through cli.main in this process: the load error, the result's entries, exit codes."""
+the engine lists (adapter_file.TOOLS), the deny list a second check beside it (the parser's allowlist is #161). Through
+cli.main in this process: the load error, the result's entries, exit codes."""
 import json
 import os
 import re
-import shlex
 import shutil
 import tempfile
 import unittest
@@ -16,7 +15,7 @@ import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import adapter_file, programs
 from test_adapter_cli import BASE, Repo, r2
 from test_adapter_mutation_cli import ELEMENTS, STUB, Case, adapter_text
-from test_parser_cli import parser_home, parser_toml
+from test_parser_cli import parser_toml
 
 # the issue's list: each program runs the program (or the make recipe) it is given
 LAUNCHERS = ("setsid", "stdbuf", "unshare", "chroot", "flock", "strace", "script", "watch", "make",
@@ -294,18 +293,6 @@ class DenyListWholeNames(unittest.TestCase):
                 self.assertEqual(adapter_file.load(path).parser["command"][0], word)
                 r = r2(self.repo, self.base, self.head, adapter=path)
                 self.assertNotEqual(r.returncode, 2, r.stderr)
-
-    def test_an_installed_parser_with_such_a_name_runs(self):  # the run-time deny-list check is reached and passes
-        home = parser_home(self)
-        ran = os.path.join(self.tmp, "ran.jsonl")
-        path = os.path.join(self.tmp, "perf.toml")
-        with open(path, "w") as f:
-            f.write(parser_toml("--record " + shlex.quote(ran), package="perf-lint"))
-        self.assertTrue(home)
-        r = r2(self.repo, self.base, self.head, adapter=path)
-        self.assertIn(r.returncode, (0, 1), r.stderr)
-        self.assertNotIn("CI", [e["check"] for e in json.loads(r.stdout)["entries"]], r.stdout)  # no parser failure
-        self.assertTrue(os.path.exists(ran), "the parser perf-lint did not run")
 
 
 class ToolDenyListWholeNames(Case):
