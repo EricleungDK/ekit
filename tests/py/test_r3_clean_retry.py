@@ -9,10 +9,12 @@ whose failed run leaves pytest's record of failed tests as pytest does (test_mut
 real pytest's output hand on the record that run wrote. The repo is DiffOfSub's: its diff changes `sub` (SUB1 and
 SUB2).
 
-The real pytest runs (pytest 9.2.0, CI's pin; each case with CI unset and CI=true) are fixtures, so the suite needs no
-pytest: tests/fixtures/pytest-runs/<case>.json, written by the capture script beside them, which holds each case's
-test files and flags. Regenerate them after changing a case:
-    python3 tests/fixtures/pytest-runs/capture.py --python <a python with pytest 9.2.0>"""
+The real pytest runs (pytest 9.2.0, CI's pin, on Python 3.13.18; each case with CI unset and CI=true) are fixtures, so
+the suite needs no pytest: tests/fixtures/pytest-runs/<case>.json, written by the capture script beside them, which
+holds each case's test files and flags. Regenerate them after changing a case:
+    python3 tests/fixtures/pytest-runs/capture.py --python <a python with pytest 9.2.0>
+On another Python only the standard library's traceback lines change (and, in coloured.json, the order of the colour
+codes on one captured log line), never the names or the records."""
 import contextlib
 import io
 import json
