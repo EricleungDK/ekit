@@ -160,6 +160,8 @@ class Cost(unittest.TestCase):
             "newlines only": (fill("", "\n", "", GEM_CAP), False),
             "newlines, then the fields": (fill("", "\n", own + exe, GEM_CAP), True),
             "spaces inside s.executables = [": (fill(own + "  s.executables = [", " ", '"facts"]\n', GEM_CAP), True),
+            "spaces inside s.executables = [ with no name": (fill(own + "  s.executables = [", " ", "x]\n", GEM_CAP),
+                                                             False),
             "a long line with no newline": (fill(own + exe, "x", "", GEM_CAP), True),
             "many s.name lines": (fill("", '  s.name = "x"\n', own + exe, GEM_CAP), False),
             "spaces before a line's field": (fill("", " ", "s.name\n" + own + exe, GEM_CAP), True),
