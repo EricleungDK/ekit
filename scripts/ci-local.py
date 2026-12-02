@@ -27,7 +27,11 @@ scenarios:
 mech and r3 test the HEAD commit (uncommitted changes are not in them); suite and scenarios run the working tree.
 Each step ends as `<step>: passed|failed|not run here: <detail>`; a step that could not run is not a pass.
 --r3-env-dir keeps r3-local's tool and results (its --env-dir; your own dir, never one another run uses).
---step runs only the steps named (repeatable; still in CI's order). --unrunnable-ok (#116: the tests workflow's
+--step runs only the steps named (repeatable; still in CI's order). A run that leaves a step out, on a base...head
+(git diff --name-only of the merge base to HEAD, as mech and r3 see it) that changes a file under scripts/, ends with
+one more line, after the step lines: `not run here for this base: <the left-out steps, in CI's order> (left out by
+--step; ...: verification debt)` (#156: a PR split out of a verified branch gets its own R3 run); a diff git cannot
+read prints it too, saying so. It never changes the exit code. --unrunnable-ok (#116: the tests workflow's
 scenarios job, `--step scenarios --unrunnable-ok`): a scenarios step that is not run here only for scenarios this
 machine cannot run, each named with what it lacks, does not fail the exit once at least one scenario passed; a FAIL
 beside them still does, and so does every scenario unrunnable, and any other not run here (no verdict line, PASS: 0/0,
@@ -263,6 +267,24 @@ def _sha(run, repo, ref):
     return out.strip()
 
 
+def _left_out(run, a):
+    """the line a partial run ends with when base...head changes a file under scripts/ (#156), or None"""
+    left = [n for n, _ in STEPS if a.step and n not in a.step]
+    if not left:
+        return None
+    # quotePath on, no -z: git quotes a name that is not ASCII (`"scripts/caf\351.py"`), so a name that is not UTF-8
+    # never reaches run's decoding, whatever the user's git config says
+    rc, out, err = run(["git", "-c", "core.quotePath=true", "-C", a.repo, "diff", "--no-ext-diff", "--no-renames",
+                        "--name-only", f"{a.base_sha}...{a.head_sha}"])
+    if rc != 0:
+        why = f"the change could not be read ({_last(err, f'git exit {rc}')}), so it may be under scripts/"
+    elif any(p.startswith(("scripts/", '"scripts/')) for p in out.splitlines()):
+        why = "a change under scripts/ runs every step"
+    else:
+        return None
+    return f"not run here for this base: {', '.join(left)} (left out by --step; {why}: verification debt)"
+
+
 def parse(argv):
     p = argparse.ArgumentParser(prog="ci-local.py", description="what CI runs on ekit's own PRs, on this machine (#84)",
                                 epilog=EXIT)
@@ -291,6 +313,7 @@ def main(argv, run=run_cmd):
     _, dirty, _ = run(["git", "-C", a.repo, "status", "--porcelain"])
     if dirty.strip():
         print(f"ci-local: uncommitted changes are not in mech and r3 (they test {a.head_sha})", file=sys.stderr)
+    debt = _left_out(run, a)  # read before the steps, printed after them
     results = []
     for name, step in STEPS:
         if a.step and name not in a.step:
@@ -300,6 +323,8 @@ def main(argv, run=run_cmd):
         results.append((name, verdict, detail, why == [True] and a.unrunnable_ok))
     for name, verdict, detail, _ in results:
         print(f"{name}: {verdict}: {detail}")
+    if debt:
+        print(debt)
     return 0 if all(v == PASSED or excused for _, v, _, excused in results) else 1
 
 
