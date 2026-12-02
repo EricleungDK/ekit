@@ -121,7 +121,7 @@ def problems(body, env):
         live = LIVE.search(outside)
         if live:
             found.append(f"line {n}: live {live.group(0)!r} outside a code span: {line!r}")
-        for u in re.finditer(r"_", outside):
+        for u in re.finditer(r"_+", outside):  # a run opens or closes emphasis unless a letter or digit is on each side
             a, b = outside[u.start() - 1:u.start()], outside[u.end():u.end() + 1]
             if not (a.isalnum() and b.isalnum()):
                 found.append(f"line {n}: an emphasis underscore outside a code span: {line!r}")
@@ -192,6 +192,23 @@ class TestTableCells(Inert):
     def test_a_mutants_problem_reads_as_written(self):
         body = self.assertInert(envelope([entry(problem="MISSED mutant src/a.py:6: return n + 2 -> return n - 2")]))
         self.assertIn("| MISSED mutant src/a.py:6: return n + 2 -> return n - 2 |", body)
+
+    def test_each_autolink_alone_in_plain_text_makes_the_field_one_code_span(self):
+        for text in ("GH-12 broke", "see #12", "www.x.io", "a://b", "[a](b", "gh-1", "WWW.x.io", "HTTP://x"):
+            with self.subTest(text=text):
+                self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_an_underscore_run_inside_a_word_stays_plain(self):
+        # CommonMark: a `_` run with a letter or digit on both sides is both left- and right-flanking and follows one,
+        # so it can neither open nor close emphasis
+        for text in ("MISSED mutant calc.core.x_add__mutmut_1", "\u00e9_\u00fc", "\u0663_\u0664", "a___b c_d"):
+            with self.subTest(text=text):
+                self.assertIn(f"| {text} |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_an_underscore_at_a_word_edge_makes_the_field_one_code_span(self):
+        for text in ("tests/__init__.py", "tests/_kit.py", "foo_", "_x", "a_.b", "a._b", "a__ b", "\u00e9_ x"):
+            with self.subTest(text=text):
+                self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
 
     def test_a_snake_case_name_stays_plain_and_an_emphasis_underscore_does_not(self):
         body = self.assertInert(envelope([entry(file="tests/test_a_b.py", problem="_x_ y")]))

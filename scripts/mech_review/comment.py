@@ -22,6 +22,9 @@ _PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#>")  # with letters and digits: te
 # what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1)
 _LINKS = re.compile(r"://|www\.|\]\(|#\d|\bgh-\d", re.I)
 _RUN = re.compile(r"`+")
+# an underscore run with a letter or digit on both sides: inside a word, so it opens and closes no emphasis (CommonMark:
+# both left- and right-flanking, and it follows a letter or digit)
+_IN_WORD = re.compile(r"(?<=[^\W_])_+(?=[^\W_])")
 
 
 def _shown(ch):
@@ -66,13 +69,9 @@ def _pieces(text):
 
 
 def _plain(piece):
-    """True when text between code spans renders as itself: letters, digits and _PLAIN only (an underscore only
-    inside a word), and no autolink."""
-    for i, c in enumerate(piece):
-        word = c == "_" and piece[i - 1:i].isalnum() and piece[i + 1:i + 2].isalnum()
-        if not (c.isalnum() or c in _PLAIN or word):
-            return False
-    return not _LINKS.search(piece)
+    """True when text between code spans renders as itself: letters, digits and _PLAIN only (underscores only inside a
+    word: x_add__mutmut_1, not __init__), and no autolink."""
+    return all(c.isalnum() or c in _PLAIN for c in _IN_WORD.sub("", piece)) and not _LINKS.search(piece)
 
 
 def _text(text, lead=False, limit=CELL_MAX, cell=False):
