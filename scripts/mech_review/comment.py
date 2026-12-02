@@ -3,7 +3,6 @@
 Pure render + exit code here; find-or-edit transport is injected (call(method, url, payload) -> JSON).
 Stdlib only.
 """
-import bisect
 import json
 import re
 import unicodedata
@@ -26,7 +25,7 @@ _IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1
               (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
               (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
               (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
-_IGNORABLE_FIRST = [a for a, _ in _IGNORABLE]
+_IGNORABLE_RE = re.compile("[" + "".join(f"\\U{a:08x}-\\U{b:08x}" for a, b in _IGNORABLE) + "]")
 _PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#>")  # with letters and digits: text that renders as itself, outside a code span
 # what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1),
 # an emoji shortcode (:shipit:, :+1:; not file.py:12: or a::b). Accepted as plain, all pointing at GitHub's or the repo
@@ -37,6 +36,7 @@ _RUN = re.compile(r"`+")
 # an underscore run with a letter or digit on both sides: inside a word, so it opens and closes no emphasis (CommonMark:
 # both left- and right-flanking, and it follows a letter or digit)
 _IN_WORD = re.compile(r"(?<=[^\W_])_+(?=[^\W_])")
+_NOT_PLAIN = re.compile("[^\\w" + re.escape("".join(sorted(_PLAIN))) + "]|_")  # \w: isalnum, and the underscore
 
 
 def _shown(ch):
@@ -44,17 +44,19 @@ def _shown(ch):
     _IGNORABLE) as its escape."""
     if ch in "\r\n\t":
         return " "
-    o = ord(ch)
-    at = bisect.bisect_right(_IGNORABLE_FIRST, o) - 1
-    if unicodedata.category(ch) not in _HIDDEN and not (at >= 0 and o <= _IGNORABLE[at][1]):
+    if (ch.isprintable() or unicodedata.category(ch) not in _HIDDEN) and not _IGNORABLE_RE.match(ch):
         return ch
+    o = ord(ch)
     return f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}" if o < 0x10000 else f"\\U{o:08x}"
 
 
 def _line(text, limit=CELL_MAX):
     """One line, cut to `limit` (CELL_MAX like a table cell) with an ellipsis. A control, bidi or zero-width character
     or a lone surrogate is shown as its escape (\\u202e), never emitted, and a cut never halves an escape."""
-    shown = [_shown(c) for c in str(text)[:limit + 1]]  # each character shows as one or more
+    s = str(text)[:limit + 1]  # each character shows as one or more
+    if s.isprintable() and not _IGNORABLE_RE.search(s):  # the common case: isprintable is False for every _HIDDEN
+        return s if len(s) <= limit else s[:limit - 1] + "…"
+    shown = [_shown(c) for c in s]
     if sum(map(len, shown)) <= limit:
         return "".join(shown)
     out, n = [], 0
@@ -85,7 +87,7 @@ def _pieces(text):
 def _plain(piece):
     """True when text between code spans renders as itself: letters, digits and _PLAIN only (underscores only inside a
     word: x_add__mutmut_1, not __init__), and no autolink."""
-    return all(c.isalnum() or c in _PLAIN for c in _IN_WORD.sub("", piece)) and not _LINKS.search(piece)
+    return not _NOT_PLAIN.search(_IN_WORD.sub("", piece)) and not _LINKS.search(piece)
 
 
 def _text(text, lead=False, limit=CELL_MAX, cell=False):

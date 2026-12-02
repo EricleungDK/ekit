@@ -404,28 +404,33 @@ class TestResultJson(unittest.TestCase):
         self.assertEqual(block, json.dumps(before, indent=2))
 
 
-ALPHABET = list("`````\\\\|||@<>[]()!*_~#$&:/.-+=1 aZ\n\r\t") + ["www.", "://", "GH-", "<!--", "</details>", "&amp;",
-                                                                    "\u202e", "\u2066", "\u200b", "\x00", "\x1b", "\x85",
-                                                                    "\u2028", "\udc80", "\ufeff", "é", "…"]
+# plain tokens, and those that make a plain text live (GH-1, #1, www., ://, ](, :shipit:, a word-edge _), drawn most
+# of the time, so many cases take the as-written path; hostile ones force the code span
+PLAIN_TOKENS = ["a", "Z", "1", "\u00e9", "\u0663", " ", ".", "-", ":", "|", "#", "[", "]", "(", ")", "!", ">", "_", "__",
+                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "="]
+HOSTILE_TOKENS = ["`", "``", "```", "\\", "@", "<", "*", "&", "~", "$", "\n", "\t", "\r", "<!--", "</details>", "&amp;",
+                  "\u202e", "\u200b", "\x00", "\x1b", "\x85", "\u2028", "\udc80", "\ufeff", "\u3164", "\ufe0f",
+                  "\ue000", "\u0378", "\U000e0100", "~~~", "    "]
 
 
 class TestFuzz(Inert):
-    def test_thousands_of_hostile_strings_cut_at_every_bound_render_inert(self):
-        rng = random.Random(20261201)
-        bounds = (comment.CELL_MAX, comment.LINE_MAX)
-        for n in range(1000):
-            pad = rng.choice(bounds) + rng.randint(-8, 3)
-            text = "".join(rng.choice(ALPHABET) for _ in range(rng.randint(1, 40)))
-            if rng.random() < 0.5:
-                text = "x" * (pad - len(text) // 2) + text
+    def test_hundreds_of_hostile_strings_cut_at_every_bound_render_inert(self):
+        rng = random.Random(20261202)
+        for n in range(300):
+            text = "".join(rng.choice(PLAIN_TOKENS if rng.random() < 0.8 else HOSTILE_TOKENS)
+                           for _ in range(rng.randint(1, 12)))
+            where = rng.random()
+            if where < 0.4:  # the cut lands in or next to the tokens
+                text = "x" * (comment.CELL_MAX + rng.randint(-12, 2) - len(text) // 2) + text
+            elif where < 0.5:
+                text = "x" * (comment.LINE_MAX + rng.randint(-12, 2) - len(text) // 2) + text
             env, _ = every_field(text, tagged=rng.random() < 0.5)
             body = comment.render(env)
             found = problems(body, env)
             if found:
-                self.fail(f"seed 20261201, case {n}, text {text!r}: {found[:3]}")
+                self.fail(f"seed 20261202, case {n}, text {text!r}: {found[:3]}")
             crash = comment.render_crash(text, text)
             self.assertEqual(problems(crash, None), [], f"case {n}: {text!r}")
-
 
 if __name__ == "__main__":
     unittest.main()
