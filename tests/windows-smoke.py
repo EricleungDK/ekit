@@ -506,8 +506,11 @@ def r0_runtime_on_windows(tmp):
     check("red --r0 --project-dir sub: the run part passes (census 2/2, controls read right)",
           rc == 0 and r0.get("status") == "pass" and r0.get("census", {}).get("repo") ==
           {"found": 2, "listed": 2, "misses": []}, (rc, r0.get("note"), err[-2000:]))
-    # the same runner listing the OS's own paths (`tests\\calc.mini` on Windows): r0_runtime reads them as git's
-    native = ast.literal_eval(consts["STUB"]).replace('.replace(os.sep, "/")', "")
+    # the same runner listing Windows paths (`tests\\calc.mini`) whenever the target OS is Windows, whatever OS runs
+    # this: r0_runtime reads them as git's. Off Windows the R0 part is n/a for that target, so the case is real on a
+    # Windows runner only; tests/py/test_issue108_parser.py WindowsProjectDir fakes the host for the same listing
+    native = ast.literal_eval(consts["STUB"]).replace('.replace(os.sep, "/")',
+                                                      '.replace("/", "\\\\")' if TARGET_OS == "windows" else "")
     with open(stub, "w") as f:
         f.write(native)
     rc, out, err = engine("red", "--repo", repo, "--base", base, "--head", base, "--stack", "minirun", "--adapter",
