@@ -20,7 +20,7 @@ engine reads it): only a regular file is read (links followed; a FIFO, a device,
 opened or read), at most MAX_RECORD bytes for a pip RECORD and MAX_SMALL_RECORD for the others, MAX_RECORDS records a
 check, as UTF-8, a JSON record nested at most MAX_DEPTH deep, in time linear in the record and bounded memory (see
 _lists, _quoted), and no read raises out of refused(): each failure is a named refusal. A pip RECORD row is compared
-with the wanted path as a string, exactly as pip writes it (`/` between parts; on a Windows host `\` too, and any ASCII
+with the wanted path as a string, exactly as pip writes it (`/` between parts; on a Windows host a backslash too, and any ASCII
 case); npm's link is compared by its real path, a path the platform folds (os.path.normcase)."""
 import codecs
 import csv
@@ -299,7 +299,7 @@ def _lists(data, site, program):
             if end - start > MAX_ROW:
                 raise csv.Error(f"a row past {MAX_ROW} bytes")
             row = next(csv.reader([data[start:end].decode("utf-8")]), [])
-            if row and (row[0].lower() if _win() else row[0]) == want:
+            if row and row[0] == want:  # the data was folded on a Windows host
                 return True
         at = data.find(w, at + 1)
     return False

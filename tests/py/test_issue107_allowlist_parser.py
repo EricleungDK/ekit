@@ -346,6 +346,39 @@ class Pinned(unittest.TestCase):
         self.assertIsNone(self.why("pip", "facts", prog))
 
 
+class PipRows(unittest.TestCase):
+    """review round 6, H3 and H4: a RECORD row names the program only by its whole first field, as pip writes it;
+    on a Windows host `\\` and `/` and ASCII case compare equal."""
+    setUp, program, why = Records.setUp, Records.program, Records.why
+
+    def record(self, rows, site=("lib", "python3", "site-packages")):
+        info = os.path.join(self.prefix, *site, "facts-1.0.0.dist-info")
+        os.makedirs(info, exist_ok=True)
+        with open(os.path.join(info, "RECORD"), "w") as f:
+            f.write(rows)
+
+    def test_a_longer_name_or_a_later_field_is_not_the_program(self):
+        prog = self.program("bin/facts")
+        for rows in ("../../../bin/facts-gui2,,\n", "../../../bin/facts.exe,,\n", "../../../bin/xfacts,,\n",
+                     "../../../bin/sub/facts,,\n", "x,../../../bin/facts,,\n", '"../../../bin/facts-gui2",,\n'):
+            with self.subTest(rows):
+                self.record(rows)
+                self.assertIn("does not list", self.why("pip", "facts", prog))
+        for rows in ("../../../bin/facts,,\n", '"../../../bin/facts",sha256=x,1\r\n', "a,,\r../../../bin/facts"):
+            with self.subTest(rows):
+                self.record(rows)
+                self.assertIsNone(self.why("pip", "facts", prog))
+
+    def test_a_windows_host_folds_separators_and_case(self):
+        prog = self.program("Scripts/facts.exe")
+        for rows in ("..\\..\\Scripts\\facts.exe,,\n", "../../Scripts/Facts.EXE,,\n"):
+            with self.subTest(rows):
+                self.record(rows, ("Lib", "site-packages"))
+                with mock.patch.object(programs, "WINDOWS_HOST", True):
+                    self.assertIsNone(self.why("pip", "facts", prog))
+                self.assertIn("does not list", self.why("pip", "facts", prog))  # POSIX: another path
+
+
 class Versions(unittest.TestCase):
     """review N5: the record is the package's at the pinned version (1.0.0), for pip, npm and cargo as for gem."""
     setUp, program, why = Records.setUp, Records.program, Records.why
