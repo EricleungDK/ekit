@@ -342,6 +342,34 @@ class TestEveryField(Inert):
         for rule in ("****", "** **", "---", "- - -", "___", "_ _ _", "* * *"):
             self.assertIn(f"line 2: starts a block: {rule!r}", problems(f"{comment.MARKER}\n\n{rule}\n", None))
 
+    def test_the_headline_the_head_and_a_crash_reason_are_cut_at_line_max(self):
+        n = comment.LINE_MAX
+        env = envelope([])
+        env["summary"], env["head"] = "s" * (n + 500), "h" * (n + 500)
+        body = self.assertInert(env)
+        self.assertIn("\n**" + "s" * (n - 1) + "…**\n", body)
+        self.assertIn("\nhead `" + "h" * (n - 1) + "…`\n", body)
+        env["summary"], env["head"] = "s" * n, "h" * n
+        body = self.assertInert(env)
+        self.assertIn("\n**" + "s" * n + "**\n", body)
+        self.assertIn("\nhead `" + "h" * n + "`\n", body)
+        crash = comment.render_crash("h" * (n + 1), "r" * (n + 1))
+        self.assertIn("\n**no result** for head `" + "h" * (n - 1) + "…`\n", crash)
+        self.assertIn("\nreason: " + "r" * (n - 1) + "…\n", crash)
+        self.assertIn("\nreason: " + "r" * n + "\n", comment.render_crash("h", "r" * n))
+
+    def test_the_line_number_is_kept_beside_a_file_name_at_the_cell_bound(self):
+        n = comment.CELL_MAX
+        self.assertIn("| " + "f" * n + ":7 |", self.assertInert(envelope([entry(file="f" * n)])))
+        self.assertIn("| " + "f" * (n - 1) + "…:7 |", self.assertInert(envelope([entry(file="f" * (n + 50))])))
+
+    def test_a_tab_shows_as_a_space(self):
+        self.assertIn("| a b |", self.assertInert(envelope([entry(problem="a\tb")])))
+
+    def test_an_engine_made_id_is_in_its_waive_line_byte_for_byte(self):
+        body = self.assertInert(envelope([entry(id="R2-0badc0de"), entry(id="CI-1a2b3c4d", check="R4")]))
+        self.assertIn("\n/mech-waive R2-0badc0de <why this is OK>\n/mech-waive CI-1a2b3c4d <why this is OK>\n", body)
+
     def test_an_ordinary_crash_reason_reads_as_today(self):
         self.assertIn("\nreason: r2 job: no JSON; red job: no JSON\n", comment.render_crash(SHA, "r2 job: no JSON; red job: no JSON"))
 
