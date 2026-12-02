@@ -60,22 +60,36 @@ class _Missing(_Unread):
 
 
 MAX_WHY = 1000  # characters of a refusal: one line, whatever the hostile names and records hold (review N4)
-ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t", "\\": "\\\\"}
+HIDDEN = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")  # control, format, surrogate, private use, unassigned, line breaks
 
 
 def _line(text):
-    """text as one bounded line: each control character (C0, DEL, C1, U+2028, U+2029), format character (category Cf:
-    U+202E, U+2066, U+200B: text that reads otherwise than it is) and lone surrogate (Cs: a name that is not UTF-8, which
-    a strict encoder cannot print) shown as an escape, never kept, and at most MAX_WHY characters, so a name or record
-    never starts a line (a workflow command), hides its text, breaks the output or floods a log."""
-    def show(c):
+    """text as one bounded line. Each character that hides or breaks text is an escape, never kept: a control character
+    (Cc: C0, DEL, C1), a format character (Cf: U+202E, U+2066, U+200B: text that reads otherwise than it is), a lone
+    surrogate (Cs: a name that is not UTF-8, which a strict encoder cannot print), a private-use or unassigned code point
+    (Co, Cn: shown as nothing, or as anything), U+2028, U+2029; a backslash is escaped too, so every escape is one
+    (`\\n`, `\\\\`, `\\uXXXX`, `\\UXXXXXXXX`). At most MAX_WHY characters: a longer line is cut before the escape that
+    would cross the limit and ends in `\u2026`. Only as much text is read as the cut can keep (cost bounded by MAX_WHY)."""
+    out, n = [], 0
+    for c in text[:MAX_WHY]:  # every character shows as at least one: past MAX_WHY the line is cut anyway
         if c in ESCAPES:
-            return ESCAPES[c]
-        odd = ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" or unicodedata.category(c) in ("Cf", "Cs")
-        return f"\\u{ord(c):04x}" if odd else c
-
-    out = "".join(show(c) for c in text[:MAX_WHY * 8])
-    return out if len(out) <= MAX_WHY else out[:MAX_WHY - 1] + "\u2026"
+            piece = ESCAPES[c]
+        elif unicodedata.category(c) in HIDDEN:
+            piece = f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}"
+        else:
+            piece = c
+        out.append(piece)
+        n += len(piece)
+    if n <= MAX_WHY and len(text) <= MAX_WHY:
+        return "".join(out)
+    kept, n = [], 0
+    for piece in out:
+        if n + len(piece) > MAX_WHY - 1:
+            break
+        kept.append(piece)
+        n += len(piece)
+    return "".join(kept) + "\u2026"
 
 
 def refused(prefix, installer, package, version, program):

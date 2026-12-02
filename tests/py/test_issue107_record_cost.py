@@ -175,5 +175,21 @@ class Cost(unittest.TestCase):
                         self.assertIsInstance(why, str)
 
 
+    def test_a_refusal_of_16_mib_of_format_characters_is_cut_before_it_is_escaped(self):  # review S3
+        code = (r"import json, resource, sys, time; sys.path.insert(0, sys.argv[1]); "
+                r"from scripts.mech_review import parser_provenance as p; t = time.perf_counter(); "
+                r"out = p._line('\u202e' * (16 * 1024 * 1024)); "
+                r"print(json.dumps({'s': time.perf_counter() - t, 'n': len(out), 'end': out[-8:]}))")
+        try:
+            r = subprocess.run([sys.executable, "-I", "-c", code, _kit.ROOT], capture_output=True, text=True,
+                               timeout=4 * TIME_S)
+        except subprocess.TimeoutExpired:
+            self.fail("_line on 16 MiB ran past its bound (killed)")
+        got = json.loads(r.stdout)
+        print(f"\n  _line on 16 MiB of U+202E: {got['s']:.3f}s", file=sys.stderr)
+        self.assertLess(got["s"], 0.5)
+        self.assertTrue(994 <= got["n"] <= 1000, got["n"])  # cut before the escape that would cross 999
+        self.assertTrue(got["end"].endswith("\\u202e\u2026"), got["end"])  # whole escapes only, then the cut mark
+
 if __name__ == "__main__":
     unittest.main()

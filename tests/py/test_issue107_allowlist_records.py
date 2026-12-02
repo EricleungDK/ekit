@@ -280,6 +280,24 @@ class Boundaries(_Prefixes):
         self.assertIn("no install record", self.why("gem", prefix, prog))
 
 
+class OneLine(unittest.TestCase):
+    """review S3 and its nits: the refusal's one line, at the module's own helper (parser_provenance._line)."""
+
+    def test_the_1000_character_boundary_and_the_cut_mark(self):
+        line = parser_provenance._line
+        self.assertEqual(line("a" * 1000), "a" * 1000)
+        self.assertEqual(line("a" * 1001), "a" * 999 + "\u2026")
+
+    def test_a_cut_never_splits_an_escape(self):
+        self.assertEqual(parser_provenance._line("a" * 997 + "\u202e" + "a" * 10), "a" * 997 + "\u2026")
+        self.assertEqual(parser_provenance._line("a" * 993 + "\u202e" + "a" * 10), "a" * 993 + "\\u202e\u2026")
+
+    def test_every_escape_is_one_form(self):
+        line = parser_provenance._line
+        self.assertEqual(line("a\\n"), "a\\\\n")  # a backslash is escaped, so `\\n` is never a newline's escape
+        self.assertEqual(line("\ue000\u0378\U000f0000"), "\\ue000\\u0378\\U000f0000")  # Co, Cn, astral Co
+
+
 class HostileThroughR2(unittest.TestCase):
     """the same through cli.main: one CI entry, no traceback, the parser never runs."""
 
