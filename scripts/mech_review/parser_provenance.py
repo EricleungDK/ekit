@@ -17,12 +17,14 @@ What each installer records (the install dir is parser_cmd.prefix: one per insta
          version `v2`, `v3`, ...; `.exe` on Windows). The program must have that name.
 The records are read as data, never run, and as hostile input (#107 review: PR code can write the parser home before the
 engine reads it): only a regular file is read (links followed; a FIFO, a device, a dir, a link loop is named, never
-opened or read), at most MAX_RECORD bytes, as UTF-8, its JSON nested at most MAX_DEPTH deep, so no read raises out of
-refused(): each failure is a named refusal. Both `bin/` and Windows' `Scripts/` layouts: a path is compared as the
-platform compares it (os.path.normcase)."""
+opened or read), at most MAX_RECORD bytes for a pip RECORD and MAX_SMALL_RECORD for the others, MAX_RECORDS records a
+check, as UTF-8, a JSON record nested at most MAX_DEPTH deep, in time linear in the record and bounded memory (see
+_lists, _quoted), and no read raises out of refused(): each failure is a named refusal. A pip RECORD row is compared
+with the wanted path as a string, exactly as pip writes it (`/` between parts; on a Windows host `\` too, and any ASCII
+case); npm's link is compared by its real path, a path the platform folds (os.path.normcase)."""
+import codecs
 import csv
 import glob
-import io
 import json
 import os
 import re
@@ -246,7 +248,9 @@ def _pip(prefix, package, version, program, name):
     unread = []
     for rec in records:  # every record of the package: one that lists the program is enough; else the first unread
         try:
-            if _lists(_text(rec, MAX_RECORD), os.path.dirname(os.path.dirname(rec)), program):
+            data = _read(rec, MAX_RECORD)
+            _utf8(data, rec)
+            if _lists(data, os.path.dirname(os.path.dirname(rec)), program):
                 return None
         except csv.Error as e:
             unread.append(f"{rec} is not a RECORD ({e})")
@@ -257,17 +261,48 @@ def _pip(prefix, package, version, program, name):
     return f"its install record ({', '.join(records)}) does not list {program}"
 
 
-def _lists(text, site, program):
-    """True when a RECORD row (text, pip's CSV) names program, relative to site as pip writes it (`../../../bin/x`,
-    `/` between parts). Linear in the text: the wanted path is formed once, a text that never holds it is not parsed,
-    and each row is streamed and compared as a string (no path work per row), stopping at the first that names it.
-    Windows compares as its paths do: `\\` or `/`, any case."""
+def _utf8(data, path):
+    """_Unread unless data is UTF-8, checked a MiB at a time: no string of the whole record is built (a record of wide
+    characters would take 4 bytes a character as one)."""
+    check = codecs.getincrementaldecoder("utf-8")()
+    step = 1024 * 1024
+    for i in range(0, len(data) + 1, step):
+        try:
+            check.decode(data[i:i + step], final=i + step >= len(data))
+        except UnicodeDecodeError as e:
+            raise _Unread(f"{path} is not UTF-8 ({e.reason} at byte {i + e.start})") from None
+
+
+MAX_ROW = 64 * 1024  # bytes of the RECORD row that names the program: pip writes a path, a hash and a size
+
+
+def _lists(data, site, program):
+    """True when a row of the RECORD data (bytes, pip's CSV) has program as its first field, relative to site as pip
+    writes it (`../../../bin/x`, `/` between parts). Only a row that starts with the wanted path is read, as CSV, and
+    at most MAX_ROW bytes of it; the rest of the record is not parsed or validated (pip never writes a row that is not
+    CSV; whoever can write one can write a clean record), so a record with a bad row after the one naming the program
+    passes, and one with a bad row before it too. Linear in the data, bounded in memory: the wanted path is searched in
+    the bytes (a record that never holds it is not read further), each place it occurs is checked to start a line, no
+    row is split into fields but that one, and nothing is copied but, on a Windows host, the bytes folded once (`\\` to
+    `/`, ASCII lower case: a Windows path compares so) (#107 review round 6)."""
     want = os.path.relpath(program, site).replace(os.sep, "/")
-    if _win():
-        want, text = want.lower(), text.lower().replace("\\", "/")
-    if want not in text:
-        return False
-    return any(row and row[0] == want for row in csv.reader(io.StringIO(text, newline="")))
+    if _win():  # unreached by pip today (parser_cmd installs into bin/); #108 adds the Windows Scripts/ layout
+        want, data = want.lower(), data.lower().replace(b"\\", b"/")
+    w = want.encode("utf-8")
+    at = data.find(w)
+    while at != -1:
+        start = at - 1 if at and data[at - 1:at] == b'"' else at  # `"<path>",...`: a quoted first field
+        if start == 0 or data[start - 1:start] in (b"\n", b"\r"):
+            ends = [e for e in (data.find(b"\n", at, start + MAX_ROW + 1), data.find(b"\r", at, start + MAX_ROW + 1))
+                    if e != -1]
+            end = min(ends) if ends else len(data)
+            if end - start > MAX_ROW:
+                raise csv.Error(f"a row past {MAX_ROW} bytes")
+            row = next(csv.reader([data[start:end].decode("utf-8")]), [])
+            if row and (row[0].lower() if _win() else row[0]) == want:
+                return True
+        at = data.find(w, at + 1)
+    return False
 
 
 def _npm(prefix, package, version, program, name):

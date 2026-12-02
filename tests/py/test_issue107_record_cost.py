@@ -6,7 +6,7 @@ that is killed past the bound: a regression is a failed assert, never a hung sui
 peak memory (VmHWM, else getrusage), so the bound is the check's, not the interpreter start's.
 
 Caps (literals, as the docs state them): a pip RECORD 8 MiB, a package.json, .crates2.json or gemspec 1 MiB. Bounds:
-TIME_S per check (measured on an idle box at 1.8 s at worst; the headroom is for a loaded CI runner) and
+TIME_S per check (measured on an idle box at 0.44 s at worst; the headroom is for a loaded CI runner) and
 PEAK_MIB of peak memory for the child, interpreter included."""
 import json
 import os
@@ -21,12 +21,13 @@ from scripts.mech_review import parser_provenance
 RECORD_CAP = 8 * 1024 * 1024
 JSON_CAP = 1024 * 1024
 GEM_CAP = 1024 * 1024
-TIME_S = 8.0  # seconds for one refused() call: the worst measured is 1.8 s (4 RECORDs read row by row)
-PEAK_MIB = 100  # peak RSS (VmHWM) of the child, the interpreter included: the worst measured is 62 MiB
+TIME_S = 4.0  # seconds for one refused() call: the worst measured is 0.44 s (4 gemspecs of escaped quotes)
+PEAK_MIB = 80  # peak RSS (VmHWM) of the child, the interpreter included: the worst measured is 61 MiB (JSON)
 CHILD = r"""
 import json, resource, sys, time
 sys.path.insert(0, sys.argv[1])
-from scripts.mech_review import parser_provenance
+from scripts.mech_review import parser_provenance, programs
+programs.WINDOWS_HOST = sys.argv[3:] == ["windows"]  # the host seam, as a Windows runner sets it
 t = time.perf_counter()
 why = parser_provenance.refused(*json.loads(sys.argv[2]))
 def peak_mib():
@@ -43,8 +44,9 @@ WANT = "../../../bin/facts,,\n"
 
 
 def fill(head, unit, tail, cap):
-    """head, then unit repeated, then tail: as many units as keep the whole at most cap bytes."""
-    n = (cap - len(head) - len(tail)) // len(unit)
+    """head, then unit repeated, then tail: as many units as keep the whole at most cap bytes of UTF-8."""
+    size = lambda t: len(t.encode("utf-8"))  # noqa: E731
+    n = (cap - size(head) - size(tail)) // size(unit)
     return head + unit * n + tail
 
 
@@ -54,23 +56,26 @@ class Cost(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
 
-    def run_child(self, prefix, installer, prog):
+    def run_child(self, prefix, installer, prog, windows=False):
         """refused() in a child, killed past 4 x TIME_S: (seconds, peak MiB, the refusal)."""
         args = json.dumps([prefix, installer, "facts", "1.0.0", prog])
         try:
-            r = subprocess.run([sys.executable, "-I", "-c", CHILD, _kit.ROOT, args], capture_output=True, text=True,
-                               timeout=4 * TIME_S)
+            r = subprocess.run([sys.executable, "-I", "-c", CHILD, _kit.ROOT, args] + (["windows"] if windows else []),
+                               capture_output=True, text=True, timeout=4 * TIME_S)
         except subprocess.TimeoutExpired:
             self.fail(f"{installer}: refused() ran past {4 * TIME_S}s (killed)")
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout)
         return got["s"], got["peak_mib"], got["why"]
 
-    def bounded(self, label, prefix, installer, prog, peak=PEAK_MIB):
-        s, mib, why = self.run_child(prefix, installer, prog)
+    def bounded(self, label, prefix, installer, prog, peak=PEAK_MIB, windows=False):
+        s, mib, why = self.run_child(prefix, installer, prog, windows)
         print(f"\n  {label}: {s:.2f}s, peak {mib:.0f} MiB", file=sys.stderr)
         self.assertLess(s, TIME_S, f"{label}: {s:.2f}s")
-        self.assertLess(mib, peak, f"{label}: peak {mib:.0f} MiB")
+        # the peak is the child's own only on Linux (VmHWM); elsewhere getrusage may count the parent's across exec, so
+        # the memory bound is checked on Linux only (review round 6)
+        if sys.platform.startswith("linux"):
+            self.assertLess(mib, peak, f"{label}: peak {mib:.0f} MiB")
         return why
 
     def program(self, prefix, rel):
@@ -99,21 +104,35 @@ class Cost(unittest.TestCase):
             "short rows `a`": fill("", "a\n", WANT, RECORD_CAP),
             "short rows `/a`": fill("", "/a\n", WANT, RECORD_CAP),
             "rows naming the program's file name": fill("", "x/facts,,\n", WANT, RECORD_CAP),
-            "one huge field": fill('"', "x", '"\n' + WANT, RECORD_CAP),
+            "one huge field": fill('"', "x", '"\n' + WANT, RECORD_CAP),  # only the naming row is read as CSV
             "quotes": fill("", '"",\n', WANT, RECORD_CAP),
             "no row lists it": fill("", "a\n", "", RECORD_CAP),
             # the wanted path in the text but in no row's first field: every row of every record is read
             "the path only in a later field": fill("", "a\n", "x," + WANT, RECORD_CAP),
+            # review round 6, H2: wide rows, wide characters, quotes, CR line ends; the file name without the path
+            "one row of commas ending in the path": fill("", ",", WANT, RECORD_CAP),
+            "one row of commas, an astral character": fill("\U0001f600", ",", WANT, RECORD_CAP),
+            "astral characters": fill("", "\U0001f600", "\n" + WANT, RECORD_CAP),
+            "quote marks": fill("", '"', "\n" + WANT, RECORD_CAP),
+            "one quoted field of newlines": fill('"', "\n", '"\n' + WANT, RECORD_CAP),
+            "CR line ends": fill("", "a\r", WANT.replace("\n", "\r"), RECORD_CAP),
+            "the file name, never the path": fill("", "facts", "\n", RECORD_CAP),
         }
         for label, body in shapes.items():
             for versions in (("1.0.0",), ("1", "1.0", "1.0.0", "1.0.0.0")):  # alone, and MAX_RECORDS records
                 with self.subTest(label, records=len(versions)):
                     prefix, prog = self.pip(body, versions)
                     why = self.bounded(f"pip {label} x{len(versions)}", prefix, "pip", prog)
-                    if label in ("one huge field", "no row lists it", "the path only in a later field"):
+                    if label in ("no row lists it", "the path only in a later field", "one row of commas ending in the path",
+                                 "one row of commas, an astral character", "the file name, never the path"):
                         self.assertIsInstance(why, str)
                     else:
                         self.assertIsNone(why)  # the last row lists it: every row was read
+        for versions in (("1.0.0",), ("1", "1.0", "1.0.0", "1.0.0.0")):  # Windows: the fold, row by row
+            with self.subTest("empty rows, an astral character, a Windows host", records=len(versions)):
+                prefix, prog = self.pip(fill("\U0001f600\n", "\n", WANT, RECORD_CAP), versions)
+                self.assertIsNone(self.bounded(f"pip empty rows, astral, windows x{len(versions)}", prefix, "pip", prog,
+                                               windows=True))
         prefix, prog = self.pip("a" * (RECORD_CAP + 1))
         self.assertIn(f"is over {RECORD_CAP} bytes", self.bounded("pip over the cap", prefix, "pip", prog))
 

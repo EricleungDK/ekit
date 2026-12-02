@@ -246,7 +246,7 @@ class Boundaries(_Prefixes):
         bad = os.path.join(site, "facts-1.0.0.0.dist-info")  # 1.0.0.0 == 1.0.0, and it sorts first
         os.makedirs(bad)
         with open(os.path.join(bad, "RECORD"), "w") as f:
-            f.write('"' + "x" * 200000 + '",,\n../../../bin/facts,,\n')  # past csv's field limit: csv.Error
+            f.write("../../../bin/facts," + "x" * 70000 + "\n")  # the naming row past MAX_ROW: not a RECORD row
         self.assertIsNone(self.why("pip", prefix, prog))
         shutil.rmtree(os.path.dirname(rec))
         self.assertIn("is not a RECORD", self.why("pip", prefix, prog))
