@@ -302,6 +302,16 @@ class Boundaries(_Prefixes):
         os.makedirs(os.path.join(lib, "python3.7"))
         self.assertIn("holds more than 8 python* dirs", self.why("pip", prefix, prog))
 
+    def test_a_json_record_that_is_not_json_or_a_bin_that_is_no_map(self):  # review round 7, J4: in-process
+        prefix, rec, prog = self.prefix("cargo")
+        with open(rec, "w") as f:
+            f.write("{not json")
+        self.assertIn("is not JSON", self.why("cargo", prefix, prog))
+        prefix, rec, prog = self.prefix("npm")
+        with open(rec, "w") as f:
+            json.dump({"version": "1.0.0", "bin": ["facts"]}, f)
+        self.assertIn("its package.json names no such bin (none)", self.why("npm", prefix, prog))
+
     def test_a_crlf_gemspec_reads(self):  # rubygems writes LF; a CR before it is tolerated
         prefix, rec, prog = self.prefix("gem")
         with open(rec, "rb") as f:
