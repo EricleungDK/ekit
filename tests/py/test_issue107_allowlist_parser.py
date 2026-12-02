@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -202,6 +203,46 @@ class Records(unittest.TestCase):
         self.assertIn("lists no executable rbf-core", self.why("gem", "rb-facts", dep))  # rb-facts-core's, not rb-facts'
         self.assertIsNone(self.why("gem", "rb-facts-core", dep))
         self.assertIn("no install record", self.why("gem", "absent", prog))
+
+    def test_a_gem_executable_listed_after_an_escaped_one_is_found(self):  # review round 6, H1
+        prog = self.program("bin/facts")
+        specs = os.path.join(self.prefix, "specifications")
+        os.makedirs(specs)
+        for exes, ok in (('["f\\u00E4".freeze, "facts".freeze]', True),  # as rubygems 3.5 writes `fä`
+                         ('["a\\"b".freeze, "facts".freeze]', True),  # an escaped quote before it
+                         ('["a\\\\".freeze, "facts".freeze]', True),  # a backslash at the end of a body
+                         ('["fa\\cts".freeze]', False),  # a body with an escape is not the name
+                         ('["\\"facts\\"".freeze]', False)):  # nor are quotes escaped around it
+            with self.subTest(exes):
+                with open(os.path.join(specs, "facts-1.0.0.gemspec"), "w") as f:
+                    f.write(gemspec("facts", "1.0.0", exes))
+                why = self.why("gem", "facts", prog)
+                if ok:
+                    self.assertIsNone(why)
+                else:
+                    self.assertIn("lists no executable facts", why)
+
+    def test_a_real_rubygems_install_of_an_escaped_name_then_the_parser(self):  # review round 6, H1
+        gem = shutil.which("gem")
+        if gem is None:
+            self.skipTest("no `gem` on PATH: the real rubygems build and install case needs it")
+        src = os.path.join(self.prefix, "src")
+        os.makedirs(os.path.join(src, "exe"))
+        for exe in ("f\u00e4", "facts"):
+            with open(os.path.join(src, "exe", exe), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env ruby\n")
+        with open(os.path.join(src, "facts.gemspec"), "w", encoding="utf-8") as f:
+            f.write('Gem::Specification.new do |s|\n  s.name = "facts"\n  s.version = "1.0.0"\n  s.summary = "t"\n'
+                    '  s.authors = ["t"]\n  s.files = ["exe/f\u00e4", "exe/facts"]\n  s.bindir = "exe"\n'
+                    '  s.executables = ["f\u00e4", "facts"]\n  s.license = "MIT"\nend\n')
+        env = dict(os.environ, HOME=self.prefix, GEM_HOME=os.path.join(self.prefix, "gh"), LANG="C.UTF-8",
+                   LC_ALL="C.UTF-8")
+        subprocess.run([gem, "build", "facts.gemspec"], cwd=src, env=env, check=True, capture_output=True)
+        dest = os.path.join(self.prefix, "inst")
+        subprocess.run([gem, "install", "--local", "--no-document", "--install-dir", dest, "--bindir",
+                        os.path.join(dest, "bin"), os.path.join(src, "facts-1.0.0.gem")], cwd=src, env=env, check=True,
+                       capture_output=True)
+        self.assertIsNone(parser_provenance.refused(dest, "gem", "facts", "1.0.0", os.path.join(dest, "bin", "facts")))
 
     def test_gem_spec_is_the_packages_own_at_the_pinned_version(self):  # review F6
         prog = self.program("bin/rb-facts")

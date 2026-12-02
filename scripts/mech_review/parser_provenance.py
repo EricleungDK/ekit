@@ -318,7 +318,30 @@ def _cargo(prefix, package, version, program, name):
 EXECUTABLES = re.compile(r"^[ \t]*s\.executables[ \t]*=[ \t]*\[([^\n]*)\][ \t]*$", re.M)
 SPEC_NAME = re.compile(r'^[ \t]*s\.name[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*$', re.M)
 SPEC_VERSION = re.compile(r'^[ \t]*s\.version[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*$', re.M)
-QUOTED = re.compile(r'"([^"\\\n]*)"')
+
+
+def _quoted(text):
+    """the raw bodies of the double-quoted strings in text (one line: `s.executables = [...]`), escapes left as written
+    (rubygems writes `fä` as `"f\\u00E4"`): a body with an escape never equals a plain name, and none is decoded. One
+    pass: each quote is looked at once, an escaped one (after an odd run of backslashes) is part of its body, and an
+    unclosed string ends the scan, so the cost is linear in the line (#107 review round 6: a pattern that skipped escaped
+    quotes got out of step with the quotes after one)."""
+    bodies, i = [], text.find('"')
+    while i != -1:
+        j = i + 1
+        while True:
+            k = text.find('"', j)
+            if k == -1:
+                return bodies
+            run = k
+            while run > i + 1 and text[run - 1] == "\\":
+                run -= 1
+            if (k - run) % 2 == 0:  # an even run of backslashes before it: the quote closes the string
+                break
+            j = k + 1
+        bodies.append(text[i + 1:k])
+        i = text.find('"', k + 1)
+    return bodies
 
 
 def _gem(prefix, package, version, program, name):
@@ -341,7 +364,7 @@ def _gem(prefix, package, version, program, name):
             other.append(f"{spec} names gem {got[0]} {got[1]}")
             continue
         m = EXECUTABLES.search(text)
-        names = [q.group(1) for q in QUOTED.finditer(m.group(1))] if m else []
+        names = _quoted(m.group(1)) if m else []
         if (SHIM.sub("", name) if _win() else name) in names:
             return None
     if len(other) == len(specs):
