@@ -159,7 +159,7 @@ class HostileRecords(_Prefixes):
     def test_a_refusal_is_one_bounded_line(self):  # review N4: hostile names and content never shape the log
         prefix, rec, prog = self.prefix("npm")
         with open(rec, "w") as f:
-            json.dump({"version": "1.0.0", "bin": {f"k{i}" + "\n@everyone " * 1000: "x.js" for i in range(100)}}, f)
+            json.dump({"version": "1.0.0", "bin": {f"k{i}" + "\n@everyone " * 1000: "x.js" for i in range(5)}}, f)
         prefix2, _, prog2 = self.prefix("pip")
         site = os.path.join(prefix2, "lib", "python3", "site-packages")
         shutil.rmtree(os.path.join(site, "facts-1.0.0.dist-info"))
@@ -190,15 +190,19 @@ class HostileRecords(_Prefixes):
 class Boundaries(_Prefixes):
     """review N6: the caps the docs promise, as literals, and what the depth count must not count."""
 
-    def test_a_record_of_16_mib_reads_and_one_byte_more_does_not(self):
-        prefix, rec, prog = self.prefix("pip")
-        line = b"../../../bin/facts,,\n"
-        with open(rec, "wb") as f:
-            f.write(line + b"\n" * (16 * 1024 * 1024 - len(line)))
-        self.assertIsNone(self.why("pip", prefix, prog))
-        with open(rec, "ab") as f:
-            f.write(b"\n")
-        self.assertIn("is over 16777216 bytes", self.why("pip", prefix, prog))
+    def test_a_record_at_its_cap_reads_and_one_byte_more_does_not(self):  # review N2: a pip RECORD 8 MiB, others 1 MiB
+        for installer, cap in (("pip", 8 * 1024 * 1024), ("npm", 1024 * 1024), ("cargo", 1024 * 1024),
+                               ("gem", 1024 * 1024)):
+            with self.subTest(installer):
+                prefix, rec, prog = self.prefix(installer)
+                with open(rec, "rb") as f:
+                    body = f.read()
+                with open(rec, "wb") as f:  # the valid record, padded with whitespace to the cap
+                    f.write(body + b"\n" * (cap - len(body)))
+                self.assertIsNone(self.why(installer, prefix, prog))
+                with open(rec, "ab") as f:
+                    f.write(b"\n")
+                self.assertIn(f"is over {cap} bytes", self.why(installer, prefix, prog))
 
     def npm(self, extra):
         prefix, rec, prog = self.prefix("npm")
@@ -232,7 +236,7 @@ class Boundaries(_Prefixes):
         bad = os.path.join(site, "facts-1.0.0.0.dist-info")  # 1.0.0.0 == 1.0.0, and it sorts first
         os.makedirs(bad)
         with open(os.path.join(bad, "RECORD"), "w") as f:
-            f.write('"' + "x" * 200000 + '",,\n')  # past csv's field limit: csv.Error
+            f.write('"' + "x" * 200000 + '",,\n../../../bin/facts,,\n')  # past csv's field limit: csv.Error
         self.assertIsNone(self.why("pip", prefix, prog))
         shutil.rmtree(os.path.dirname(rec))
         self.assertIn("is not a RECORD", self.why("pip", prefix, prog))

@@ -42,7 +42,11 @@ def _win():
 
 # a record opens read-only, never blocking (a FIFO swapped in after the check), never as a controlling terminal
 OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
-MAX_RECORD = 16 * 1024 * 1024  # bytes: a record past this is refused unread (numpy's RECORD is about 1 MiB)
+# bytes: a record past its cap is refused unread (#107 review round 5: the cap bounds a check's time and memory). A pip
+# RECORD: tensorflow-cpu 2.16.1's wheel RECORD is 1.2 MiB (about twice that installed, with its .pyc rows); a
+# package.json, .crates2.json or gemspec: bundler's gemspec is 12 KiB, a package.json some KiB
+MAX_RECORD = 8 * 1024 * 1024
+MAX_SMALL_RECORD = 1024 * 1024
 MAX_RECORDS = 4  # records read per check: an install writes one; more (many forms of one version) is refused unread
 MAX_DEPTH = 64  # nested arrays and objects in a JSON record (package.json, .crates2.json nest about 4 deep)
 
@@ -108,8 +112,8 @@ def _refused(prefix, installer, package, version, program):
             f"parser is a program of the package itself, never a dependency's or the environment's")
 
 
-def _read(path):
-    """the bytes of the regular file at path (links followed), at most MAX_RECORD; _Unread otherwise. A FIFO or a device
+def _read(path, cap):
+    """the bytes of the regular file at path (links followed), at most cap; _Unread otherwise. A FIFO or a device
     is never opened (and the open does not block, should one appear between the check and the open)."""
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
@@ -123,22 +127,22 @@ def _read(path):
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise _Unread(f"{path} is not a regular file")
-        if st.st_size > MAX_RECORD:
-            raise _Unread(f"{path} is over {MAX_RECORD} bytes")
+        if st.st_size > cap:
+            raise _Unread(f"{path} is over {cap} bytes")
         with os.fdopen(fd, "rb", closefd=False) as f:
-            data = f.read(MAX_RECORD + 1)
+            data = f.read(cap + 1)
     except OSError as e:
         raise _Unread(f"{path}: {e.strerror or e}") from None
     finally:
         os.close(fd)
-    if len(data) > MAX_RECORD:
-        raise _Unread(f"{path} is over {MAX_RECORD} bytes")
+    if len(data) > cap:
+        raise _Unread(f"{path} is over {cap} bytes")
     return data
 
 
-def _text(path):
+def _text(path, cap=MAX_SMALL_RECORD):
     try:
-        return _read(path).decode("utf-8")
+        return _read(path, cap).decode("utf-8")
     except UnicodeDecodeError as e:
         raise _Unread(f"{path} is not UTF-8 ({e.reason} at byte {e.start})") from None
 
@@ -227,20 +231,29 @@ def _pip(prefix, package, version, program, name):
         return _too_many(len(records), package, version)
     unread = []
     for rec in records:  # every record of the package: one that lists the program is enough; else the first unread
-        site = os.path.dirname(os.path.dirname(rec))
         try:
-            rows = list(csv.reader(io.StringIO(_text(rec), newline="")))
+            if _lists(_text(rec, MAX_RECORD), os.path.dirname(os.path.dirname(rec)), program):
+                return None
         except csv.Error as e:
             unread.append(f"{rec} is not a RECORD ({e})")
-            continue
         except _Unread as e:
             unread.append(str(e))
-            continue
-        if any(row and _same(os.path.join(site, row[0]), program) for row in rows):
-            return None
     if unread:
         return f"its install record does not read ({unread[0]})"
     return f"its install record ({', '.join(records)}) does not list {program}"
+
+
+def _lists(text, site, program):
+    """True when a RECORD row (text, pip's CSV) names program, relative to site as pip writes it (`../../../bin/x`,
+    `/` between parts). Linear in the text: the wanted path is formed once, a text that never holds it is not parsed,
+    and each row is streamed and compared as a string (no path work per row), stopping at the first that names it.
+    Windows compares as its paths do: `\\` or `/`, any case."""
+    want = os.path.relpath(program, site).replace(os.sep, "/")
+    if _win():
+        want, text = want.lower(), text.lower().replace("\\", "/")
+    if want not in text:
+        return False
+    return any(row and row[0] == want for row in csv.reader(io.StringIO(text, newline="")))
 
 
 def _npm(prefix, package, version, program, name):
@@ -286,10 +299,12 @@ def _cargo(prefix, package, version, program, name):
     return f"its install record ({path}) lists no bin {name} for it"
 
 
-EXECUTABLES = re.compile(r"^\s*s\.executables\s*=\s*\[(.*)\]\s*$", re.M)
-SPEC_NAME = re.compile(r'^\s*s\.name\s*=\s*"([^"\\]*)"(?:\.freeze)?\s*$', re.M)
-SPEC_VERSION = re.compile(r'^\s*s\.version\s*=\s*"([^"\\]*)"(?:\.freeze)?\s*$', re.M)
-QUOTED = re.compile(r'\s*"((?:[^"\\]|\\.)*)"(?:\.freeze)?\s*(?:,|$)')
+# a gemspec's lines, as rubygems writes them (Specification#to_ruby). Linear: `[ \t]` never crosses a line (`\s` under
+# re.M does, and made each line start scan to the end: #107 review round 5), and a quoted name is found by its quotes
+EXECUTABLES = re.compile(r"^[ \t]*s\.executables[ \t]*=[ \t]*\[([^\n]*)\][ \t]*$", re.M)
+SPEC_NAME = re.compile(r'^[ \t]*s\.name[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*$', re.M)
+SPEC_VERSION = re.compile(r'^[ \t]*s\.version[ \t]*=[ \t]*"([^"\\\n]*)"(?:\.freeze)?[ \t]*$', re.M)
+QUOTED = re.compile(r'"([^"\\\n]*)"')
 
 
 def _gem(prefix, package, version, program, name):
