@@ -24,7 +24,6 @@ with the wanted path as a string, exactly as pip writes it (`/` between parts; o
 case); npm's link is compared by its real path, a path the platform folds (os.path.normcase)."""
 import codecs
 import csv
-import glob
 import json
 import os
 import re
@@ -218,6 +217,17 @@ def _same(a, b):
     return os.path.normcase(os.path.normpath(os.path.abspath(a))) == os.path.normcase(os.path.normpath(os.path.abspath(b)))
 
 
+MAX_PYTHONS = 8  # lib/python* dirs a venv check scans: a venv has one
+
+
+def _pythons(lib):
+    """the `python*` dirs in a venv's lib dir (none when it has no lib dir), at most MAX_PYTHONS; _Unread past that."""
+    names = [d for d in _listdir(lib) if d.startswith("python")] if os.path.isdir(lib) else []
+    if len(names) > MAX_PYTHONS:
+        raise _Unread(f"{lib} holds more than {MAX_PYTHONS} python* dirs")
+    return names
+
+
 def _pip_key(name):
     return re.sub(r"[-_.]+", "-", name).lower()  # PEP 503's normalized name
 
@@ -239,8 +249,8 @@ def _pip_version(v):
 
 
 def _pip(prefix, package, version, program, name):
-    sites = glob.glob(os.path.join(glob.escape(prefix), "lib", "python*", "site-packages")) + \
-        glob.glob(os.path.join(glob.escape(prefix), "Lib", "site-packages"))
+    sites = [os.path.join(prefix, "lib", d, "site-packages") for d in _pythons(os.path.join(prefix, "lib"))]
+    sites = [d for d in sites + [os.path.join(prefix, "Lib", "site-packages")] if os.path.isdir(d)]
     infos = [(os.path.join(s, d), d[:-len(".dist-info")].rpartition("-")[2]) for s in sites for d in _listdir(s)
              if d.endswith(".dist-info") and _pip_key(d[:-len(".dist-info")].rpartition("-")[0]) == _pip_key(package)]
     pinned = _pip_version(version)

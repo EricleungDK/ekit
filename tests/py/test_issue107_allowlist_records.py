@@ -293,6 +293,15 @@ class Boundaries(_Prefixes):
                 os.close(os.open(os.path.join(d, "z-last"), os.O_CREAT | os.O_WRONLY, 0o644))
                 self.assertIn("holds more than 100000 entries", self.why(installer, prefix, prog))
 
+    def test_at_most_8_lib_python_dirs_are_scanned(self):  # review round 7: the venv's lib/python* scan is bounded
+        prefix, rec, prog = self.prefix("pip")
+        lib = os.path.join(prefix, "lib")
+        for v in range(7):  # with the fixture's python3: 8
+            os.makedirs(os.path.join(lib, f"python3.{v}"))
+        self.assertIsNone(self.why("pip", prefix, prog))
+        os.makedirs(os.path.join(lib, "python3.7"))
+        self.assertIn("holds more than 8 python* dirs", self.why("pip", prefix, prog))
+
     def test_a_crlf_gemspec_reads(self):  # rubygems writes LF; a CR before it is tolerated
         prefix, rec, prog = self.prefix("gem")
         with open(rec, "rb") as f:
