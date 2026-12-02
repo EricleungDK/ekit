@@ -50,36 +50,7 @@ def install_stub(opts="", target=STUB, package="mini-facts", home=None, installe
     with open(program, "w") as f:
         f.write(WRAPPER.format(python=sys.executable))
     os.chmod(program, 0o755)
-    record_install(parser_cmd.prefix({"installer": installer, "package": package, "version": "1.0.0"}, home),
-                   installer, package, program)
     return f"--stub={sid}"
-
-
-def record_install(prefix, installer, package, program, version="1.0.0"):
-    """the record installer keeps of what package installed (#107: the parser is a program the package itself
-    installed, parser_provenance): program, already in the install dir, as the package's own."""
-    name = os.path.basename(program)
-    if installer == "pip":  # the package's dist-info RECORD in the venv's site-packages
-        info = os.path.join(prefix, "lib", "python3", "site-packages", f"{package.replace('-', '_')}-{version}.dist-info")
-        os.makedirs(info, exist_ok=True)
-        with open(os.path.join(info, "RECORD"), "a") as f:
-            f.write(f"{os.path.relpath(program, os.path.dirname(info))},,\n{os.path.basename(info)}/RECORD,,\n")
-    elif installer == "gem":  # its specification, as rubygems writes it
-        os.makedirs(os.path.join(prefix, "specifications"), exist_ok=True)
-        with open(os.path.join(prefix, "specifications", f"{package}-{version}.gemspec"), "w") as f:
-            f.write(f'Gem::Specification.new do |s|\n  s.name = "{package}".freeze\n  s.version = "{version}".freeze\n'
-                    f'  s.executables = ["{name}".freeze]\nend\n')
-    elif installer == "cargo":  # the install root's .crates2.json
-        with open(os.path.join(prefix, ".crates2.json"), "w") as f:
-            json.dump({"installs": {f"{package} {version} (registry+https://github.com/rust-lang/crates.io-index)":
-                                    {"bins": [name]}}}, f)
-    elif installer == "npm":  # the package's bin, and .bin/<name> npm's link to it
-        pkg = os.path.join(prefix, "node_modules", *package.split("/"))
-        os.makedirs(os.path.join(pkg, "bin"), exist_ok=True)
-        with open(os.path.join(pkg, "package.json"), "w") as f:
-            json.dump({"name": package, "version": version, "bin": {name: f"bin/{name}.js"}}, f)
-        os.replace(program, os.path.join(pkg, "bin", name + ".js"))
-        os.symlink(os.path.join("..", *package.split("/"), "bin", name + ".js"), program)
 
 
 def parser_toml(opts="", extra="", target=STUB, package="mini-facts"):

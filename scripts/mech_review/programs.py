@@ -1,7 +1,7 @@
 """The program deny lists (#27, #107) and the host's OS, shared by the rules that run an adapter file's programs: the
-mutation tool's (adapter_file, mutation_tool, r0_runtime) and the parser's (adapter_file at load, parser_provenance at
-run). A leaf module, so both import it with no cycle. A deny list names programs, so it misses the ones nobody named:
-it is the second check, behind an allowlist (docs/adr/0002)."""
+mutation tool's (adapter_file, mutation_tool, r0_runtime) and the parser's (adapter_file, at load). A leaf module: it
+imports nothing of the engine. A deny list names programs, so it misses the ones nobody named: it is the second check,
+behind the mutation tool's allowlist (docs/adr/0002; the parser's allowlist is #161)."""
 import re
 import sys
 
@@ -21,7 +21,7 @@ INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|t
                           r"(?:" + "|".join(SHELLS) + r")(?:-?[0-9][0-9.]*)?")
 # programs that run the program they are given (#107): process and namespace wrappers, tracers and debuggers, makes
 # (a recipe is a shell line) and the dynamic loaders (`ld-linux-x86-64.so.2 /bin/sh` runs sh). Any case, `.exe` or not.
-# A deny list names programs, so it misses the ones nobody named: it is the second check, behind the allowlists (ADR 0002)
+# A deny list names programs, so it misses the ones nobody named: it is the second check, behind an allowlist (ADR 0002)
 LAUNCHERS = re.compile(r"setsid|stdbuf|unshare|chroot|flock|strace|script|watch|"
                        # makes (#107 review F7, N2: gmake, bmake, nmake, pmake, dmake, remake, mingw32-make, make-4.3)
                        r"(?:[gbnpd]|re|mingw32-)?make(?:-[0-9][0-9.]*)?|"
