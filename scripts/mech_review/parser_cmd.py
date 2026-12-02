@@ -39,6 +39,7 @@ except ImportError:  # Windows
 
 FORMAT = 1
 MAX_OUTPUT = 16 * 1024 * 1024  # bytes of stdout: more is refused, not read
+WRITE_MAX = MAX_OUTPUT + 1  # bytes of any file the parser writes (POSIX): one more than stdout may hold, to tell it
 MAX_ITEMS = 100000  # entries per list
 MAX_TEXT = 65536  # characters per string
 MAX_DEPTH = 32  # nested arrays and objects: the facts nest 4 deep; checked by the core, whatever python's own limit
@@ -444,11 +445,13 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
 
 
 def _limit_writes():
-    """in the parser, before it starts (POSIX): no file it writes, its stdout and stderr among them, past MAX_OUTPUT and
-    a byte (#108 round 4: a flood fills no disk; Python then gets EFBIG, another program SIGXFSZ)."""
-    hard = resource.getrlimit(resource.RLIMIT_FSIZE)[1]
-    limit = MAX_OUTPUT + 1 if hard == resource.RLIM_INFINITY else min(MAX_OUTPUT + 1, hard)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    """in the parser, before it starts (POSIX): no file it writes, its stdout and stderr among them, past WRITE_MAX bytes
+    (#108 rounds 4, 5: a flood fills no disk; Python then gets EFBIG, another program SIGXFSZ). The hard limit too, so
+    the parser cannot lift it; an operator's lower limit, soft or hard (`ulimit -f`), is kept, never raised."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    hard = WRITE_MAX if hard == resource.RLIM_INFINITY else min(WRITE_MAX, hard)
+    soft = hard if soft == resource.RLIM_INFINITY else min(soft, hard)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
 
 def _end(f, n):

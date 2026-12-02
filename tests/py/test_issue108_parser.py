@@ -139,6 +139,17 @@ class RedThroughTheParser(ParserRun):
                          [("CI", "env", True)], entries)
 
 
+# write size bytes to stderr unbuffered: exit 7 when a write fails (the file limit), 3 when all went through
+WRITE_ALL = """data = b"x" * {size}
+try:
+    while data:
+        data = data[os.write(2, data):]
+except OSError:
+    os._exit(7)
+os._exit(3)
+"""
+
+
 class ParserStderr(ParserRun):
     """round 4: what a failing parser's stderr becomes in R1's note, and what it may cost."""
 
@@ -188,6 +199,48 @@ class ParserStderr(ParserRun):
         self.assertTrue(checks["R1"]["note"].startswith("the adapter's parser failed (env): parser `mini-facts` on "
                                                         "src/calc.mini: exited with status 7 (its stderr reached"),
                         checks["R1"]["note"][:200])
+
+
+    def probe(self, size, first=""):
+        """R1's note when the parser runs first (lines of Python), then writes size bytes to stderr: it exits 7 when a
+        write fails, 3 when all went through."""
+        script = os.path.join(self.tmp, "probe.py")
+        with open(script, "w") as f:
+            f.write(f"import os, resource, sys\nsys.stdin.read()\n{first}{WRITE_ALL.format(size=size)}")
+        rc, checks, _ = self.red(target=script)
+        return checks["R1"]["note"]
+
+    def test_the_parser_cannot_lift_the_write_limit_and_it_is_exact(self):
+        """round 5 K2: the hard limit is set too, so a parser that raises its own limit back still cannot write past
+        it; 16777217 bytes go through, 16777218 do not. Kills (limit, hard) and a limit one larger."""
+        lift = "resource.setrlimit(resource.RLIMIT_FSIZE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))\n"
+        lift = f"try:\n    {lift}except (ValueError, OSError):\n    pass\n"
+        self.assertIn(": exited with status 7 ", self.probe(16777218, lift))
+        self.assertIn(": exited with status 3 ", self.probe(16777217))
+
+    def under_limits(self, soft, hard, size):
+        """the message of a parser writing size bytes to stderr, run by an engine whose own RLIMIT_FSIZE is (soft,
+        hard): a child, as a lowered hard limit cannot be raised again."""
+        script = os.path.join(self.tmp, "writer.py")
+        with open(script, "w") as f:
+            f.write("import os\n" + WRITE_ALL.format(size=size))
+        child = ("import resource, sys\n"
+                 f"resource.setrlimit(resource.RLIMIT_FSIZE, ({soft}, {hard}))\n"
+                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                 f"try:\n    parser_cmd.run([sys.executable, {script!r}], 'a.mini', '', 60)\n"
+                 "except parser_cmd.ParserError as e:\n    print(str(e)[:60])\n")
+        import subprocess
+        r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        return r.stdout
+
+    def test_an_operators_lower_limits_are_kept(self):
+        """round 5 K2: under `ulimit -f` (a hard limit below 16 MiB) the parser still runs, never a SubprocessError;
+        under `ulimit -S -f` (a lower soft limit) the parser gets that lower limit, never 16 MiB."""
+        mib = 2 ** 20
+        self.assertTrue(self.under_limits(mib, mib, 10).startswith("exited with status 3"))
+        self.assertTrue(self.under_limits(mib, mib, 2 * mib).startswith("exited with status 7"))
+        self.assertTrue(self.under_limits(mib, "resource.RLIM_INFINITY", 2 * mib).startswith("exited with status 7"))
 
 
 class CountingReader:
