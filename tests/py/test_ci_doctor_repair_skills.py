@@ -338,6 +338,23 @@ class SetupProof(unittest.TestCase):
         for gone in ("never an item number", "each line ending on the run", "one of those seven", "not run here as", "Gave"):
             self.assertNotIn(gone, f)  # one source per rule: the template's
 
+    def test_the_cheat_list_is_capped_by_shape_not_by_category(self):
+        """#142 commands 7-12: lists of 100-170 items ("every way, in each category") were grouped by item number,
+        cut short or relabelled in the PR body. The list now holds the distinct shapes, at most three per category
+        (24 in all), each category with at least one, and a variant of a listed shape is no item of its own"""
+        s = flat(section(self.text, "2. Cheat list, from the language alone"))
+        self.assertIn("The writer lists, in each category, the distinct shapes a PR in this language can use to skip a "
+                      "test or hide a mutant: forms the adapter must read by a key or rule of their own (the plain "
+                      "form, its conditional, qualified or annotation form, one the format may not read). At most "
+                      "three per category, so at most 24 in all, and at least one in each category that applies to the "
+                      "stack. A variant of a listed shape (another marker of the same family, another spelling) is no "
+                      "item: the shape's line names the form its run used.", s)
+        self.assertNotIn("every way", s)
+        self.assertIn("each category that applies to the stack", s)  # setup-java's criterion 2 needs every category
+        for category in ("Marker skips", "Composed markers", "Runtime skips", "Grouping", "Config that changes what "
+                         "runs", "Lint silencing", "Mutation hiding", "Assert forms"):
+            self.assertIn("**" + category + "**", s)
+
     def test_a_cheat_with_no_entry_is_no_control(self):
         """#142 command 11: a run filed 13 cheats that gave no entry as "controls ... not on the list", wrote item
         ranges, and copied the template's fence, so its Limits heading was code"""
@@ -350,9 +367,8 @@ class SetupProof(unittest.TestCase):
         tried is a miss (the setup stops blocked), and the owner's limits hold only cheats the proof ran with no
         entry"""
         f4 = flat(section(self.text, "4. Prove it with R0"))
-        self.assertIn("Every item gets a scratch pair and a run of its own, however long the list (one script looping "
-                      "over the pairs runs a hundred in minutes): an item no run here tried is a miss, like one a run "
-                      "did not catch.", f4)
+        self.assertIn("Every item gets a scratch pair and a run of its own: an item no run here tried is a miss, like "
+                      "one a run did not catch.", f4)
         self.assertIn("Budget spent or a format gap, with a case failing, unproven or missed: stop here.", f4)
         f = flat(section(self.text, "8. Open the setup PR"))
         self.assertIn("`## Limits (owner decides)`, a heading of its own: each other cheat the proof ran with no entry, "

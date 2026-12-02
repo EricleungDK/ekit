@@ -63,8 +63,8 @@ doc's [Setup mode](mech-review-ci.md#setup-mode).
    (`own_ci`). For the example: `pom.xml`, `java`, `maven`, `junit5`, `linux`. When the repo holds several projects at
    the same depth (a Java backend beside a TS frontend), ci-doctor asks which one you mean. In an empty repo it asks
    what the repo will hold, and you name it ("a Java API built with Maven").
-2. **Cheat list.** Before any adapter exists, a second agent that never sees the adapter lists every way a PR in your
-   language can skip a test or hide a mutant. It writes the proof's fixtures in your repo's own style (for Java: a
+2. **Cheat list.** Before any adapter exists, a second agent that never sees the adapter lists the distinct shapes a PR
+   in your language can use to skip a test or hide a mutant, at most three per category (24 in all). It writes the proof's fixtures in your repo's own style (for Java: a
    composed `@Disabled`, `assumeTrue`, `@Nested`, a file-activated Maven profile, `@SuppressWarnings`).
 3. **Adapter file.** `.ekit/adapters/<name>.toml` (here, say, `java.toml`), written from how your repo writes
    its tests. Its fixtures go beside it in `.ekit/adapters/<name>.r0/`. [What it holds](#the-adapter-file).
