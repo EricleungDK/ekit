@@ -219,6 +219,23 @@ class TestTableCells(Inert):
             with self.subTest(text=text):
                 self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
 
+    def test_a_shortcode_that_starts_with_a_digit_is_a_code_span(self):
+        for text in (":8ball:", "won :1st_place_medal:"):
+            with self.subTest(text=text):
+                self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_text_close_to_a_link_form_but_none_stays_plain(self):
+        # aGH-1: no word boundary before gh; x::y: a shortcode glued to a colon; G_H-1 and w_ww.x: the link check reads
+        # the text as written, not with its in-word underscores taken out
+        for text in ("aGH-1", "x::y:", "G_H-1 and w_ww.x.io"):
+            with self.subTest(text=text):
+                self.assertIn(f"| {text} |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_a_space_separator_is_emitted_as_written_inside_one_code_span(self):
+        for ch in ("\u00a0", "\u3000"):
+            with self.subTest(ch=hex(ord(ch))):
+                self.assertIn(f"| `a{ch}b` |", self.assertInert(envelope([entry(problem=f"a{ch}b")])))
+
     def test_colons_that_make_no_shortcode_stay_plain(self):
         for text in ("file.py:12: error", "a::b", "std::io::Error", "src/lib.rs:1:7: replace > with == in f0",
                      "12:30:45"):
@@ -409,10 +426,10 @@ class TestResultJson(unittest.TestCase):
 # plain tokens, and those that make a plain text live (GH-1, #1, www., ://, ](, :shipit:, a word-edge _), drawn most
 # of the time, so many cases take the as-written path; hostile ones force the code span
 PLAIN_TOKENS = ["a", "Z", "1", "\u00e9", "\u0663", " ", ".", "-", ":", "|", "#", "[", "]", "(", ")", "!", ">", "_", "__",
-                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "=", "#1", "](", ":shipit:", ":+1:", "GH-1"]
+                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "=", "#1", "](", ":shipit:", ":+1:", "GH-1", "\u2026"]
 HOSTILE_TOKENS = ["`", "``", "```", "\\", "@", "<", "*", "&", "~", "$", "\n", "\t", "\r", "<!--", "</details>", "&amp;",
                   "\u202e", "\u200b", "\x00", "\x1b", "\x85", "\u2028", "\udc80", "\ufeff", "\u3164", "\ufe0f",
-                  "\ue000", "\u0378", "\U000e0100", "~~~", "    "]
+                  "\ue000", "\u0378", "\U000e0100", "~~~", "    ", "\u2066"]
 
 
 class TestFuzz(Inert):
