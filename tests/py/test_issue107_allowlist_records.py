@@ -170,6 +170,16 @@ class HostileRecords(_Prefixes):
                 self.assertFalse(any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c in "\u2028\u2029" for c in why), why)
         self.assertIn("\\n@everyone", self.why("npm", prefix, prog))  # made visible, not dropped
 
+    def test_the_edges_of_the_control_ranges_are_escaped(self):  # review S2: U+001F, U+007F, U+0080, U+009F
+        prefix, rec, prog = self.prefix("npm")
+        edges = "\u001f\u007f\u0080\u009f"
+        with open(rec, "w") as f:
+            json.dump({"version": "1.0.0", "bin": {"k" + edges: "x.js"}}, f)
+        why = self.why("npm", prefix, prog)
+        self.assertFalse(set(edges) & set(why), ascii(why))
+        self.assertIn("k\\u001f\\u007f\\u0080\\u009f", why)
+        self.assertIn("(npm facts 1.0.0)", why)  # U+0020 and the printable text around the edges are kept
+
     def test_format_characters_surrogates_and_c1_are_escaped(self):  # review G4
         prefix, rec, prog = self.prefix("npm")
         odd = "\u202e\u2066\u200b\u0085\u009b"
