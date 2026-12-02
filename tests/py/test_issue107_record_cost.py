@@ -121,6 +121,11 @@ class Cost(unittest.TestCase):
             "CR line ends": fill("", "a\r", WANT.replace("\n", "\r"), RECORD_CAP),
             "the file name, never the path": fill("", "facts", "\n", RECORD_CAP),
             "rows of the file name, never the path": fill("", "facts\n", "", RECORD_CAP),
+            # review round 7, J2: rows that start with the path and go on (prefix hits): each costs O(1)
+            "prefix hits `\\n<path>x`": fill("", "\n../../../bin/factsx", "", RECORD_CAP),
+            "prefix hits `<path>x\\n`": fill("", "../../../bin/factsx\n", "", RECORD_CAP),
+            "prefix hits `<path>-x\\n`": fill("", "../../../bin/facts-x\n", "", RECORD_CAP),
+            "prefix hits `<path>x\\r`": fill("", "../../../bin/factsx\r", "", RECORD_CAP),
         }
         for label, body in shapes.items():
             for versions in (("1.0.0",), ("1", "1.0", "1.0.0", "1.0.0.0")):  # alone, and MAX_RECORDS records
@@ -129,11 +134,15 @@ class Cost(unittest.TestCase):
                     why = self.bounded(f"pip {label} x{len(versions)}", prefix, "pip", prog)
                     if label in ("no row lists it", "the path only in a later field", "one row of commas ending in the path",
                                  "one row of commas, an astral character", "the file name, never the path",
-                                 "rows of the file name, never the path"):
+                                 "rows of the file name, never the path") or label.startswith("prefix hits"):
                         self.assertIsInstance(why, str)
                     else:
                         self.assertIsNone(why)  # the last row lists it: every row was read
         for versions in (("1.0.0",), ("1", "1.0", "1.0.0", "1.0.0.0")):  # Windows: the fold, row by row
+            with self.subTest("prefix hits with backslashes, a Windows host", records=len(versions)):
+                prefix, prog = self.pip(fill("", "..\\..\\..\\bin\\factsx\n", "", RECORD_CAP), versions)
+                self.assertIsInstance(self.bounded(f"pip prefix hits, backslashes, windows x{len(versions)}", prefix,
+                                                   "pip", prog, windows=True), str)
             with self.subTest("empty rows, an astral character, a Windows host", records=len(versions)):
                 prefix, prog = self.pip(fill("\U0001f600\n", "\n", WANT, RECORD_CAP), versions)
                 self.assertIsNone(self.bounded(f"pip empty rows, astral, windows x{len(versions)}", prefix, "pip", prog,
