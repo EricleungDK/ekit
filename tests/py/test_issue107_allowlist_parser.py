@@ -449,6 +449,21 @@ class PipRows(unittest.TestCase):
                 else:
                     self.assertIn("does not list", why)
 
+    def test_utf8_is_checked_across_the_mib_chunks(self):  # review round 7: a character split at 2**20 reads
+        prog = self.program("bin/facts")
+        info = os.path.join(self.prefix, "lib", "python3", "site-packages", "facts-1.0.0.dist-info")
+        os.makedirs(info, exist_ok=True)
+        for ch in ("\u00e4", "\u20ac", "\U0001f600"):  # 2, 3 and 4 bytes
+            size = len(ch.encode("utf-8"))
+            for before in range(1, size):  # the boundary after each of its bytes but the last
+                with self.subTest(ch=ascii(ch), before=before):
+                    with open(os.path.join(info, "RECORD"), "wb") as f:
+                        f.write(b"x" * (2 ** 20 - before) + ch.encode("utf-8") + b"\n../../../bin/facts,,\n")
+                    self.assertIsNone(self.why("pip", "facts", prog))
+        with open(os.path.join(info, "RECORD"), "wb") as f:  # a sequence cut at the end, outside the naming row
+            f.write(b"../../../bin/facts,,\n\xe2\x82")
+        self.assertIn("is not UTF-8 (unexpected end of data)", self.why("pip", "facts", prog))
+
     def test_the_naming_row_is_at_most_65536_bytes(self):
         prog = self.program("bin/facts")
         head = "../../../bin/facts,"

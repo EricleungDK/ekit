@@ -281,7 +281,7 @@ def _utf8(data, path):
         try:
             check.decode(data[i:i + step], final=i + step >= len(data))
         except UnicodeDecodeError as e:
-            raise _Unread(f"{path} is not UTF-8 ({e.reason} at byte {i + e.start})") from None
+            raise _Unread(f"{path} is not UTF-8 ({e.reason})") from None  # no offset: a chunk's may be off by 3
 
 
 MAX_ROW = 64 * 1024  # bytes of the RECORD row that names the program: pip writes a path, a hash and a size
