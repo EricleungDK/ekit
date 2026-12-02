@@ -1419,8 +1419,11 @@ def _shown_at(node, text):
     return (False, at.start()) if at else (True,)
 
 
+NO_RECORD = "pytest recorded no failing test"  # the tests' place in a note or an entry when failed_tests found none
+
+
 def _named(tests):
-    return ", ".join(tests) if tests else "pytest recorded no failing test"
+    return ", ".join(tests) if tests else NO_RECORD
 
 
 MUTATING = "Running mutation testing"  # mutmut 3.8.1 prints it once its clean run (and forced-fail check) passed
@@ -1476,7 +1479,7 @@ def _run_stopped(rc, text, normal_ends, shard=None, tests=None):
         hint = "fix the failing tests first: mutation needs an unmutated tree that passes"
         if tests is not None:
             where = [f"shard {shard}"] if shard else []
-            said = f"failing test{'s' if len(tests) > 1 else ''}: {_named(tests)}" if tests else _named(tests)
+            said = f"failing test{'s' if len(tests) > 1 else ''}: {', '.join(tests)}" if tests else NO_RECORD
             problem += f" ({'; '.join(where + [said])})"
         if shard:
             hint += (". This shard's result is saved, so re-running only the failed jobs retests nothing (the shard "
