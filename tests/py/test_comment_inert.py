@@ -28,7 +28,8 @@ TABLE_HEADERS = ("| id | severity | file:line | problem | forbidden |",
                  "| stack | adapter | project dir | result |")
 # live outside a code span (`\|` is taken out first): a mention, HTML, an entity, emphasis, strikethrough, math, an
 # escape, a link or image, an autolink, an issue reference
-LIVE = re.compile(r"[@<&~$\\*]|\]\(|://|(?i:www\.)|#\d|(?i:\bgh-\d)")
+LIVE = re.compile(r"[@<&~$\\*]|\]\(|://|(?i:www\.)|#\d|(?i:\bgh-\d)"
+                  r"|(?<!:):(?i:[\w+-]*[a-z][\w+-]*|[+-]1):(?!:)")  # the last: an emoji shortcode, :shipit: or :+1:
 # a block a line can start: a backtick fence only when no backtick follows its run (CommonMark: a backtick fence's info
 # string holds none), so a line that starts with a code span starts no fence
 BLOCK_START = re.compile(r"^( {4}|\t| {0,3}(#|>|[-*+](\s|$)|\d+[.)](\s|$)|=+\s*$|-+\s*$|`{3,}[^`]*$|~{3}|\|"
@@ -210,6 +211,17 @@ class TestTableCells(Inert):
         for text in ("tests/__init__.py", "tests/_kit.py", "foo_", "_x", "a_.b", "a._b", "a__ b", "\u00e9_ x"):
             with self.subTest(text=text):
                 self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_an_emoji_shortcode_makes_the_field_one_code_span(self):
+        for text in (":shipit: done", "see :+1:", ":-1:", "a :white_check_mark: b", ":Tada:"):
+            with self.subTest(text=text):
+                self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_colons_that_make_no_shortcode_stay_plain(self):
+        for text in ("file.py:12: error", "a::b", "std::io::Error", "src/lib.rs:1:7: replace > with == in f0",
+                     "12:30:45"):
+            with self.subTest(text=text):
+                self.assertIn(f"| {text} |", self.assertInert(envelope([entry(problem=text)])))
 
     def test_a_snake_case_name_stays_plain_and_an_emphasis_underscore_does_not(self):
         body = self.assertInert(envelope([entry(file="tests/test_a_b.py", problem="_x_ y")]))

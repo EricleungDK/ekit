@@ -28,8 +28,11 @@ _IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1
               (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 _IGNORABLE_FIRST = [a for a, _ in _IGNORABLE]
 _PLAIN = frozenset(" .,:;()/-'\"=?+%…|{}[]!#>")  # with letters and digits: text that renders as itself, outside a code span
-# what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1)
-_LINKS = re.compile(r"://|www\.|\]\(|#\d|\bgh-\d", re.I)
+# what plain characters still make live: a URL, a www. host, an inline link or image, an issue reference (#1, GH-1),
+# an emoji shortcode (:shipit:, :+1:; not file.py:12: or a::b). Accepted as plain, all pointing at GitHub's or the repo
+# admin's own targets: a shortcode of digits only (:100:) or glued to another colon, a bare hex string (a commit link
+# when one exists) and a repo's own autolink prefix (JIRA-123).
+_LINKS = re.compile(r"://|www\.|\]\(|#\d|\bgh-\d|(?<!:):(?:[\w+-]*[a-z][\w+-]*|[+-]1):(?!:)", re.I)
 _RUN = re.compile(r"`+")
 # an underscore run with a letter or digit on both sides: inside a word, so it opens and closes no emphasis (CommonMark:
 # both left- and right-flanking, and it follows a letter or digit)
