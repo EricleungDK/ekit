@@ -35,6 +35,8 @@ LIVE = re.compile(r"[@<&~$\\*]|\]\(|://|(?i:www\.)|#\d|(?i:\bgh-\d)"
 BLOCK_START = re.compile(r"^( {4}|\t| {0,3}(#|>|[-*+](\s|$)|\d+[.)](\s|$)|=+\s*$|-+\s*$|`{3,}[^`]*$|~{3}|\|"
                          r"|(?P<rule>[-*_])[ \t]*((?P=rule)[ \t]*){2,}$))")  # the last: a thematic break, *** or - - - or ___
 INVISIBLE = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+# characters of other categories that draw nothing, by their Unicode names
+INVISIBLE_NAMES = re.compile(r"VARIATION SELECTOR|FILLER|COMBINING GRAPHEME JOINER|INHERENT|^TAG ")
 
 
 def split_spans(line):
@@ -73,7 +75,7 @@ def problems(body, env):
     """Every way the rendered comment lets text render live; [] when it is inert."""
     found = []
     for ch in sorted(set(body)):
-        if unicodedata.category(ch) in INVISIBLE and ch != "\n":
+        if (unicodedata.category(ch) in INVISIBLE and ch != "\n") or INVISIBLE_NAMES.search(unicodedata.name(ch, "")):
             found.append(f"invisible character emitted: U+{ord(ch):04X}")
     lines = body.split("\n")
     if lines[0] != comment.MARKER:
@@ -407,7 +409,7 @@ class TestResultJson(unittest.TestCase):
 # plain tokens, and those that make a plain text live (GH-1, #1, www., ://, ](, :shipit:, a word-edge _), drawn most
 # of the time, so many cases take the as-written path; hostile ones force the code span
 PLAIN_TOKENS = ["a", "Z", "1", "\u00e9", "\u0663", " ", ".", "-", ":", "|", "#", "[", "]", "(", ")", "!", ">", "_", "__",
-                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "="]
+                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "=", "#1", "](", ":shipit:", ":+1:", "GH-1"]
 HOSTILE_TOKENS = ["`", "``", "```", "\\", "@", "<", "*", "&", "~", "$", "\n", "\t", "\r", "<!--", "</details>", "&amp;",
                   "\u202e", "\u200b", "\x00", "\x1b", "\x85", "\u2028", "\udc80", "\ufeff", "\u3164", "\ufe0f",
                   "\ue000", "\u0378", "\U000e0100", "~~~", "    "]
