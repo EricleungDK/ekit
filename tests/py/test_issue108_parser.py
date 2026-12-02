@@ -582,6 +582,10 @@ class HostileSinks(Fixture):
             note = env["checks"]["R4"]["note"]
             self.assertEqual(env["checks"]["R4"]["status"], "n/a", note)
             self.assertTrue(any(w in note for w in ("@octocat", "@everyone", "FORGED")), note)  # the sink was reached
+            ci = [e["problem"] for e in env["entries"] if e["check"] == "CI" and e["class"] == "env"]
+            for text in [note] + ci:  # the JSON and the job log: one bounded line, control characters as escapes
+                self.assertEqual([c for c in text if not c.isprintable()], [], text)
+                self.assertLessEqual(len(text), 1600, text)
         return note
 
     def fresh(self):
@@ -620,6 +624,13 @@ class HostileSinks(Fixture):
                 name = "tests/" + "d" * pad + "0\n## FORGED @octocat <img src=x> `y` |z| \u202e.mini"
                 self.red_on(self.head_with({name: MINI_FRESH}),
                             parser_toml("--exit 3") + MINI_RUN)
+
+    def test_a_long_path_keeps_the_parsers_words_at_the_end(self):
+        """the note is cut in its middle: the exit status after a 3000-character path is kept."""
+        self.home("plain")
+        name = "tests/" + ("d" * 200 + "/") * 15 + "0\n## FORGED @octocat.mini"
+        note = self.red_on(self.head_with({name: MINI_FRESH}), parser_toml("--exit 3") + MINI_RUN)
+        self.assertTrue(note.endswith(": exited with status 3"), note)
 
     def test_a_timeout_on_a_hostile_path(self):
         self.home("plain")

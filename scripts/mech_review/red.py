@@ -16,7 +16,7 @@ import tempfile
 
 from .gitio import Die, blob, changes, git
 from .globs import any_glob
-from .parser_cmd import ParserError
+from .parser_cmd import ParserError, oneline
 from .report import entry
 
 TEST_RUNS = 5  # R4: each new or changed test, this many times at head
@@ -169,6 +169,7 @@ def unparseable(rv):
     return out
 
 
+NOTE_MAX = 1500  # characters of a failed parser's message in R1's and R4's note: both ends kept (the path, the cause)
 PARSER_RUN = "parser-run"  # the key of R1's and R4's one CI entry for a failed parser (the engine keeps the first)
 
 
@@ -176,9 +177,10 @@ def parser_failed(err):
     """(R1 or R4 check, entries) when the adapter's parser failed (#108): the check is n/a, naming the parser and why
     (its exit code, or the install step that failed), with one `CI` entry of class `env` (the engine keeps one for R1
     and R4), never a usage exit. R2 makes the same failure its own `adapter-fix` entry."""
-    return check("n/a", f"the adapter's parser failed (env): {err}"), [entry(
+    why = oneline(str(err), NOTE_MAX, "middle")  # one bounded line: the PR's path and the parser's stderr are in it
+    return check("n/a", f"the adapter's parser failed (env): {why}"), [entry(
         "CI", "", 0, PARSER_RUN, "env", "fail",
-        f"the adapter's parser failed, so R1 and R4 cannot name the changed tests: {err}",
+        f"the adapter's parser failed, so R1 and R4 cannot name the changed tests: {why}",
         "read the parser's message: a failed install step or a runner fault is fixed on the runner, then the job is "
         "rerun; a parser that fails on the file is fixed (its command or its pinned install step) in the adapter file, "
         "in a PR of its own",

@@ -132,6 +132,7 @@ def record_path(parser, at):
 
 
 RECORD_MAX = 16384  # bytes: a record `install` writes is far smaller (its steps, 400 characters of output)
+STDERR_SHOWN = 400  # characters of a failing parser's stderr its error shows: its last ones, one line (#108 round 3)
 NOTE_FIELD = {"argv": 300, "status": 200, "output": 400}  # characters of each record field a note shows (#108 F1)
 
 
@@ -218,14 +219,26 @@ def _valid_record(got, steps):
     return got, None
 
 
-def shown(text, cap, tail=False):
-    """text from the install record as a note shows it (#108 F1): one line, each character Python cannot print (line
-    breaks, ANSI escapes, bidi controls) written as its escape, cut to cap characters (its last ones when tail), as a
-    code span (no markdown, HTML or @-ping in the PR comment)."""
+def oneline(text, cap, keep="head"):
+    """text as one line of at most cap characters (#108 round 3): each character Python cannot print (line breaks, ANSI
+    escapes, bidi and zero-width controls) written as its escape, then cut with `…`, keeping its head, its tail or both
+    ends (keep: head, tail, middle). For the note and CI entry R1 and R4 print to stderr and keep in the result JSON,
+    read by people and tools beside the PR comment; the comment makes the text inert itself (comment._text)."""
     s = "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in text)
-    if len(s) > cap:
-        s = "…" + s[-(cap - 1):] if tail else s[:cap - 1] + "…"
-    return _code_span(s)
+    if len(s) <= cap:
+        return s
+    if keep == "tail":
+        return "…" + s[-(cap - 1):]
+    if keep == "middle":
+        head = (cap - 1) // 2
+        return s[:head] + "…" + s[-(cap - 1 - head):]
+    return s[:cap - 1] + "…"
+
+
+def shown(text, cap, tail=False):
+    """a value from the install record in the note: oneline, as one code span of its own (its bounds are plain to see
+    in the JSON and the log; the comment keeps a well-formed span, #158)."""
+    return _code_span(oneline(text, cap, "tail" if tail else "head"))
 
 
 def _code_span(text):
@@ -362,7 +375,7 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
                 _kill(proc)  # whatever it left running in its session
             if rc != 0:
                 ferr.seek(0)
-                tail = ferr.read()[-400:].decode("utf-8", "replace").strip()
+                tail = oneline(ferr.read()[-4000:].decode("utf-8", "replace").strip(), STDERR_SHOWN, "tail")
                 raise ParserError(f"exited with status {rc}" + (f": {tail}" if tail else ""))
             if os.fstat(fout.fileno()).st_size > MAX_OUTPUT:  # the size, whatever offset the command left
                 raise ParserError(f"printed more than {MAX_OUTPUT} bytes")
