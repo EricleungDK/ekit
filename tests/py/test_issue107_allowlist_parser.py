@@ -7,7 +7,6 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -16,6 +15,31 @@ import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import adapter_file, parser_cmd, parser_provenance, programs
 from test_adapter_cli import BASE, Repo, r2
 from test_parser_cli import parser_home, parser_toml
+
+# what rubygems 3.5.22 wrote on `gem install` of a gem with `s.executables = ["fä", "facts"]` (see
+# Records.test_the_gemspec_rubygems_installs_for_an_escaped_name)
+RUBYGEMS_3_5_22_SPEC = """# -*- encoding: utf-8 -*-
+# stub: facts 1.0.0 ruby lib
+
+Gem::Specification.new do |s|
+  s.name = "facts".freeze
+  s.version = "1.0.0".freeze
+
+  s.required_rubygems_version = Gem::Requirement.new(">= 0".freeze) if s.respond_to? :required_rubygems_version=
+  s.require_paths = ["lib".freeze]
+  s.authors = ["t".freeze]
+  s.bindir = "exe".freeze
+  s.date = "2026-12-02"
+  s.executables = ["f\\u00E4".freeze, "facts".freeze]
+  s.files = ["exe/facts".freeze, "exe/f\\u00E4".freeze]
+  s.licenses = ["MIT".freeze]
+  s.rubygems_version = "3.5.22".freeze
+  s.summary = "t".freeze
+
+  s.installed_by_version = "3.5.22".freeze
+end
+"""
+
 
 def gemspec(name, version, exes):
     """a specification as rubygems writes one (Specification#to_ruby): its name, version and executables."""
@@ -222,27 +246,16 @@ class Records(unittest.TestCase):
                 else:
                     self.assertIn("lists no executable facts", why)
 
-    def test_a_real_rubygems_install_of_an_escaped_name_then_the_parser(self):  # review round 6, H1
-        gem = shutil.which("gem")
-        if gem is None:
-            self.skipTest("no `gem` on PATH: the real rubygems build and install case needs it")
-        src = os.path.join(self.prefix, "src")
-        os.makedirs(os.path.join(src, "exe"))
-        for exe in ("f\u00e4", "facts"):
-            with open(os.path.join(src, "exe", exe), "w", encoding="utf-8") as f:
-                f.write("#!/usr/bin/env ruby\n")
-        with open(os.path.join(src, "facts.gemspec"), "w", encoding="utf-8") as f:
-            f.write('Gem::Specification.new do |s|\n  s.name = "facts"\n  s.version = "1.0.0"\n  s.summary = "t"\n'
-                    '  s.authors = ["t"]\n  s.files = ["exe/f\u00e4", "exe/facts"]\n  s.bindir = "exe"\n'
-                    '  s.executables = ["f\u00e4", "facts"]\n  s.license = "MIT"\nend\n')
-        env = dict(os.environ, HOME=self.prefix, GEM_HOME=os.path.join(self.prefix, "gh"), LANG="C.UTF-8",
-                   LC_ALL="C.UTF-8")
-        subprocess.run([gem, "build", "facts.gemspec"], cwd=src, env=env, check=True, capture_output=True)
-        dest = os.path.join(self.prefix, "inst")
-        subprocess.run([gem, "install", "--local", "--no-document", "--install-dir", dest, "--bindir",
-                        os.path.join(dest, "bin"), os.path.join(src, "facts-1.0.0.gem")], cwd=src, env=env, check=True,
-                       capture_output=True)
-        self.assertIsNone(parser_provenance.refused(dest, "gem", "facts", "1.0.0", os.path.join(dest, "bin", "facts")))
+    def test_the_gemspec_rubygems_installs_for_an_escaped_name(self):  # review round 6, H1
+        """the exact text rubygems 3.5.22 wrote for `s.executables = ["fä", "facts"]`: `gem build facts.gemspec`, then
+        `gem install --local --no-document --install-dir <dir> --bindir <dir>/bin facts-1.0.0.gem` (LANG=C.UTF-8),
+        <dir>/specifications/facts-1.0.0.gemspec copied byte for byte"""
+        prog = self.program("bin/facts")
+        os.makedirs(os.path.join(self.prefix, "specifications"))
+        with open(os.path.join(self.prefix, "specifications", "facts-1.0.0.gemspec"), "w") as f:
+            f.write(RUBYGEMS_3_5_22_SPEC)
+        self.assertIsNone(self.why("gem", "facts", prog))
+        self.assertIn("lists no executable fä", self.why("gem", "facts", self.program("bin/fä")))  # escaped: not read
 
     def test_gem_spec_is_the_packages_own_at_the_pinned_version(self):  # review F6
         prog = self.program("bin/rb-facts")
