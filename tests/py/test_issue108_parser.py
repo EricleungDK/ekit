@@ -741,7 +741,8 @@ class InstallStep(Fixture):
             f"(pip mini-facts 1.0.0): install step 2 of 2 failed (cannot run: ````{esc}````): "
             f"`{shlex.join(steps[1])}`: ````…{('o' * 1000 + esc)[-399:]}````"), note)
         self.assertFalse(any(not c.isprintable() for c in note), repr(note))
-        self.plant({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run: " + "A" * 15000,
+        # far past the status's cap of 200, far under RECORD_MAX: the steps name the temp dir, longer on macOS
+        self.plant({"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": "cannot run: " + "A" * 5000,
                                                "output": "B" * 1000}})
         note = self.note()
         self.assertIn(f"(cannot run: `{'A' * 199}…`)", note)
