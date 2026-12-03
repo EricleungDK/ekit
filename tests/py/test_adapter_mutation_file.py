@@ -7,6 +7,17 @@ import unittest
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review.adapter_file import AdapterFileError, parse
 
+_TOOLS = _kit.fixture_tools()  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 BASE = {
     "format": 1,
     "name": "mini",
@@ -107,7 +118,7 @@ class Declared(unittest.TestCase):
                                  f"mutation.tool.command: `{word}` is a path in the project dir, which the PR "
                                  "under review can change: want a program on PATH or an absolute path outside it "
                                  "(install the tool with setup-command, or pass mutants-cmd)")
-        for good in ("mut", "mvn -q", "/opt/mut/bin/mut --x", "'C:\\tools\\mut.exe'", "a\\b.exe"):  # the last: ab.exe
+        for good in ("mut", "mvn -q", "/opt/mut/bin/mut --x", "'C:\\tools\\mut.exe'", "m\\vn.exe"):  # the last: mvn.exe
             with self.subTest(good):
                 self.assertEqual(parse(with_tool(changed(command=good))).mutation_tool["command"], good)
 

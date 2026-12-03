@@ -14,6 +14,17 @@ from unittest import mock
 import _kit
 from scripts.mech_review import adapter_file, report
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 TS_FILE = os.path.join(_kit.ROOT, "scripts", "mech_review", "adapters", "ts.toml")
 FX = os.path.join(_kit.ROOT, "tests", "fixtures", "stryker")
 

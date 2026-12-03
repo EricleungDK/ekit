@@ -7,6 +7,17 @@ import unittest
 import _kit
 from scripts.mech_review import adapter_file
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 MINIRUN = os.path.join(_kit.ROOT, "tests", "fixtures", "adapters", "minirun.toml")
 LIST = "[run.list]\ncommand = \"mini list\"\npattern = '^(?P<file>\\S+) :: (?P<name>.+)$'\n"
 

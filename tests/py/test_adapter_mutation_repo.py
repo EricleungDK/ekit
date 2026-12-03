@@ -13,6 +13,17 @@ from test_adapter_mutation_cli import BASE_SRC, ELEMENTS, FX, HEAD_SRC, STUB, TE
 from test_stack_plan import PLAN, Repo, mini, plan
 
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 class RepoTool(unittest.TestCase):
     def setUp(self):
         self.repo = Repo(self)

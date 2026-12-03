@@ -263,7 +263,8 @@ class ConfigMutmutReads(unittest.TestCase):
             with open(os.path.join(cwd, "pyproject.toml"), encoding="utf-8") as f:
                 self.pyprojects.append(f.read())
             tables.append(mutmut_block(self.pyprojects[-1]))
-            return 1, "failed to collect stats. runner returned 1\n"  # stop at the first run: the table is all we need
+            # stop at the first run: the table is all we need (an env error: a failing clean run is retried, #155)
+            return 1, "ModuleNotFoundError: No module named 'x'\n"
 
         self.pyprojects = []  # each pyproject.toml mutmut read, whole
         base, head, mb = merge_base(repo, "HEAD~1", "HEAD")

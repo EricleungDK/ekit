@@ -10,7 +10,9 @@ import shlex
 import string
 import unicodedata
 
-from . import parser_cmd, tomlfile
+from . import parser_cmd, programs, tomlfile
+from .programs import INTERPRETERS, LAUNCHERS, SHELLS, launcher  # noqa: F401 - the rules' names here
+from .programs import name as _name
 from .data_adapter import DataAdapter, ParserAdapter
 from .scan import Lexer, ShapeError
 
@@ -426,14 +428,42 @@ def _program(word, field):
     if launcher(word):
         _err(field, f"`{word}` is an interpreter, shell or launcher: it runs what it is given, which can be a file the PR "
                     "under review changes; install the tool as a program on PATH (setup-command) or pass mutants-cmd")
+    if tool(word, True) is None:  # at load the file is read on any OS: Windows' suffixes name the tool
+        _err(field, unlisted(word))
     return word
 
 
-def launcher(word):
-    """True when a program word (a bare name or a path, any case, `.exe` `.cmd` `.bat` `.com` or not) is one of
-    INTERPRETERS (#27's list, the shells in it): a program that runs the code it is given, never a tool's program."""
-    name = re.split(r"[\\/]", word)[-1].lower()
-    return bool(INTERPRETERS.fullmatch(re.sub(r"\.(?:exe|cmd|bat|com)$", "", name)))
+# [mutation.tool] programs (#107, docs/adr/0002): an allowlist, the tools whose reports R3 reads, by the name the command
+# gives (any case, `.exe` `.cmd` `.bat` `.com` or not) -> (that name, the names of the real file a link there may lead
+# to). Stryker (StrykerJS: ts.toml; npm links .bin/stryker to its bin/stryker.js), Stryker.NET's global tool and
+# mull (mull-runner-<LLVM major>) write mutation-testing-elements; PIT writes pit-xml (or CSV, read as lines) through
+# Maven or Gradle. A new tool is an engine change. The interpreters, shells and launchers stay a check of their own.
+TOOLS = {"stryker": ("stryker", r"stryker(?:\.js)?"), "dotnet-stryker": ("dotnet-stryker", "dotnet-stryker"),
+         "mull-runner": (r"mull-runner(?:-[0-9]+)?", r"mull-runner(?:-[0-9]+)?"), "mvn": ("mvn", "mvn"),
+         "gradle": ("gradle", "gradle")}
+
+
+def tool(word, windows):
+    """the TOOLS entry a program word (a bare name or a path) names, else None. windows: Windows' `.exe` `.cmd` `.bat`
+    `.com` name the same tool (True at load, where the file is read on any OS for a run on its target's; at run, the
+    host's own rule, programs.WINDOWS_HOST). Every caller says which: there is no default."""
+    return next((t for t, (names, _) in TOOLS.items() if re.fullmatch(names, _name(word, windows))), None)
+
+
+def listed(word, prog):
+    """True when the program word, the path it resolves to (prog: found on PATH, or the absolute word) and the file prog's
+    links lead to are one TOOLS entry's: the name the command gives, the name it is found by, the real file's name. At
+    run, on this host: Windows' suffixes name the tool only on a Windows host (on POSIX `mvn.bat` is another program)."""
+    t = tool(word, programs.WINDOWS_HOST)
+    return (t is not None and tool(prog, programs.WINDOWS_HOST) == t
+            and bool(re.fullmatch(TOOLS[t][1], _name(os.path.realpath(prog), programs.WINDOWS_HOST))))
+
+
+def unlisted(word):
+    """why the program word is no mutation tool: not one the engine lists."""
+    return (f"`{word}` is not a mutation tool the engine lists ({', '.join(TOOLS)}): R3 runs only a tool whose report it "
+            "reads; to add one, open an ekit issue naming the tool and its report format (the engine's list: "
+            "adapter_file.TOOLS)")
 
 
 def _lines_format(d, f):
@@ -742,16 +772,6 @@ def target_os(v, field="target-os"):
 # [parser] (#27): one command in place of the patterns. These tables describe source as patterns: not with [parser]
 PATTERN_TABLES = ("lexer", "tests", "functions", "asserts", "suppressions")
 PARSER_TIMEOUT = (1, 600, 30)  # seconds per file: min, max, default
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "pwsh", "powershell", "cmd")
-# programs that run code they are given (a script, stdin, an option): never the parser, which is a program the package
-# installs. With SHELLS; any case, `.exe` or not
-INTERPRETERS = re.compile(r"(?:python|pypy|perl|php|lua|luajit|ruby|jruby|node|tclsh|wish)[0-9.]*|nodejs|deno|bun|irb|"
-                          r"rscript|r|java|jshell|kotlin|scala|groovy|osascript|env|busybox|[gmn]?awk|sed|xargs|nohup|"
-                          r"timeout|nice|time|sudo|doas|su|exec|"
-                          # REPLs, script runners and package managers: each evaluates what it is given
-                          r"ipython|ptpython|bpython|ts-node|tsx|py|npx|pnpx|bunx|yarn|pnpm|npm|uvx|pipx|pdm|poetry|"
-                          r"hatch|rye|cargo|go|gem|bundle|rake|mix|elixir|iex|erl|escript|julia|swift|dotnet|mono|ghci|"
-                          r"runghc|clojure|clj|sbcl|guile|racket|node-repl|" + "|".join(SHELLS))
 PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a bare name: no path, so it resolves in the package's prefix
 # `--name` or `--name=value`: a value of plain characters, not starting with / ~ or -, with no `..` segment (between
 # `=`, `/` or `:` and the next of those or the end)
@@ -775,6 +795,9 @@ def _parser(data):
     if INTERPRETERS.fullmatch(re.sub(r"\.exe$", "", argv[0].lower())):
         _err(f + ".command", f"`{argv[0]}` is an interpreter or shell: want the parser program the package installs "
                              f"(it would run code it is given)")
+    if LAUNCHERS.fullmatch(re.sub(r"\.exe$", "", argv[0].lower())):
+        _err(f + ".command", f"`{argv[0]}` is a launcher: it runs the program it is given; want the parser program the "
+                             f"package installs")
     for w in argv[1:]:
         if not OPTION.fullmatch(w):
             _err(f + ".command", f"`{w}`: want a long option, `--name` or `--name=value` (name: a-z, 0-9, -; value: "

@@ -17,6 +17,17 @@ import atexit
 import _kit
 from scripts.mech_review import r0_runtime
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 FX = os.path.join(_kit.ROOT, "tests", "fixtures", "adapters")
 MINIRUN_FX = os.path.join(FX, "minirun.r0")
 # R0's runtime half runs only on the stack's target OS: the tests' stacks target the OS they run on (the engine's own

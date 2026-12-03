@@ -1,0 +1,30 @@
+{
+ "pytest": "9.2.0",
+ "argv": [
+  "-m",
+  "pytest",
+  "--rootdir=.",
+  "--tb=native",
+  "-q"
+ ],
+ "files": {
+  "tests/test_a.py": "import logging\nimport pytest\n\n\ndef test_logs():\n    logging.getLogger(\"app\").error(\"db down - retrying\")\n    print(\"FAILED to connect - oops\")\n    print(\"ERROR here - too\")\n    assert 0\n\n\n@pytest.mark.parametrize(\"v\", [\"x]\"])\ndef test_br(v):\n    assert 0\n\n\n@pytest.mark.parametrize(\"v\", [\"a - b\"])\ndef test_dash(v):\n    assert 0, \"x [1] - y\"\n\n\ndef test_ok():\n    pass\n\n\n@pytest.mark.xfail(strict=False)\ndef test_xp():\n    pass\n\n\ndef test_inner():\n    # an inner run's output: a summary of its own printed, and a message holding summary-like lines\n    print(\"=========================== short test summary info ============================\")\n    print(\"FAILED tests/test_io.py::test_p - assert 0\")\n    pytest.fail(\"collected 2 items\\nFAILED tests/inner/test_x.py::test_y - assert 0\\nERROR tests/test_z.py\\n1 failed\")\n\n\n@pytest.fixture\ndef db():\n    raise RuntimeError(\"no db - sorry\\nsecond line\")\n\n\ndef test_fx(db):\n    pass\n",
+  "tests/test_b.py": "import nosuchmodule_ekit\n"
+ },
+ "runs": [
+  {
+   "CI": null,
+   "output": "\n==================================== ERRORS ====================================\n_______________________ ERROR collecting tests/test_b.py _______________________\nImportError while importing test module '<run>/tests/test_b.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n<python>/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_b.py:1: in <module>\n    import nosuchmodule_ekit\nE   ModuleNotFoundError: No module named 'nosuchmodule_ekit'\n=========================== short test summary info ============================\nERROR tests/test_b.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.05s\n",
+   "record": {
+    "tests/test_b.py": true
+   }
+  },
+  {
+   "CI": "true",
+   "output": "\n==================================== ERRORS ====================================\n_______________________ ERROR collecting tests/test_b.py _______________________\nImportError while importing test module '<run>/tests/test_b.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n<python>/lib/python3.13/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_b.py:1: in <module>\n    import nosuchmodule_ekit\nE   ModuleNotFoundError: No module named 'nosuchmodule_ekit'\n=========================== short test summary info ============================\nERROR tests/test_b.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.05s\n",
+   "record": {
+    "tests/test_b.py": true
+   }
+  }
+ ]
+}

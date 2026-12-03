@@ -52,6 +52,22 @@ def run_cli(argv, main=None):
     return Result(0 if rc is None else rc, out.getvalue(), err.getvalue())
 
 
+def fixture_tools(*stubs):
+    """#107 (docs/adr/0002): a patch of the engine's list of mutation tools (adapter_file.TOOLS) for one test module, in
+    this process only. It adds the fixtures' test-only tool `mut` (also `mut2`, `ekit-no-such-mut*`), never on the
+    engine's list, and lets a tool's PATH name link to one of stubs (the file names of the module's stub programs, which
+    MECH_TEST_STUB runs in its place). Start it in setUpModule, stop it in tearDownModule: nothing outside the test
+    process reaches it, and a module without it (test_issue107_launchers) tests the engine's own list."""
+    import re
+    from unittest import mock
+
+    from scripts.mech_review import adapter_file
+    also = "".join("|" + re.escape(s) for s in stubs)
+    tools = {t: (names, f"(?:{files}){also}") for t, (names, files) in adapter_file.TOOLS.items()}
+    tools["mut"] = (r"mut2?|ekit-no-such-mut(?:-either)?", r"mut2?" + also)
+    return mock.patch.dict(adapter_file.TOOLS, tools)
+
+
 def load(name):
     """scripts/<name>.py as the module `scripts.<name>` (finish-gate, failure-match: not importable by name)."""
     _alias_engine()

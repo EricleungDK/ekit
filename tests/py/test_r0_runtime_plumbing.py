@@ -15,6 +15,17 @@ import _kit
 from test_r3_cap import LISTED, STUB as CARGO_STUB, git
 from test_r0_runtime import HOST, MINIRUN, MINIRUN_FX, TESTS, SRC, Case, adapter_text, host_plan
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 OTHER = "linux" if HOST != "linux" else "macos"
 
 

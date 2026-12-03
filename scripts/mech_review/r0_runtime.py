@@ -199,7 +199,7 @@ def _words(cmd):
 
 
 def probes(adapter, part, cmds):
-    """[(argv, from a file)] the version probes of a part: a built-in's fixed argv (and for ts's r3, `--version` after
+    """[(argv, from a file: True, or "tool" for an adapter file's R3 tool)] the version probes of a part: a built-in's fixed argv (and for ts's r3, `--version` after
     an absolute --mutants-cmd's program), or for an adapter file `--version` after the program of each command it
     names (cmds: the part's commands, as the run will use them; the R3 tool's declared `version` args when it has
     them)."""
@@ -218,7 +218,7 @@ def probes(adapter, part, cmds):
         seen.add(words[0])
         version = tool.get("version") if part == "r3" and tool.get("command") and \
             _words(tool["command"])[:1] == words[:1] else None
-        out.append(([words[0]] + list(version or ["--version"]), True))
+        out.append(([words[0]] + list(version or ["--version"]), "tool" if part == "r3" else True))
     return out
 
 
@@ -322,7 +322,8 @@ def _interpreter_refused(prog, roots, path):
 
 def probe(argv, from_file, roots):
     """one version line: `<argv>: <first line it prints>`, or `<argv>: not probed (<why>)` when the program rules
-    refuse it (not found, in the reviewed checkout, a launcher an adapter file names, a script whose `#!` interpreter
+    refuse it (not found, in the reviewed checkout, a launcher an adapter file names, an R3 tool the engine does not
+    list (from_file "tool", #107), a script whose `#!` interpreter
     is in the checkout or not read, a JAVA_HOME that is relative, per-process or in the checkout). Runs in an empty
     temp dir, with only resolved values: PATH and JAVA_HOME as _probe_path and _java_home give them. The line kept is
     the first that starts with `version` (pip show's `Version: 3.8.1`), else the first; a JDK line beside it
@@ -335,6 +336,8 @@ def probe(argv, from_file, roots):
         return f"{label}: not probed (not found on PATH)"
     if from_file and any(adapter_file.launcher(w) for w in (argv[0], prog, os.path.realpath(prog))):
         return f"{label}: not probed (an interpreter, shell or launcher)"
+    if from_file == "tool" and not adapter_file.listed(argv[0], prog):  # #107: R3's tool is one the engine lists
+        return f"{label}: not probed (not a mutation tool the engine lists)"
     inside = mutation_tool._in_checkout(prog, roots)
     if inside:
         return f"{label}: not probed (in the reviewed checkout: {inside})"

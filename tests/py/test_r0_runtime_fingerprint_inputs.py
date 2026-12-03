@@ -15,6 +15,17 @@ from unittest import mock
 import _kit
 from test_r0_runtime import MINIRUN_FX, Case, adapter_text
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 MAVEN = os.path.join(_kit.ROOT, "tests", "fixtures", "adapters", "maven.toml")
 
 # minirun with two runners: `fast` when the checkout holds fast.flag (its command `mini test --fast`), else `plain`

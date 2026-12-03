@@ -27,16 +27,46 @@ def git(repo, *args):
     subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", *args], check=True, capture_output=True)
 
 
+def pytest_records(cwd, record):
+    """pytest's record of failed tests (its cacheprovider's `lastfailed`, the `--lf` data) at the end of a session that
+    mutmut runs in cwd/mutants (`--rootdir=.`), as pytest keeps it: the record it found, updated by record ({node id:
+    True for a test that failed, None for one that passed: pytest drops it; for a file whose collection passed, the list
+    of its tests: they take its place, but only when the record holds the file}); entries of tests the session did not
+    run stay. Written only when it changed, as pytest does."""
+    path = os.path.join(cwd, "mutants", ".pytest_cache", "v", "cache", "lastfailed")  # pytest's cache dir: rootdir's
+    try:
+        with open(path, encoding="utf-8") as f:
+            found = json.load(f)
+    except FileNotFoundError:
+        found = {}
+    kept = dict(found)
+    for node, failed in record.items():
+        if isinstance(failed, list):  # pytest's LFPlugin.pytest_collectreport on a collection that passed
+            if kept.pop(node, None):
+                kept.update(dict.fromkeys(failed, True))
+        elif failed:
+            kept[node] = True
+        else:
+            kept.pop(node, None)
+    if kept != found:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(kept, f, ensure_ascii=False, indent=2)
+
+
 class FakeMutmut:
     """mutmut as the engine drives it. `mutants` maps each mutant name to the status it ends with once it has run.
     A `run` whose filter matches nothing ends with mutmut's no-match error and runs none; a `run` with filters marks
-    the matching mutants as run. `results` lists every mutant: its status, or `not checked`."""
+    the matching mutants as run. `results` lists every mutant: its status, or `not checked`. Run number fail_run fails
+    its clean run (FAILED + fail_text; pytest records RECORDED), and so does the next run, the engine's retry of it
+    (#155), unless flaky."""
 
-    FAILED = "....F\nFAILED tests/test_calc.py::test_sub - AssertionError: 3 != 2\n"
+    FAILED = "....F\n= short test summary info =\nFAILED tests/test_calc.py::test_sub - AssertionError: 3 != 2\n"
+    RECORDED = {"tests/test_calc.py::test_sub": True}  # what pytest records of FAILED's run (pytest_records)
 
     def __init__(self, mutants, fail_run=None, leave_unrun=(), timeout_run=None, fail_text="Failed to run clean test\n",
                  early_run=None, results_rc=None, show_rc=0, edits=None, suite_fails_on=(), suite_hangs_on=(),
-                 clean_rc=0, apply_rc=0, targeted_fails_on=(), targeted_clean_rc=0, targeted_red_files=()):
+                 clean_rc=0, apply_rc=0, targeted_fails_on=(), targeted_clean_rc=0, targeted_red_files=(), flaky=False):
         # the whole-suite step: `apply` makes the mutant's edit (old, new) in calc.py; the suite then fails when the
         # file holds a text in suite_fails_on, hangs on one in suite_hangs_on, and ends with clean_rc on the file as it is
         self.edits, self.suite_fails_on, self.suite_hangs_on = edits or {}, suite_fails_on, suite_hangs_on
@@ -49,7 +79,7 @@ class FakeMutmut:
         self.mutants, self.ran, self.runs, self.shown, self.budgets = dict(mutants), set(), [], [], []
         self.fail_run, self.leave_unrun, self.timeout_run = fail_run, set(leave_unrun), timeout_run
         self.fail_text, self.early_run, self.results_rc, self.show_rc = fail_text, early_run, results_rc, show_rc
-        self.cwds, self.results_calls = set(), 0
+        self.cwds, self.results_calls, self.flaky = set(), 0, flaky
 
     def __call__(self, argv, cwd, timeout):
         verb, args = argv[1], argv[2:]
@@ -104,7 +134,8 @@ class FakeMutmut:
             return 2, f"Error: No such command {verb!r}"
         self.runs.append(args)
         self.budgets.append(timeout)
-        if self.fail_run == len(self.runs):
+        if self.fail_run is not None and len(self.runs) in (self.fail_run, self.fail_run + (not self.flaky)):
+            pytest_records(cwd, self.RECORDED)
             return 1, self.FAILED + self.fail_text
         hit = {n for n in self.mutants if any(fnmatch.fnmatchcase(n, pat) for pat in args)} - self.leave_unrun
         if self.timeout_run == len(self.runs):
@@ -142,6 +173,15 @@ class DiffOfSub(unittest.TestCase):
         with open(os.path.join(self.repo, "calc.py"), "w") as f:
             f.write(HEAD)
         git(self.repo, "commit", "-q", "-am", "head")
+
+    def head_files(self, files):
+        """these files ({path: text}) added to the head commit: a test file the fake's run fails on exists at head"""
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.repo, name)), exist_ok=True)
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write(text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--amend", "--no-edit")
 
     def r3(self, fake, budget_min=5):
         base, head, mb = merge_base(self.repo, "HEAD~1", "HEAD")
@@ -196,12 +236,13 @@ class TestMutmutCheck(DiffOfSub):
         self.assertTrue(os.path.isabs(cwd) and cwd != self.repo, cwd)
 
     def test_tests_that_fail_while_statistics_are_collected_stop_the_check(self):
+        self.head_files({"tests/test_calc.py": ""})  # the test that fails is a file at head, as in a real repo
         fake = FakeMutmut({SUB1: "killed"}, fail_run=1, fail_text="failed to collect stats. runner returned 1\n")
         check, entries, err = self.r3(fake)
         self.assertEqual(check, {"status": "fail", "note": "baseline tests fail at head: mutants not run"})
         self.assertEqual(entries, [{
             "id": entries[0]["id"], "check": "R3", "class": "agent-fixable", "severity": "fail", "file": "", "line": 0,
-            "problem": "baseline tests fail at head: mutants not run",
+            "problem": "baseline tests fail at head: mutants not run (failing test: tests/test_calc.py::test_sub)",
             "hint": "fix the failing tests first: mutation needs an unmutated tree that passes",
             "forbidden": "a mutation check that did not run"}])
         # the id is the contract's: check + file + key, the same on every run, so fix rounds can be counted
@@ -271,18 +312,20 @@ class TestMutmutCheck(DiffOfSub):
         self.assertEqual(fake.budgets, [None, None])
 
     def test_tests_that_fail_while_listing_stop_the_check_and_are_named_in_the_job_log(self):
+        self.head_files({"tests/test_calc.py": ""})  # the test that fails is a file at head, as in a real repo
         fake = FakeMutmut({SUB1: "killed"}, fail_run=1)
         check, entries, err = self.r3(fake)
         self.assertEqual((check["status"], check["note"]), ("fail", "baseline tests fail at head: mutants not run"))
-        self.assertEqual([e["problem"] for e in entries], ["baseline tests fail at head: mutants not run"])
-        self.assertEqual(err, "mech-review: R3 fail: last 3 lines of mutmut output\n....F\n"
+        self.assertEqual([e["problem"] for e in entries],
+                         ["baseline tests fail at head: mutants not run (failing test: tests/test_calc.py::test_sub)"])
+        self.assertEqual(err, "mech-review: R3 fail: last 4 lines of mutmut output\n....F\n= short test summary info =\n"
                               "FAILED tests/test_calc.py::test_sub - AssertionError: 3 != 2\nFailed to run clean test\n")
-        self.assertEqual(len(fake.runs), 1)
+        self.assertEqual(fake.runs, [[mutants.LIST_ONLY], [mutants.LIST_ONLY]])  # #155: the clean run's one retry
 
     def test_tests_that_fail_before_the_mutants_run_stop_the_check_too(self):
         fake = FakeMutmut({SUB1: "killed"}, fail_run=2)
         check, entries, err = self.r3(fake)
-        self.assertEqual((check["status"], len(entries), len(fake.runs)), ("fail", 1, 2))
+        self.assertEqual((check["status"], len(entries), len(fake.runs)), ("fail", 1, 3))  # #155: step 2 retried once
         self.assertIn("FAILED tests/test_calc.py::test_sub", err)
 
     def test_a_touched_mutant_that_mutmut_left_unrun_is_partial_not_a_pass(self):

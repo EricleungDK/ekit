@@ -13,6 +13,17 @@ import _kit  # noqa: F401 - the repo root on sys.path
 from scripts.mech_review import r0 as r0_mod
 from test_stack_plan import Repo
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 PLAN = ".ekit/stack-plan.toml"
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "adapters")
 MINI = os.path.join(FIXTURES, "mini.toml")
