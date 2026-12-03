@@ -38,6 +38,18 @@ def setUpModule():
 
 def tearDownModule():
     _TOOLS.stop()
+
+
+PEAK = 2 ** 25  # bytes a bounded child (below) may have allocated at its peak: a whole read of a big file is far past it
+
+
+def bounded(body, cap):
+    """a child Python that runs body and prints, last, the peak of what it allocated (tracemalloc): the bound on a read
+    on every OS. Where the OS lets a process lower its address space, cap bounds that too; macOS refuses RLIMIT_AS
+    (setrlimit: "current limit exceeds maximum limit"), so there the traced peak is the only bound."""
+    return ("import resource, sys, tracemalloc\n"
+            f"if sys.platform != 'darwin':\n    resource.setrlimit(resource.RLIMIT_AS, ({cap}, {cap}))\n"
+            "tracemalloc.start()\n" + body + "print(tracemalloc.get_traced_memory()[1])\n")
 from test_r0_runtime import HOST, MINIRUN, MINIRUN_FX, SRC, TESTS, Case
 
 R1_R4 = "R1 and R4 cannot name the changed tests"
@@ -192,14 +204,15 @@ class ParserStderr(ParserRun):
         script = os.path.join(self.tmp, "flood.py")
         with open(script, "w") as f:
             f.write(flood)
-        child = ("import resource, sys\nresource.setrlimit(resource.RLIMIT_AS, (400 * 2 ** 20, 400 * 2 ** 20))\n"
-                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
-                 f"try:\n    parser_cmd.run([sys.executable, {script!r}], 'a.mini', '', 120)\n"
-                 "except parser_cmd.ParserError as e:\n    print(str(e)[:120])\n")
+        child = bounded(f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                        f"try:\n    parser_cmd.run([sys.executable, {script!r}], 'a.mini', '', 120)\n"
+                        "except parser_cmd.ParserError as e:\n    print(str(e)[:120])\n", 400 * 2 ** 20)
         import subprocess
         r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-        self.assertRegex(r.stdout, r"^exited with status \d+ \(its stderr reached the 16777217-byte limit\)", r.stdout)
+        said, peak = (r.stdout.split("\n") + ["", ""])[:2]
+        self.assertRegex(said,r"^exited with status \d+ \(its stderr reached the 16777217-byte limit\)", r.stdout)
+        self.assertLess(int(peak), PEAK, r.stdout)
         note = self.loud("x" * (17 * 2 ** 20))  # in this process too: what reached the limit is named
         self.assertIn("(its stderr reached the 16777217-byte limit)", note)
         script = os.path.join(self.tmp, "probe.py")  # and the parser itself is stopped there: its write past it fails
@@ -333,12 +346,13 @@ class StderrEnd(unittest.TestCase):
             r.close()
         with open(path, "wb") as f:
             f.truncate(4 * 2 ** 30)
-        child = ("import resource, sys\nresource.setrlimit(resource.RLIMIT_AS, (2 ** 29, 2 ** 29))\n"
-                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
-                 f"with open({path!r}, 'rb') as f:\n    print(len(parser_cmd._end(f, parser_cmd.TAIL_BYTES)))\n")
+        child = bounded(f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                        f"with open({path!r}, 'rb') as f:\n    print(len(parser_cmd._end(f, parser_cmd.TAIL_BYTES)))\n",
+                        2 ** 29)
         import subprocess
         r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=60)
-        self.assertEqual((r.returncode, r.stdout), (0, "8192\n"), r.stderr[-2000:])
+        self.assertEqual((r.returncode, r.stdout.split("\n")[0]), (0, "8192"), r.stderr[-2000:])
+        self.assertLess(int(r.stdout.split("\n")[1]), PEAK, r.stdout)
 
 
     def test_a_read_shorter_than_a_character_drops_what_it_read_and_no_more(self):
@@ -859,13 +873,13 @@ class InstallStep(Fixture):
         self.assertTrue(got and set(got) == {16385}, got[:5])  # each read of it (R1's, R4's): the cap and one byte
         with open(path, "wb") as f:
             f.truncate(4 * 2 ** 30)
-        child = ("import resource, sys\nresource.setrlimit(resource.RLIMIT_AS, (2 ** 29, 2 ** 29))\n"
-                 f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
-                 "print(parser_cmd.record({'installer': 'pip', 'package': 'mini-facts', 'version': '1.0.0'}, "
-                 f"{self.home!r})[1])\n")
+        child = bounded(f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"
+                        "print(parser_cmd.record({'installer': 'pip', 'package': 'mini-facts', 'version': '1.0.0'}, "
+                        f"{self.home!r})[1])\n", 2 ** 29)
         import subprocess
         r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=60)
-        self.assertEqual((r.returncode, r.stdout), (0, "larger than 16384 bytes\n"), r.stderr[-2000:])
+        self.assertEqual((r.returncode, r.stdout.split("\n")[0]), (0, "larger than 16384 bytes"), r.stderr[-2000:])
+        self.assertLess(int(r.stdout.split("\n")[1]), PEAK, r.stdout)
 
     def test_a_record_nested_past_the_cap_is_named_so_on_every_python(self):
         """CI round 2: the record's depth is counted by the engine (parser_cmd.MAX_DEPTH, 32), never left to the
@@ -1057,26 +1071,17 @@ class HostileSinks(Fixture):
     def test_the_note_is_cut_at_1500_characters_in_its_middle(self):
         """round 4 F4: the failed parser's message shows whole at 1500 characters; at 1501 its first 749 and last 750
         stay around the mark (the parser's name and the path's start, and the exit status). Kills a tail cut, a head
-        share of a third, NOTE_MAX=1499."""
+        share of a third, NOTE_MAX=1499. The path is made of control bytes, each written as a 6-character escape: 1500
+        characters of note from 253 bytes of path, under macOS's limits (255 bytes a name, 1024 a path), with both
+        cuts on an escape's edge."""
         self.home("plain")
         head = "parser `mini-facts` on "
         end = ": exited with status 3"
-        for length in (1500, 1501):
+        hidden, shown = "\x01" * 120, "\\u0001" * 120
+        for length, mid in ((1500, "/"), (1501, "/m")):
             with self.subTest(length=length):
-                room = length - len(head) - len(end) - len("tests/") - len(".mini")
-                parts, left = [], room
-                while left > 0:
-                    k = min(200, left)
-                    parts.append(("p" * k) if left - k else ("q" * k))
-                    left -= k
-                    if left == 1:  # a part of one character, and its slash, would overshoot
-                        parts[-1] = parts[-1][:-1]
-                        left = 0
-                name = "tests/" + "/".join(parts) + ".mini"
-                full = head + name + end
-                if len(full) != length:  # one slash too many: take it from the last part
-                    name = "tests/" + "/".join(parts[:-1] + [parts[-1][:length - len(full)]]) + ".mini"
-                    full = head + name + end
+                name = "tests/" + hidden + mid + hidden + "ppp.mini"
+                full = head + "tests/" + shown + mid + shown + "ppp.mini" + end
                 self.assertEqual(len(full), length)
                 self.git("checkout", "-q", "--detach", self.base)
                 adapter = os.path.join(self.tmp, "parser.toml")
@@ -1097,9 +1102,10 @@ class HostileSinks(Fixture):
         self.red_on(self.head_with(self.fresh()), parser_toml("--emit " + shlex.quote(emit)) + MINI_RUN)
 
     def test_a_long_path_keeps_the_parsers_words_at_the_end(self):
-        """the note is cut in its middle: the exit status after a 3000-character path is kept."""
+        """the note is cut in its middle: the exit status after a path of 2400 escaped characters (400 control bytes,
+        under macOS's path limit) is kept."""
         self.home("plain")
-        name = "tests/" + ("d" * 200 + "/") * 15 + "0\n## FORGED @octocat.mini"
+        name = "tests/" + ("\x01" * 200 + "/") * 2 + "0\n## FORGED @octocat.mini"
         note = self.red_on(self.head_with({name: MINI_FRESH}), parser_toml("--exit 3") + MINI_RUN)
         self.assertTrue(note.endswith(": exited with status 3"), note)
 
