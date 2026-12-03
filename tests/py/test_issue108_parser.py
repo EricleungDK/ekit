@@ -28,6 +28,16 @@ from test_comment_inert import HOSTILE, problems
 from test_adapter_run import MINI_FRESH, MINI_RUN, MINI_STUB, MINI_TEST, Fixture
 from test_parser_cli import HOME_VAR, STUB, install_stub, parser_home, parser_toml
 from test_parser_install import toml
+
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
 from test_r0_runtime import HOST, MINIRUN, MINIRUN_FX, SRC, TESTS, Case
 
 R1_R4 = "R1 and R4 cannot name the changed tests"
