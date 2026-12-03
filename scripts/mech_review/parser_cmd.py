@@ -156,7 +156,12 @@ def record(parser, at):
     if raw is None:
         return None, why
     try:
-        got = json.loads(raw.decode("utf-8"))
+        text = raw.decode("utf-8")
+        # the depth is counted here, as for the parser's stdout: json's own limit differs between Pythons (3.13 raises
+        # RecursionError on 16000 `[`, 3.14 reads them all), and the record nests 3 deep
+        if _depth(text) > MAX_DEPTH:
+            raise RecursionError
+        got = json.loads(text)
     except UnicodeDecodeError:
         return None, "not UTF-8"
     except ValueError:  # a number past Python's digit limit too

@@ -857,6 +857,40 @@ class InstallStep(Fixture):
         r = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout), (0, "larger than 16384 bytes\n"), r.stderr[-2000:])
 
+    def test_a_record_nested_past_the_cap_is_named_so_on_every_python(self):
+        """CI round 2: the record's depth is counted by the engine (parser_cmd.MAX_DEPTH, 32), never left to the
+        interpreter's recursion limit (Python 3.13's json raises RecursionError on 16000 `[`, 3.14's reads them all).
+        Depth 32 is JSON, judged by the record's shape; 33 is too deep, closed or not; brackets inside a string, after
+        an escaped quote too, are not counted; an escaped backslash ends no string early."""
+        deep = "not JSON: nested too deep"
+        cases = {
+            "16000 open": ("[" * 16000, deep),
+            "8000 closed (16000 bytes: under the record's size cap)": ("[" * 8000 + "]" * 8000, deep),
+            "32: at the cap": ("[" * 32 + "]" * 32, "not a JSON object"),
+            "33: one past it": ("[" * 33 + "]" * 33, deep),
+            "33 objects": ('{"a": ' * 33 + "1" + "}" * 33, deep),
+            "brackets in a string": ('{"steps": "' + "[" * 40 + '"}', "its steps are not this parser's install steps"),
+            "after an escaped quote": ('{"steps": "\\"' + "[" * 40 + '"}',
+                                       "its steps are not this parser's install steps"),
+            "after an escaped backslash": ('{"steps": "\\\\", "x": ' + "[" * 33 + "]" * 33 + "}", deep),
+        }
+        for name, (text, why) in cases.items():
+            with self.subTest(name):
+                self.plant(text.encode())
+                self.assertTrue(self.note().endswith(self.unreadable(why)), name)
+
+    def test_parser_output_nested_past_the_cap_is_named_so_on_every_python(self):
+        """the same rule for the parser's stdout: 33 levels, closed or not, or 16000, is `nested too deep` on every
+        Python; 32 is JSON, judged by the facts' schema."""
+        for raw, said in ((b"[" * 16000, "printed invalid JSON: nested too deep"),
+                          (b"[" * 16000 + b"]" * 16000, "printed invalid JSON: nested too deep"),
+                          (b"[" * 33 + b"]" * 33, "printed invalid JSON: nested too deep"),
+                          (b"[" * 32 + b"]" * 32, "printed facts the schema refuses: ")):
+            with self.subTest(raw=raw[:40], n=len(raw)):
+                with self.assertRaises(parser_cmd.ParserError) as cm:
+                    parser_cmd.check(raw, "x\n")
+                self.assertTrue(str(cm.exception).startswith(said), str(cm.exception))
+
     def test_a_record_of_the_wrong_kind_or_size_is_named_without_a_hang_or_traceback(self):
         """F1c, F1e: only a regular file is read, no link followed and no FIFO opened, at most 16384 bytes."""
         import threading
