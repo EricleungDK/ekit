@@ -1052,6 +1052,18 @@ jobs:
           path: mech-review-mutants.json
           if-no-files-found: ignore
           overwrite: true
+      - name: a saved baseline fail fails this shard
+        # #155: a shard whose clean run failed (R3's `baseline tests fail at head` entry) ends non-zero, after its
+        # result is saved and uploaded above, so "Re-run failed jobs" re-runs this shard (and the report) instead of
+        # re-merging the same saved result. Last step: the R0 cache saves above still run.
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ matrix.count }}
+        run: |
+          if [ -s mech-review-mutants.json ] && jq -e '[.entries[]? | select(.check == "R3" and ((.problem // "") | startswith("baseline tests fail at head: mutants not run")))] | length > 0' mech-review-mutants.json >/dev/null; then
+            echo "::error::R3 shard $SHARD/$SHARD_COUNT: baseline tests fail at head (its entry is in the job log above and in the report); this job fails so \"Re-run failed jobs\" re-runs it"
+            exit 1
+          fi
 
   report:
     name: mech-review report
