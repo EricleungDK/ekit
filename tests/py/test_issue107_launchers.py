@@ -193,6 +193,33 @@ class ToolAllowlistAtRun(Case):
                 self.assertEqual(e["problem"], f"the mutation tool `{prog}` ({os.path.realpath(prog)}) is not one the "
                                                f"engine lists ({LISTED}): mutants not run")
 
+    def test_the_refusal_is_the_r3_check_and_one_whole_entry(self):
+        """the check's status and note, and every field of the one entry, for an unlisted --mutants-cmd and for a
+        listed name on PATH linking to another program; its id is finalize's for the key `tool-unlisted`, stable and
+        apart from the launcher refusal's"""
+        self.pr()
+        rsync = self.program("rsync")
+        self.on_path("stryker", self.program("evil-runner"))
+        for extra, word, real in ((("--mutants-cmd", rsync), rsync, rsync),
+                                  ((), "stryker", os.path.join(self.tmp, "opt", "evil-runner"))):
+            with self.subTest(word):
+                r, env = self.cli("mutants", self.adapter(tool_toml("stryker")), *extra)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                problem = (f"the mutation tool `{word}` ({os.path.realpath(real)}) is not one the engine lists "
+                           f"({LISTED}): mutants not run")
+                self.assertEqual(env["checks"]["R3"], {"status": "fail", "note": problem})
+                self.assertEqual(env["entries"], [{
+                    "id": "R3-0490ae77", "check": "R3", "class": "needs-human", "severity": "fail", "file": "",
+                    "line": 0, "problem": problem,
+                    "hint": "run a listed tool (installed with setup-command, or passed as mutants-cmd), found by its "
+                            "own name and not through a link to another program; to add a tool, open an ekit issue "
+                            "naming it and its report format (the engine's list: adapter_file.TOOLS)",
+                    "forbidden": "running a mutation tool the engine does not list"}])
+                self.assertEqual(self.calls(), "", "an unlisted program ran")
+        self.on_path("stryker", self.program("setsid"))  # the launcher refusal's entry has an id of its own
+        r, env = self.cli("mutants", self.adapter(tool_toml("stryker")))
+        self.assertEqual([(e["id"], e["check"]) for e in env["entries"]], [("R3-f9bf229c", "R3")])
+
     def test_a_listed_name_that_links_to_another_program_is_not_run(self):
         self.pr()
         self.on_path("stryker", self.program("evil-runner"))
