@@ -251,7 +251,8 @@ def _piece(c, backslash=True):
     if c in ESCAPES and (backslash or c != "\\"):
         return ESCAPES[c]
     if unicodedata.category(c) in HIDDEN or (c != " " and unicodedata.category(c) == "Zs") or _IGNORABLE_RE.match(c):
-        return f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}"
+        digits = f"{ord(c):x}"  # 4 hex digits fit \\u, more take \\U: a width, so no code point boundary to get wrong
+        return "\\u" + digits.zfill(4) if len(digits) <= 4 else "\\U" + digits.zfill(8)
     return c
 
 

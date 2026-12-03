@@ -10,6 +10,7 @@ the root reads a runner's listing with Windows paths as the repo's paths.
 Through cli.main in this process, on the fixture repos of test_parser_cli (R2), test_adapter_run (R1 and R4) and
 test_r0_runtime (R0), the parser being the stub tests/fixtures/parser/mini_facts.py, installed where the core looks
 for it ($EKIT_PARSER_HOME) or by the real install step."""
+import errno
 import json
 import os
 import shlex
@@ -777,6 +778,71 @@ class InstallStep(Fixture):
                 note = note_for("cannot run: x", "")
                 self.assertIn(f"`{argv[:299]}…`" if cut else f"`{argv}`", note)
                 shutil.rmtree(os.path.join(self.tmp, "w"))
+
+    def test_the_record_read_failing_in_the_os_is_named_by_its_reason(self):
+        """the record's lstat, open and read failing as an OS makes them: its dir replaced by a file (lstat:
+        ENOTDIR), a link put in its place after lstat looked (open, no link followed: ELOOP), open and read raising
+        (ENOTDIR, an error with no reason, EIO), and reads of 4096 bytes at most. The note names the reason, the link
+        or the size. Kills `and` for `or` in each reason, every mutant of open's ELOOP branch, `size < RECORD_MAX`."""
+        _, steps = self.steps()
+        good = {"steps": steps, "failed": {"step": 2, "argv": steps[1], "status": 1, "output": ""}}
+        path = self.plant(good)
+        real_open, real_read, real_lstat = os.open, os.read, os.lstat
+
+        def opening(swap=None, error=None):
+            def fake(p, flags, *rest, **kw):
+                if p == path:
+                    if error:
+                        raise error
+                    swap()
+                return real_open(p, flags, *rest, **kw)
+            return mock.patch.object(os, "open", fake)
+
+        def link_wins():  # the race: lstat saw a regular file, a link to a good record is there by open
+            os.replace(path, path + ".good")
+            os.symlink(path + ".good", path)
+
+        def reading(cap=None, error=None):
+            ino = real_lstat(path).st_ino
+
+            def fake(fd, n):
+                if os.fstat(fd).st_ino == ino:
+                    if error:
+                        raise error
+                    n = min(n, cap)
+                return real_read(fd, n)
+            return mock.patch.object(os, "read", fake)
+
+        cases = {
+            "a link in its place by open": (lambda: opening(swap=link_wins), "a link, not a regular file"),
+            "open: not a directory": (lambda: opening(error=OSError(errno.ENOTDIR, "Not a directory")),
+                                      "Not a directory"),
+            "open: an error with no reason": (lambda: opening(error=OSError(errno.EIO)), "5"),
+            "read: an I/O error": (lambda: reading(error=OSError(errno.EIO, "Input/output error")),
+                                   "Input/output error"),
+        }
+        for name, (patch, why) in cases.items():
+            with self.subTest(name):
+                for left in (path, path + ".good"):
+                    if os.path.lexists(left):
+                        os.unlink(left)
+                self.plant(good)
+                with patch():
+                    note = self.note()
+                self.assertTrue(note.endswith(self.unreadable(why)), note)
+        with self.subTest("reads of 4096 bytes at most: 16385 bytes are one too many"):
+            with open(path, "w") as f:
+                f.write(" " * 16385)
+            with reading(cap=4096):
+                self.assertTrue(self.note().endswith(self.unreadable("larger than 16384 bytes")))
+        with self.subTest("lstat: its dir replaced by a file"):
+            os.unlink(path)
+            parent = os.path.dirname(path)
+            shutil.rmtree(parent)
+            with open(parent, "w") as f:
+                f.write("x")
+            note = self.note()
+            self.assertTrue(note.endswith(self.unreadable("Not a directory")), note)
 
     def test_a_record_of_16384_bytes_is_read_and_one_byte_more_is_not(self):
         """round 4 F5: RECORD_MAX is the largest record read. Kills `size >= RECORD_MAX`."""
