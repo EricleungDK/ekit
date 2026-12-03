@@ -258,6 +258,19 @@ class ToolAllowlistAtRun(Case):
             r, env = self.cli("mutants", path, "--mutants-cmd", prog)
         self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
 
+    def test_a_windows_named_link_to_the_tool_is_its_name_only_on_a_windows_host(self):
+        """`mvn.bat` linking to a real `mvn`: on POSIX the name the command gives is another program than `mvn`, so it
+        is refused although the file it leads to is the tool's; on a Windows host the suffix names `mvn` and it runs"""
+        self.pr()
+        link = self.program("maven/bin/mvn.bat", link_to=self.program("maven/real/mvn"))
+        e = self.refused("--mutants-cmd", link, command="mvn")
+        self.assertEqual(e["problem"], f"the mutation tool `{link}` ({os.path.realpath(link)}) is not one the engine "
+                                       f"lists ({LISTED}): mutants not run")
+        with mock.patch.object(programs, "WINDOWS_HOST", True):
+            r, env = self.cli("mutants", self.adapter(tool_toml("mvn")), "--mutants-cmd", link)
+        self.assertEqual([e["problem"] for e in env["entries"] if e["class"] == "needs-human"], [])
+        self.assertNotEqual(self.calls(), "", "the listed tool did not run on a Windows host")
+
     def test_the_r3_fingerprint_does_not_probe_an_unlisted_tool(self):
         """R0's version probe runs `<tool> --version`: an unlisted --mutants-cmd is named there, never run (ts.toml)"""
         self.pr(base={"package.json": '{"devDependencies": {"vitest": "1.0.0"}}\n'}, head={"a.ts": "\n"})
