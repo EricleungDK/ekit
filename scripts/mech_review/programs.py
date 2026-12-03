@@ -36,12 +36,12 @@ def launcher(word):
     """True when a program word (a bare name or a path, any case, `.exe` `.cmd` `.bat` `.com` or not) is one of
     INTERPRETERS (#27's list, the shells in it) or LAUNCHERS (#107): a program that runs the code or the program it is
     given, never a tool's program."""
-    n = name(word)
+    n = name(word, True)
     return bool(INTERPRETERS.fullmatch(n) or LAUNCHERS.fullmatch(n))
 
 
-def name(word, windows=True):
+def name(word, windows):
     """a program word's name as the rules compare it: its last path part, lower case, without `.exe` `.cmd` `.bat`
-    `.com` (windows) or as it is."""
+    `.com` (windows) or as it is. Every caller says which: there is no default."""
     last = re.split(r"[\\/]", word)[-1].lower()
     return re.sub(r"\.(?:exe|cmd|bat|com)$", "", last) if windows else last

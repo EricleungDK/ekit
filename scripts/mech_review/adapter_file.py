@@ -428,7 +428,7 @@ def _program(word, field):
     if launcher(word):
         _err(field, f"`{word}` is an interpreter, shell or launcher: it runs what it is given, which can be a file the PR "
                     "under review changes; install the tool as a program on PATH (setup-command) or pass mutants-cmd")
-    if tool(word) is None:
+    if tool(word, True) is None:  # at load the file is read on any OS: Windows' suffixes name the tool
         _err(field, unlisted(word))
     return word
 
@@ -443,9 +443,10 @@ TOOLS = {"stryker": ("stryker", r"stryker(?:\.js)?"), "dotnet-stryker": ("dotnet
          "gradle": ("gradle", "gradle")}
 
 
-def tool(word, windows=True):
+def tool(word, windows):
     """the TOOLS entry a program word (a bare name or a path) names, else None. windows: Windows' `.exe` `.cmd` `.bat`
-    `.com` name the same tool (at load, where the file is read on any OS for a run on its target's)."""
+    `.com` name the same tool (True at load, where the file is read on any OS for a run on its target's; at run, the
+    host's own rule, programs.WINDOWS_HOST). Every caller says which: there is no default."""
     return next((t for t, (names, _) in TOOLS.items() if re.fullmatch(names, _name(word, windows))), None)
 
 
