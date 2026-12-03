@@ -219,6 +219,13 @@ class ParserStderr(ParserRun):
         self.assertIn(": exited with status 7 ", self.probe(16777218, lift))
         self.assertIn(": exited with status 3 ", self.probe(16777217))
 
+    def test_a_status_of_0_or_more_is_an_exit_never_a_signal(self):
+        """round 5 K4, by the status alone: 0 and up are exit statuses (0 too: never `signal 0`), below 0 a signal."""
+        for rc, said in ((0, "exited with status 0"), (1, "exited with status 1"), (255, "exited with status 255"),
+                         (-int(signal.SIGTERM), f"killed by signal {int(signal.SIGTERM)} (SIGTERM)")):
+            with self.subTest(rc=rc):
+                self.assertEqual(parser_cmd._how_it_ended(rc), said)
+
     def test_a_parser_killed_by_a_signal_is_named_so(self):
         """round 5 K4: a parser a signal stopped reads `killed by signal N (NAME)`, never a bare negative status; one
         stopped by SIGXFSZ (a file of its own, here a cache in its home, past the write limit) also says so."""
@@ -324,6 +331,16 @@ class StderrEnd(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (0, "8192\n"), r.stderr[-2000:])
 
 
+    def test_a_read_shorter_than_a_character_drops_what_it_read_and_no_more(self):
+        """K3 at its edge: an end of n bytes (n below 3) that is all continuation bytes drops those n and reads no byte
+        past them: an empty text, never an IndexError. Kills a drop loop that may run to len(data)."""
+        path = os.path.join(self.tmp, "stderr")
+        with open(path, "wb") as f:
+            f.write(b"\x80" * 3)
+        for n in (1, 2):
+            with self.subTest(n=n), open(path, "rb") as f:
+                self.assertEqual(parser_cmd._end(f, n), "")
+
     def test_the_end_of_stderr_starts_at_a_whole_character(self):
         """K3: files of 0, 1, 8191 and 8192 bytes are read whole; past 8192 bytes the read starts 8192 bytes from the
         end and drops the 1 to 3 bytes of a character the seek landed inside, never a character's first byte; a run of
@@ -332,6 +349,9 @@ class StderrEnd(unittest.TestCase):
         for size in (0, 1, 8191, 8192):
             with self.subTest(size=size):
                 self.assertEqual(self.end_of(b"z" * size)[0], "z" * size)
+        for size in (1, 8191, 8192):  # read whole: a continuation byte at its start is shown, never dropped
+            with self.subTest(size=size, start="continuation byte"):
+                self.assertEqual(self.end_of(b"\x80" + b"z" * (size - 1))[0], "\ufffd" + "z" * (size - 1))
         for size in (8193, 20000):
             seek = size - 8192
             for char in ("\u00e9", "\u20ac", "\U0001f600"):  # 2, 3 and 4 bytes
@@ -718,6 +738,7 @@ class InstallStep(Fixture):
         self.assertIn(f"(cannot run: `{'s' * 199}…`)", note)
         self.assertTrue(note.endswith(f": `…{'o' * 399}`"), note)
         self.assertIn("(cannot run: `` x` ``)", note_for("cannot run: x`", ""))
+        self.assertIn("(cannot run: `` `x ``)", note_for("cannot run: `x", ""))  # and one that starts with one
         tail = len("/pip/mini-facts/1.0.0/bin/python -m pip install mini-facts==1.0.0")
         for width, cut in ((300, False), (301, True)):
             with self.subTest(argv=width):
