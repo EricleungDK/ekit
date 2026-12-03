@@ -350,10 +350,13 @@ class StderrEnd(unittest.TestCase):
 
 def wheel(at):
     """a wheel of `mini-facts` 1.0.0 in the dir at, written by hand (no build tool, no network): its console script
-    `mini-facts` runs the stub parser. pip makes the script as each OS needs it (bin/mini-facts; Scripts\\mini-facts.exe)."""
+    `mini-facts` runs the stub parser. pip makes the script as each OS needs it (bin/mini-facts; Scripts\\mini-facts.exe).
+    The stub runs on this test's python, as test_parser_cli's installed-style program runs it, never on the python of
+    the venv the install step makes: the stub imports the engine from the checkout, and the engine may need what only
+    this python has (mutmut's copy of the checkout imports mutmut in every mutated module)."""
     files = {
-        "mini_facts_pkg/__init__.py": f"import runpy, sys\n\n\ndef main():\n    sys.argv = [{STUB!r}] + sys.argv[1:]\n"
-                                      f"    runpy.run_path({STUB!r}, run_name='__main__')\n",
+        "mini_facts_pkg/__init__.py": f"import subprocess, sys\n\n\ndef main():\n"
+                                      f"    sys.exit(subprocess.call([{sys.executable!r}, '-I', {STUB!r}] + sys.argv[1:]))\n",
         "mini_facts-1.0.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: mini-facts\nVersion: 1.0.0\n",
         "mini_facts-1.0.0.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: ekit-tests\nRoot-Is-Purelib: true\n"
                                             "Tag: py3-none-any\n",
