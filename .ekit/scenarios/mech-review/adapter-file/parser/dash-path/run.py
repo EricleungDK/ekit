@@ -1,8 +1,10 @@
+import importlib.util
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.environ["EKIT_PARENT_DIR"], "fixtures"))
-import common as c  # noqa: E402
+_spec = importlib.util.spec_from_file_location("common", os.path.join(os.environ["EKIT_PARENT_DIR"], "fixtures", "common.py"))
+c = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(c)
 
 c.build_wheel()
 B0 = c.mk_repo()
