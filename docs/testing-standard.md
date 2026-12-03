@@ -77,6 +77,8 @@ Status, one item per check, stack or feature, one line each and a blank line bet
 - Python R3 clean-run retry (#155): a `mutmut run` whose clean run fails (stats run or clean test run) is run once more when the budget left holds what the failed run took (else the note says no retry); a retry that passes tests the mutants and the note names the step and the flaky test (the tests pytest recorded as failed in that run: its last-failed cache, removed before each run); a fail's entry names the shard and the failing tests, and a shard's hint says how to re-run it (its result is saved; ekit's workflow fails that shard's job, so "Re-run failed jobs" retests it; else re-run all jobs).
 - Partial ci-local runs (#156): `ci-local.py --step ...` on a base...HEAD that changes a file under `scripts/` ends with a `not run here for this base: <left-out steps>` line (also when git cannot read the diff); none when every step runs or nothing under `scripts/` changed; the exit code is unchanged.
 
+- Inert PR comment (#158): every field the mech-review comment prints (notes, entry fields, waiver lines, stack names and rows, the headline, the head, a crash reason) is cut first, then shown as written when it is plain text outside its own code spans (no autolink, issue reference or emoji shortcode, but for the exceptions the CI doc names), else as one code span; invisible and default-ignorable characters are shown as escapes; see [CI doc](mech-review-ci.md#result).
+
 ## Contents
 
 1. [Good test](#1-good-test)
