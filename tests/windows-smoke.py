@@ -491,10 +491,14 @@ def r0_runtime_on_windows(tmp):
         f.write(ast.literal_eval(consts["STUB"]))
     fixtures = os.path.join(ROOT, "tests", "fixtures", "adapters")
     with open(os.path.join(fixtures, "minirun.toml"), encoding="utf-8") as f:
-        adapter = os.path.join(tmp, "minirun.toml")
-        with open(adapter, "w") as out:
-            out.write(f.read().replace('extensions = [".mini"]\n',
-                                       f'extensions = [".mini"]\ntarget-os = "{TARGET_OS}"\n', 1))
+        text = f.read()
+    # without its [mutation.tool] (the file's last table): `red` runs no R3, and the fixture's tool `mut` is not on the
+    # engine's list (#107), which only tests/py/_kit.fixture_tools widens, in a test process; this engine is a subprocess
+    cut = text.index("\n[mutation.tool]\n")
+    adapter = os.path.join(tmp, "minirun.toml")
+    with open(adapter, "w") as out:
+        out.write(text[:cut + 1].replace('extensions = [".mini"]\n',
+                                         f'extensions = [".mini"]\ntarget-os = "{TARGET_OS}"\n', 1))
     repo = os.path.join(tmp, "r0-repo")
     base, = git_repo(repo, {"sub/mini.json": "{}\n", "sub/src/calc.mini": ast.literal_eval(consts["SRC"]),
                             "sub/tests/calc.mini": ast.literal_eval(consts["TESTS"])})
