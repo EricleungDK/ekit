@@ -12,6 +12,17 @@ import unittest
 import _kit
 from test_stack_plan import Repo
 
+_TOOLS = _kit.fixture_tools()  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 PLAN = ".ekit/stack-plan.toml"
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "adapters")
 AD, RUN = ".ekit/adapters/mini.toml", ".ekit/adapters/minirun.toml"

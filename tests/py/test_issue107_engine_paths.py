@@ -13,6 +13,17 @@ from scripts.mech_review.gitio import Review, merge_base
 from test_adapter_mutation_cli import ELEMENTS, Case, adapter_text
 from test_adapter_run import MINI_RUN
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 ELEMENTS_REPORT = 'report = "out/report.json"'
 
 

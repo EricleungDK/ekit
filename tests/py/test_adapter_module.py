@@ -15,6 +15,17 @@ from scripts.mech_review.adapter_file import AdapterFileError, parse
 from test_adapter_mutation_cli import Case, adapter_text
 from test_adapter_mutation_file import BASE, TOOL
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 PIT = dict(TOOL, args=["-DtargetClasses={mutate}"], mutate="{module},{module}$*", module_roots=["src/main/java"])
 
 

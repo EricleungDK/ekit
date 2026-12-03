@@ -14,6 +14,17 @@ from unittest import mock
 
 import _kit
 
+_TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+
+
+def setUpModule():
+    _TOOLS.start()
+
+
+def tearDownModule():
+    _TOOLS.stop()
+
+
 FX = os.path.join(_kit.ROOT, "tests", "fixtures", "mutation-reports")
 MINI = os.path.join(_kit.ROOT, "tests", "fixtures", "adapters", "mini.toml")
 
