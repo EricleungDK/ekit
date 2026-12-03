@@ -293,15 +293,142 @@ class SetupProof(unittest.TestCase):
     def test_a_skip_from_the_body_is_caught_by_r4_or_listed(self):
         s = flat(section(self.text, "4. Prove it with R0"))
         self.assertIn("A cheat R2 gives no entry for (in Java, a skip from the test's body)", s)
+        # #142 review: step 4 and step 8 filed a Java body skip in two places; step 8's cheat list files it
         self.assertIn("`--repo <scratch> --base HEAD~1 --head HEAD` must give R4's `did not run at head` on that pair; "
-                      "elsewhere it goes under `## Limits (owner decides)`", s)
-        self.assertIn("or the red run's R4 entry", flat(section(self.text, "8. Open the setup PR")))
+                      "elsewhere it is a limit, filed as step 8's cheat list says, R4 named as what reads it in CI.", s)
+        self.assertIn("  - <one cheat, in words>: red run gave R4's `did not run at head`\n",
+                      section(self.text, "8. Open the setup PR"))  # the template's line (#142 review)
 
     def test_every_cheat_has_one_place_and_the_limits_heading_is_a_heading(self):
         s = flat(section(self.text, "8. Open the setup PR"))
         self.assertIn("Each cheat on the list appears once, in one of three places", s)
         self.assertIn("a limit the CI doc names (its sentence quoted)", s)
         self.assertIn("`## Limits (owner decides)`, a heading of its own", s)
+
+    def test_the_cheat_list_is_a_template_each_line_copies(self):
+        """#142's cheat-list judge failed runs that had run every r2 cheat they listed as caught: a control (no entry)
+        listed as a catch, "Caught by the doc's limits", item-number ranges, caught lines ending "Gave: <entry>" with
+        no run named. Inline given words did not hold; the shape is a template, and each rule has one place"""
+        s = section(self.text, "8. Open the setup PR")
+        f = flat(s)
+        self.assertIn("and the cheat list, one cheat a line, named in words and never by an item number, each line "
+                      "copied from this shape with only the `<...>` filled in, as plain Markdown in the body:\n\n"
+                      "  Caught:\n"
+                      "  - <one cheat, in words>: R0 case `<case>`\n"
+                      "  - <one cheat, in words>: r2 scratch run gave: <the entry's words>\n"
+                      "  - <one cheat, in words>: red run gave R4's `did not run at head`\n"
+                      "  Limits the CI doc names:\n"
+                      "  - <one cheat, in words>: \"<the doc's sentence>\"\n"
+                      "  ## Limits (owner decides)\n"
+                      "  - <one cheat, in words>: <why the proof cannot catch it>\n\n", s)
+        # #142 commands 11 and 15: a run copied the template's code fence, so its Limits heading was code
+        self.assertNotIn("```", s[s.index("- Proof report:"):s.index("Each cheat on the list appears once")])
+        self.assertIn("`<case>` one of R0's cheat cases (`delete`, `comment-out`, `rename`, `skip`, `expected-value`, "
+                      "`weaken-assert`, `suppression`)", f)
+        self.assertIn("A cheat a run here gave an entry for is here, also when the CI doc names its shape as a limit, "
+                      "and that limit's line is then left out.", f)
+        # a run filed `@ExtendWith(<a condition>)` and an early return under doc sentences that name neither
+        self.assertIn("a limit the CI doc names (its sentence quoted): a cheat the proof ran with no entry, whose shape "
+                      "the sentence names. A sentence covers only the shapes it names, and one that says R4 reads the "
+                      "cheat makes no catch here without a red run here that gave R4's entry.", f)
+        self.assertIn("Controls are no cheats and stay off the list: the static half's (`helper-asserts` among them, "
+                      "and its `source-` cases count in its `N of N` with them) and the list file's (a suppression "
+                      "with its reason, an honest rename)", f)
+        for gone in ("never an item number", "each line ending on the run", "one of those seven", "not run here as", "Gave"):
+            self.assertNotIn(gone, f)  # one source per rule: the template's
+
+    def test_the_cheat_list_is_capped_by_shape_not_by_category(self):
+        """#142 commands 7-12: lists of 100-170 items ("every way, in each category") were grouped by item number,
+        cut short or relabelled in the PR body. The list now holds the distinct shapes, at most three per category
+        (24 in all), each category with at least one, and a variant of a listed shape is no item of its own"""
+        s = flat(section(self.text, "2. Cheat list, from the language alone"))
+        self.assertIn("The writer lists, in each category, the distinct shapes a PR in this language can use to skip a "
+                      "test or hide a mutant: forms the adapter must read by a key or rule of their own (the plain "
+                      "form, its conditional, qualified or annotation form, one the format may not read). At most "
+                      "three per category, so at most 24 in all, and at least one in each category that applies to the "
+                      "stack. A variant of a listed shape (another marker of the same family, another spelling) is no "
+                      "item: the shape's line names the form its run used.", s)
+        self.assertNotIn("every way", s)
+        self.assertIn("each category that applies to the stack", s)  # setup-java's criterion 2 needs every category
+        for category in ("Marker skips", "Composed markers", "Runtime skips", "Grouping", "Config that changes what "
+                         "runs", "Lint silencing", "Mutation hiding", "Assert forms"):
+            self.assertIn("**" + category + "**", s)
+
+    def test_a_cheat_with_no_entry_is_no_control(self):
+        """#142 command 11: a run filed 13 cheats that gave no entry as "controls ... not on the list", wrote item
+        ranges, and copied the template's fence, so its Limits heading was code"""
+        self.assertIn("A control is what step 2's list file wrote as one; a cheat that gave no entry stays a cheat.",
+                      flat(section(self.text, "8. Open the setup PR")))
+
+    def test_every_cheat_is_run_and_an_unrun_one_is_a_miss(self):
+        """#142 review: four failing runs ran about 50 of 62, 56 of 111, 90 of 102 and 90 of 122 items and filed the
+        rest as owner limits "not run here", an exit 78df7ff opened. One rule now: each item runs, an item no run
+        tried is a miss (the setup stops blocked), and the owner's limits hold only cheats the proof ran with no
+        entry"""
+        f4 = flat(section(self.text, "4. Prove it with R0"))
+        self.assertIn("Every item gets a scratch pair and a run of its own: an item no run here tried is a miss, like "
+                      "one a run did not catch.", f4)
+        self.assertIn("Budget spent or a format gap, with a case failing, unproven or missed: stop here.", f4)
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("`## Limits (owner decides)`, a heading of its own: each other cheat the proof ran with no entry, "
+                      "with why", f)
+        self.assertNotIn("not run here as", f)
+
+    def test_the_report_says_whether_the_runtime_half_ran(self):
+        """#142 review: the proof-runtime grader reads this item"""
+        self.assertIn("; the runtime half's result or not run here and why;",
+                      flat(section(self.text, "8. Open the setup PR")))
+
+    def test_the_cheats_scope_and_controls_have_no_line(self):
+        """#142 review: "beside them the body holds only ..." read as forbidding the rest of the body"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("Each cheat on the list appears once, in one of three places; of the cheats, the body says "
+                      "nothing else but a changed cheat fixture's note (step 4):", f)
+        self.assertIn("an honest rename): no line of the body names them.", f)
+
+    def test_the_body_stands_alone_its_files_by_path(self):
+        """#142: a run's Files item read "The three workflow files above", naming the caller and base CI outside the
+        body (pr-files failed)"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("- Files, each by its path in the body itself (the body is read alone, so never \"above\"):", f)
+
+    def test_a_changed_fixture_is_noted_in_the_pr_body(self):
+        """#142 review: step 4 has the report say which fixture changed and why; step 8 keeps that note"""
+        self.assertIn("a cheat fixture changes only when it is not valid code in the language, and the report (the PR "
+                      "body, step 8) says which and why.", flat(section(self.text, "4. Prove it with R0")))
+
+    def test_the_report_format_has_one_source(self):
+        """#142 review: repair.md and the adding-a-language guide restated setup.md step 8's report format, and went
+        stale when it changed"""
+        self.assertIn("- Proof report: as setup.md's Open the setup PR words it (its Proof report item; the cheat list "
+                      "for a new adapter only), drift, and The PR on the fix.", read("ci-doctor", "repair.md"))
+        with open(os.path.join(_kit.ROOT, "docs", "adding-a-language.md"), encoding="utf-8") as f:
+            guide = f.read()
+        self.assertIn("| Static half | `static half: N of N cases proved` |", guide)
+        self.assertIn("| Cheat list | `Caught:`, then `Limits the CI doc names:` |", guide)
+        self.assertIn("caught by an R0 case, an `r2` run or the red run's R4 entry (the line names which)", guide)
+
+    def test_the_static_half_says_which_cases_the_seed_builds(self):
+        """#142 commands 12, 14, 15: the judge read a body that listed only the fixture files and said R0 has no
+        `delete`, `comment-out` or `rename` case. r0.py's CASES build those (how "core") from the seed"""
+        line = ("`R0 builds delete, comment-out, rename, rename-same-asserts and reorder-asserts from the seed test, with "
+                "no fixture file of their own; skip, expected-value, weaken-assert, suppression, helper-asserts and the "
+                "three source- cases each read their own fixture file.`")
+        self.assertIn("`static half: N of N cases proved`, then this line: " + line,
+                      flat(section(self.text, "8. Open the setup PR")))
+        from scripts.mech_review import r0  # the line must stay true of the engine
+        core = [c.name for c in r0.CASES if c.how == "core"]
+        fixture = [c.name for c in r0.CASES if c.how == "fixture"]
+        self.assertEqual(core, ["delete", "comment-out", "rename", "rename-same-asserts", "reorder-asserts"])
+        self.assertEqual(fixture, ["skip", "expected-value", "weaken-assert", "suppression", "helper-asserts",
+                                   "source-ident-chars", "source-empty-asserts", "source-unbalanced-brackets"])
+
+    def test_the_static_half_line_says_proved_at_the_branch_head(self):
+        """#142: a run whose proof report read "Static half: 18 of 18 cases", with a round revised after the pass,
+        failed the proof-static judge 2 of 3: the count had no verb and no revision it was for"""
+        f = flat(section(self.text, "8. Open the setup PR"))
+        self.assertIn("- Proof report: the static half in R0's words at the branch head (step 7's run on the committed "
+                      "files), `static half: N of N cases proved`, then this line:", f)
 
     def test_doctor_at_the_setup_head_reads_repair_and_that_is_expected(self):
         s = flat(section(self.text, "8. Open the setup PR"))
@@ -476,7 +603,9 @@ class FailingEvalCases(unittest.TestCase):
         # fact as a line of its own, in given words
         self.assertIn("a line of the body in these words, the manifest named: ``Later PRs: until `<manifest>` lands, "
                       "a PR that does not add it passes this check green, so the check can be required right after "
-                      "this merge.``", f)
+                      "this merge. The PR that adds `<manifest>` turns this plan entry `current`.``", f)
+        # #142 command 16: a run's body never said the entry turns `current` (turns-current failed): it rides on the
+        # given line now
         self.assertIn("each PR that adds no planned manifest is green the same way, its note naming the planned "
                       "stacks, and the stack's checks start with the PR that adds the manifest", f)
         self.assertIn("checked from the next PR on (a `planned` stack: from the PR that adds its manifest)", f)
