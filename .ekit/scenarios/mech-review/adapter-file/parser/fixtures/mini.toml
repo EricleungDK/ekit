@@ -1,0 +1,23 @@
+format = 1
+name = "mini"
+extensions = [".mini"]
+
+[parser]
+command = "mini-facts --lang=mini"
+installer = "pip"
+package = "mini-facts"
+version = "1.0"
+
+[commands]
+install = ""
+build = ""
+lint = ""
+test = "python3 minirun.py"
+
+[run]
+test = ["{path}", "{name}"]
+
+[run.outcome]
+passed = '(\d+) passed\b'
+failed = '(\d+) failed\b'
+no_test = 'no test named'

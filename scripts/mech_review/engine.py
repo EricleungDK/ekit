@@ -209,7 +209,9 @@ def _run(repo, base_ref, head_ref, stack, test_globs, protected_globs, which, ag
         raw += more
     if "R4" in want:
         checks["R4"], more = red.r4(rv, cmd, run_test)
-        raw += more
+        # a failed parser (#108): one CI entry for R1 and R4, the first (R1's); R4's note says its own failure (F6)
+        ran = any(e.get("_key") == red.PARSER_RUN for e in raw)
+        raw += [e for e in more if not (ran and e.get("_key") == red.PARSER_RUN)]
     if which == "all":
         checks["R3"] = {"status": "skipped", "note": "not run by all: R3 runs only in the mutants subcommand (CI job mutants)"}
     r3 = []

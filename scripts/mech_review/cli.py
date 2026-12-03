@@ -10,7 +10,7 @@ import signal
 import sys
 import tempfile
 
-from . import (adapter_file, detect, doctor, dormant, engine, gitio, merge, mutation_tool, parser_cmd, parser_install, r0, r0_runtime, red,
+from . import (adapter_file, detect, doctor, dormant, engine, gitio, merge, mutation_tool, parser_install, r0, r0_runtime, red,
                report, resolve, stack_plan, sweep)
 from .stack import ADAPTERS
 
@@ -129,10 +129,13 @@ sweep (`sweep --paths G [--repo .] [--head H] [--test-paths G] [--record-in F] [
   the mutants no run has tested yet, riskiest first; prints {status, note, head, verdicts, unconfirmed, issues, by_risk,
   record, summary}. Exit 0 a result, 1 nothing tested (n/a or fail), 2 usage or git (`sweep --help`).
 
-parser-install (`parser-install --base B --stack S [--repo .] [--project-dir D] [--home DIR]`): the workflow's install
-  step for a parser-backed adapter file (#27): the install argvs of the [parser] the base's adapter file for the stack
-  declares (the file r2 reads; never the head's), as JSON {stack, adapter, steps, program}; steps [] for a built-in or a
-  file without [parser]. Git only, runs nothing. Exit 0, 2 usage, git error or a base adapter file that does not read.
+parser-install (`parser-install --base B --stack S [--repo .] [--project-dir D] [--home DIR] [--run]`): the workflow's
+  install step for a parser-backed adapter file (#27): the install argvs of the [parser] the base's adapter file for the
+  stack declares (the file r2 reads; never the head's), as JSON {stack, adapter, steps, program}; steps [] for a
+  built-in or a file without [parser]. Git only, runs nothing. Exit 0, 2 usage, git error or a base adapter file that
+  does not read. --run (#108) also runs the steps (argv, no shell) and records how they went beside the prefix, so a
+  failed step is named where the parser is reported missing; adds `failed` (null or {step, argv, status, output});
+  exit 1 when a step failed or left no program.
 
 envelope: ekit (plugin version), base, head (full SHAs), checks, entries, summary.
 
@@ -558,8 +561,6 @@ def _not_built(args, adapter):
     except (gitio.Die, r0.FixtureError) as e:
         print(f"mech-review: {e}", file=sys.stderr)
         return 2
-    except parser_cmd.ParserError as e:
-        return _parser_failed(e)
     for c in () if runs else RUN_SIDE[args.check]:
         checks[c] = {"status": "n/a", "note": f"stack `{args.stack}` is the repo's adapter file, which has no [run] "
                                               f"table: {c} runs through [run] (#18)"}
@@ -568,12 +569,6 @@ def _not_built(args, adapter):
         env["notes"] = adapter.notes()
     print(json.dumps(env, indent=2) if args.format == "json" else render_text(env))
     return 1 if any(e["severity"] == "fail" for e in entries) else 0
-
-
-def _parser_failed(err):
-    """a parser-backed adapter's parser failed in R1 or R4 (#27): exit 2, so the red-first step goes red, naming it."""
-    print(f"mech-review: the adapter's parser failed: {err}", file=sys.stderr)
-    return 2
 
 
 def _resolve(argv):
@@ -911,8 +906,6 @@ def main(argv):
     except (gitio.Die, r0.FixtureError) as e:
         print(f"mech-review: {e}", file=sys.stderr)
         return 2
-    except parser_cmd.ParserError as e:  # red, all: R1 and R4 name the changed tests from the parser's facts
-        return _parser_failed(e)
     if adapter is not None and args.check in ("red", "all"):  # #18: a command the file declares as none is named;
         env["notes"] = adapter.notes()  # r2 and R3 through a file print what the built-in prints
     if args.format == "json":

@@ -30,7 +30,8 @@ jobs:
 
   hooks-macos:
     # The hooks, the scenario runner and the cloud installer run on users' machines. macOS is where they differ:
-    # bash 3.2, BSD tools, no `timeout`, no `ss`. The mech-review engine itself only ever runs on ubuntu runners.
+    # bash 3.2, BSD tools, no `timeout`, no `ss`. The mech-review engine runs on ubuntu runners, and on Windows in
+    # the windows-mech job below (#108).
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +43,19 @@ jobs:
             bash "tests/$t.test.sh" || rc=1
           done
           exit $rc
+
+  windows-mech:
+    # #108: the mech-review engine on a real Windows runner, where tests/py fakes the OS (tests/windows-smoke.py's
+    # `mech` part only): a pip-declared parser installs into the Windows venv layout and red's R1 and R4 find it (B1);
+    # the R0 runtime half (red --r0) passes with a project dir below the repo root, its runner listing `/` and `\`
+    # paths (B2); a file named -x.mini reaches the parser as a path (B3); a parser exiting 3 is one CI env entry naming
+    # its status (B4); a failed install step is named in R1's note (B5).
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: windows-smoke mech (parser install, red, R0 runtime half)
+        run: py -3 -I -S tests/windows-smoke.py mech
 
   scenarios:
     # Every .ekit/scenarios scenario, the step ci-local runs (#115, #116), beside the suite. Red only when a scenario

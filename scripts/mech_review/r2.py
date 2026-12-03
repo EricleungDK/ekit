@@ -7,7 +7,7 @@ from collections import Counter
 from . import cochange
 from .gitio import added_lines, blob, changes, messages
 from .globs import any_glob
-from .parser_cmd import ParserError
+from .parser_cmd import NOTE_MAX, ParserError, oneline
 from .report import entry
 from .scan import lf_line, line_breaks, source_lines
 
@@ -104,8 +104,12 @@ def _one_file_only(files):
 
 
 def parser_entry(path, err):
-    """the one CI entry of a parser command that failed on the file at path (#27): R2 cannot read the stack."""
-    return entry("CI", path, 0, "parser", "adapter-fix", "fail", f"the adapter's parser failed: {err}",
+    """the one CI entry of a parser command that failed on the file at path (#27): R2 cannot read the stack. Its problem
+    is one line of at most NOTE_MAX characters, as R1's and R4's note (#108 round 5: the PR's path and the parser's
+    words are in it). `file` stays the path byte for byte: the entry's id is hashed from it and R0 joins its entries to
+    its fixtures by it; the PR comment renders it inert (#158)."""
+    return entry("CI", path, 0, "parser", "adapter-fix", "fail",
+                 f"the adapter's parser failed: {oneline(str(err), NOTE_MAX, 'middle', escaped=True)}",
                  "fix the parser command or its pinned install step in the adapter file, in a PR of its own; R2 reads "
                  "nothing of this stack until the parser runs", "falling back to patterns, or skipping R2, when the "
                  "parser fails")

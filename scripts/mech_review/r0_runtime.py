@@ -552,7 +552,13 @@ def listing(adapter, runner, cmd, crate, project_dir="."):
     if got is None:
         return None, f"the listing failed (exit {rc}): {first}", "fail"
     pre = "" if project_dir in (".", "") else project_dir + "/"
-    return [(None if p is None else pre + p, n) for p, n in got], None, None
+    return [(None if p is None else pre + _git_path(p), n) for p, n in got], None, None
+
+
+def _git_path(p):
+    """a path the runner listed, as git names it (#108): on Windows a runner may list `tests\\calc.mini`, and every path
+    the census compares it with is git's, `/` between its parts."""
+    return p.replace("\\", "/") if host_os() == "windows" else p
 
 
 def census_case(case, adapter, c, limit, want=None):
