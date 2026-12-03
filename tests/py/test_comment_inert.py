@@ -219,6 +219,23 @@ class TestTableCells(Inert):
             with self.subTest(text=text):
                 self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
 
+    def test_a_shortcode_that_starts_with_a_digit_is_a_code_span(self):
+        for text in (":8ball:", "won :1st_place_medal:"):
+            with self.subTest(text=text):
+                self.assertIn(f"| `{text}` |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_text_close_to_a_link_form_but_none_stays_plain(self):
+        # aGH-1: no word boundary before gh; x::y: a shortcode glued to a colon; G_H-1 and w_ww.x: the link check reads
+        # the text as written, not with its in-word underscores taken out
+        for text in ("aGH-1", "x::y:", "G_H-1 and w_ww.x.io"):
+            with self.subTest(text=text):
+                self.assertIn(f"| {text} |", self.assertInert(envelope([entry(problem=text)])))
+
+    def test_a_space_separator_is_emitted_as_written_inside_one_code_span(self):
+        for ch in ("\u00a0", "\u3000"):
+            with self.subTest(ch=hex(ord(ch))):
+                self.assertIn(f"| `a{ch}b` |", self.assertInert(envelope([entry(problem=f"a{ch}b")])))
+
     def test_colons_that_make_no_shortcode_stay_plain(self):
         for text in ("file.py:12: error", "a::b", "std::io::Error", "src/lib.rs:1:7: replace > with == in f0",
                      "12:30:45"):
@@ -386,7 +403,36 @@ class TestEveryField(Inert):
         self.assertIn("| " + "f" * (n - 1) + "…:7 |", self.assertInert(envelope([entry(file="f" * (n + 50))])))
 
     def test_a_tab_shows_as_a_space(self):
-        self.assertIn("| a b |", self.assertInert(envelope([entry(problem="a\tb")])))
+        self.assertIn("| a bX |", self.assertInert(envelope([entry(problem="a\tbX")])))
+
+    def test_a_line_with_an_escape_is_cut_at_the_same_bound(self):
+        n = comment.CELL_MAX  # an escape is six characters: \u202e
+        self.assertIn("| `\\u202e" + "a" * (n - 7) + "…` |",
+                      self.assertInert(envelope([entry(problem="\u202e" + "a" * 300)])))
+        self.assertIn("| `" + "a" * (n - 6) + "\\u202e` |",  # exactly at the bound: kept whole
+                      self.assertInert(envelope([entry(problem="a" * (n - 6) + "\u202e")])))
+        self.assertIn("| " + "a" * (n - 5) + "… |",  # one over: the escape does not fit beside the ellipsis
+                      self.assertInert(envelope([entry(problem="a" * (n - 5) + "\u202e")])))
+        self.assertIn("| " + "a" * (n - 1) + "… |",  # the text before the escape fills the room beside the ellipsis
+                      self.assertInert(envelope([entry(problem="a" * (n - 1) + "\u202e")])))
+
+    def test_a_file_and_a_line_both_at_the_cell_bound_are_kept_whole(self):
+        n = comment.CELL_MAX
+        self.assertIn("| " + "f" * n + ":" + "1" * n + " |",
+                      self.assertInert(envelope([entry(file="f" * n, line="1" * n)])))
+
+    def test_a_pipe_outside_the_table_is_escaped_in_plain_text(self):
+        w = entry(severity="waived", waiver={"by": "eric", "reason": "a|b"})
+        body = self.assertInert(envelope([w], R1={"status": "n/a", "note": "x | y"}))
+        self.assertIn("\nDid not run: R1 (x \\| y)\n", body)
+        self.assertIn("\nWaived: R2-deadbeef by `eric`: a\\|b\n", body)
+        body = self.assertInert(envelope([], R1={"status": "n/a", "note": "a|b @x"}))
+        self.assertIn("\nDid not run: R1 (`a|b @x`)\n", body)  # outside the table a span keeps its pipe as written
+
+    def test_the_five_slowest_mutants_are_named(self):
+        slow = [{"name": f"m{i}", "s": 1} for i in range(1, 7)]
+        env = envelope([], R3={"status": "partial", "tested": 1, "total": 2, "timing": {"wall_s": 1, "slowest": slow}})
+        self.assertIn("\nR3 slowest: m1 1s, m2 1s, m3 1s, m4 1s, m5 1s\n", self.assertInert(env))
 
     def test_an_engine_made_id_is_in_its_waive_line_byte_for_byte(self):
         body = self.assertInert(envelope([entry(id="R2-0badc0de"), entry(id="CI-1a2b3c4d", check="R4")]))
@@ -409,10 +455,10 @@ class TestResultJson(unittest.TestCase):
 # plain tokens, and those that make a plain text live (GH-1, #1, www., ://, ](, :shipit:, a word-edge _), drawn most
 # of the time, so many cases take the as-written path; hostile ones force the code span
 PLAIN_TOKENS = ["a", "Z", "1", "\u00e9", "\u0663", " ", ".", "-", ":", "|", "#", "[", "]", "(", ")", "!", ">", "_", "__",
-                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "=", "#1", "](", ":shipit:", ":+1:", "GH-1"]
+                "GH-", "gh-", "www.", "WWW.", "://", "+1", "shipit", "x_y", "/", "'", "=", "#1", "](", ":shipit:", ":+1:", "GH-1", "\u2026"]
 HOSTILE_TOKENS = ["`", "``", "```", "\\", "@", "<", "*", "&", "~", "$", "\n", "\t", "\r", "<!--", "</details>", "&amp;",
                   "\u202e", "\u200b", "\x00", "\x1b", "\x85", "\u2028", "\udc80", "\ufeff", "\u3164", "\ufe0f",
-                  "\ue000", "\u0378", "\U000e0100", "~~~", "    "]
+                  "\ue000", "\u0378", "\U000e0100", "~~~", "    ", "\u2066"]
 
 
 class TestFuzz(Inert):
