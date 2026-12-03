@@ -1,8 +1,8 @@
 """#107 Launchers: a program that runs the program it is given (setsid, stdbuf, unshare, chroot, flock, strace, script,
 watch, make, the ld-linux and musl loaders) is refused as an adapter file's parser and as its mutation tool, any case,
-`.exe` or not, one test per program for each rule; the owner's decision on it (docs/adr/0002): the mutation tool is one
-the engine lists (adapter_file.TOOLS), the deny list a second check beside it (the parser's allowlist is #161). Through
-cli.main in this process: the load error, the result's entries, exit codes."""
+`.exe` or not, each program in its own subtest for each rule; the owner's decision on it (docs/adr/0002): the mutation
+tool is one the engine lists (adapter_file.TOOLS), the deny list a second check beside it (the parser's allowlist is
+#161). Through cli.main in this process: the load error, the result's entries, exit codes."""
 import json
 import os
 import re
@@ -70,13 +70,17 @@ class ParserLaunchers(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
                 self.assertEqual(r.stderr.strip(), f"mech-review: adapter file {path}: " + PARSER_LOAD.format(word=word))
 
+    def test_each_launcher_is_refused(self):
+        for prog in LAUNCHERS:
+            with self.subTest(prog=prog):
+                self.refused(prog)
+
 
 class ToolLaunchers(Case):
     """the mutation tool rule: a launcher as [mutation.tool].command's first word is a load error; as what --mutants-cmd
     names, or what a listed name on PATH links to, it is one needs-human fail and nothing runs."""
 
     def refused(self, prog):
-        self.pr()
         for word in forms(prog):
             with self.subTest(load=word):
                 path = self.adapter(tool_toml(word))
@@ -109,6 +113,12 @@ class ToolLaunchers(Case):
                                      [("R3", "needs-human", "fail")])
                     self.assertIn("is an interpreter, shell or launcher: mutants not run", env["entries"][0]["problem"])
                     self.assertEqual(self.calls(), "", "a launcher ran")
+
+    def test_each_launcher_is_refused(self):
+        self.pr()
+        for prog in LAUNCHERS:
+            with self.subTest(prog=prog):
+                self.refused(prog)
 
 
 LISTED = "stryker, dotnet-stryker, mull-runner, mvn, gradle"
@@ -253,7 +263,7 @@ PARSER_SHELL = ("parser.command: `{word}` is an interpreter or shell: want the p
 
 
 class ParserShells(unittest.TestCase):
-    """a shell is refused as the parser with the interpreter-or-shell wording (#27's), one test per name."""
+    """a shell is refused as the parser with the interpreter-or-shell wording (#27's), each name in its own subtest."""
     setUp = ParserLaunchers.setUp
 
     def refused(self, prog):
@@ -268,10 +278,21 @@ class ParserShells(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
                 self.assertEqual(r.stderr.strip(), f"mech-review: adapter file {path}: " + PARSER_SHELL.format(word=word))
 
+    def test_each_shell_is_refused(self):
+        for prog in SHELLS:
+            with self.subTest(prog=prog):
+                self.refused(prog)
+
 
 class ToolShells(Case):
-    """a shell is refused as the mutation tool as a launcher is, one test per name."""
+    """a shell is refused as the mutation tool as a launcher is, each name in its own subtest."""
     refused = ToolLaunchers.refused
+
+    def test_each_shell_is_refused(self):
+        self.pr()
+        for prog in SHELLS:
+            with self.subTest(prog=prog):
+                self.refused(prog)
 
 
 # review G3: names that start like a launcher or a shell but are other programs: the deny list matches whole names only
@@ -308,19 +329,6 @@ class ToolDenyListWholeNames(Case):
                 with self.subTest(listed=word):
                     r, _ = self.cli("plan", self.adapter(tool_toml(word)))
                     self.assertEqual(r.returncode, 0, r.stderr)
-
-
-def _per_program(cls, names=None):
-    for prog in names or LAUNCHERS:
-        name = "test_" + prog.replace("-", "_").replace(".", "_") + "_is_refused"
-        setattr(cls, name, lambda self, prog=prog: self.refused(prog))
-    return cls
-
-
-_per_program(ParserLaunchers)
-_per_program(ToolLaunchers)
-_per_program(ParserShells, SHELLS)
-_per_program(ToolShells, SHELLS)
 
 
 if __name__ == "__main__":
