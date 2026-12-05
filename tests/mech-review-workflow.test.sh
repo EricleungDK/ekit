@@ -1380,8 +1380,14 @@ with tempfile.TemporaryDirectory() as d:
     check("parser install (#108): the engine's exit 1 with nothing printed (it could not write its install record) is "
           "named so, never a JSON error", rc == 1 and "::error::mech-review parser-install could not write its install "
           "record" in out and "Expecting value" not in out, out)
+    deep = "[" * 100000  # json's error for it differs by Python (RecursionError to 3.13; 3.14: its own stack check or
+    try:                 # a ValueError): the step names whichever this one raises, as printed (a line break after it)
+        json.loads(deep + "\n")
+        deep_why = "parsed"
+    except (ValueError, RecursionError) as e:
+        deep_why = str(e).split(" (")[0]  # up to any "(used N kB)" or "(char N)": the stack use varies per run
     for printed, rc_engine, why in ((ok, 2, "exit 2"), ("not json", 0, "Expecting value"), ({"steps": []}, 0, "'failed'"),
-                                    ("[" * 100000, 1, "maximum recursion depth"),
+                                    (deep, 1, deep_why),
                                     (dict(ok, failed="x"), 1, "failed: want null or"),
                                     (dict(ok, failed=dict(failed, argv="pip")), 1, "failed: want null or"), ([], 0, "list indices")):
         rc, out, _, _, _ = install_run(d, printed, rc_engine)
