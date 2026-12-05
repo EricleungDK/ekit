@@ -1277,24 +1277,28 @@ for job_name in ("stack", "plan", "baseline", "mutants", "report"):
     check(f"{job_name}: no parser install step (it reads no source with the adapter)",
           INSTALL not in text(block(jobs, job_name, 2) or []), job_name)
 _ins = text(step(block(jobs, "guard") or [], INSTALL))
-check("parser install: argv only, no shell string (no bash -c, eval, shell=True, os.system)",
+check("parser install: no shell string (no bash -c, eval, shell=True, os.system), and the engine runs the steps "
+      "(parser-install --run, #108): the step runs none itself",
       not re.search(r"bash -c|\beval\b|shell=True|os\.system|os\.popen", _ins)
-      and "subprocess.run(argv, env=env, cwd=cwd)" in _ins,
+      and '"--home", home, "--run"]' in _ins and "for argv in steps" not in _ins,
       _ins)
+check("parser install (#108): the program check asks for a file the OS may run, not os.access alone",
+      "os.path.isfile(program) and os.access(program, os.X_OK)" in _ins, _ins)
 parser_lines = [l for l in W if "${{" in l and "parser" in l.lower()]
 check("parser: the command or install step is never interpolated into a run: line (only env values)",
       all(re.match(r"\s*[A-Z_]+: \$\{\{", l) for l in parser_lines), str(parser_lines))
 
 install_py = heredoc(block(jobs, "guard") or [], INSTALL)
 RECORD = "import json, os, sys\nwith open(os.environ['STEP_LOG'], 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+# the stub engine also records the TMPDIR it was given: where `--run` makes the steps' fresh dir
+TMPDIR_LOG = "with open(os.environ['ENGINE_LOG'] + '.tmpdir', 'w') as f:\n    f.write(os.environ.get('TMPDIR', ''))\n"
 
 
 def install_run(d, printed=None, rc=0, extra_env=None, caller=None):
-    """run the install step's python in d (its workspace), with a stub engine printing `printed` and exiting rc (None:
-    the real engine), caller(dir) building the caller checkout: (exit code, stdout, GITHUB_ENV lines, the stub engine's
-    argv, the steps' logged argvs)."""
+    """run the install step's python in d (its workspace), with a stub engine printing `printed` (raw text when a str)
+    and exiting rc (None: the real engine), caller(dir) building the caller checkout: (exit code, stdout, GITHUB_ENV
+    lines, the stub engine's argv, the TMPDIR the stub engine was given)."""
     import shutil
-    import subprocess
     ws = os.path.join(d, "ws")
     for sub in ("ws", "tmp"):
         shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
@@ -1305,67 +1309,90 @@ def install_run(d, printed=None, rc=0, extra_env=None, caller=None):
         os.symlink(ROOT, os.path.join(ws, "ekit"))
     else:
         os.makedirs(os.path.join(ws, "ekit", "scripts"))
+        out = printed if isinstance(printed, str) else json.dumps(printed)
         with open(os.path.join(ws, "ekit", "scripts", "mech-review.py"), "w") as f:
-            f.write(RECORD.replace("STEP_LOG", "ENGINE_LOG") + f"print({json.dumps(json.dumps(printed))})\nsys.exit({rc})\n")
-    for name in ("env", "engine.log", "steps.log"):
+            f.write(RECORD.replace("STEP_LOG", "ENGINE_LOG") + TMPDIR_LOG + f"print({out!r})\nsys.exit({rc})\n")
+    for name in ("env", "engine.log", "engine.log.tmpdir"):
         open(os.path.join(d, name), "w").close()
     env = {"GITHUB_WORKSPACE": ws, "RUNNER_TEMP": os.path.join(d, "tmp"), "GITHUB_ENV": os.path.join(d, "env"),
            "BASE_SHA": "b" * 40, "STACK": "mini", "PROJECT_DIR": ".", "ENGINE_LOG": os.path.join(d, "engine.log"),
-           "STEP_LOG": os.path.join(d, "steps.log"), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
-           **extra_env}
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, **extra_env}
     r = run_py(install_py, d, env)
     got = []
-    for name in ("env", "engine.log", "steps.log"):
+    for name in ("env", "engine.log", "engine.log.tmpdir"):
         with open(os.path.join(d, name)) as f:
-            got.append(f.read().splitlines())
-    return (r.returncode, r.stdout + r.stderr, got[0], [json.loads(l) for l in got[1]], [json.loads(l) for l in got[2]])
+            got.append(f.read())
+    return (r.returncode, r.stdout + r.stderr, got[0].splitlines(), [json.loads(l) for l in got[1].splitlines()],
+            got[2])
 
 
 with tempfile.TemporaryDirectory() as d:
     d = os.path.realpath(d)
     home = os.path.join(d, "tmp", "ekit-parsers")
-    rec = os.path.join(d, "record.py")
-    with open(rec, "w") as f:
-        f.write(RECORD + "if sys.argv[1:2] == ['make']:\n    os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)\n"
-                         "    open(sys.argv[2], 'w').close()\n    os.chmod(sys.argv[2], 0o755)\n"
-                         "if sys.argv[1:2] == ['home']:\n    assert os.environ['EKIT_PARSER_HOME'] == sys.argv[2]\n"
-                         "if sys.argv[1:2] == ['cwd']:\n    here = os.path.realpath(os.getcwd())\n"
-                         "    assert os.listdir(here) == [] and os.path.dirname(here) == sys.argv[2], here\n"
-                         "sys.exit(int(sys.argv[2]) if sys.argv[1:2] == ['exit'] else 0)\n")
     prog = os.path.join(home, "pip", "p", "1", "bin", "p")
-    rc, out, genv, engine, ran = install_run(d, {"stack": "mini", "adapter": "a.toml", "program": prog, "steps": [
-        [sys.executable, rec, "home", home], [sys.executable, rec, "cwd", os.path.join(d, "tmp")],
-        [sys.executable, rec, "; touch pwned", "$(touch pwned)", "`id`"],
-        [sys.executable, rec, "make", prog]]})
-    check("parser install: the printed argvs run in order, as argv (shell words stay literal), in a fresh empty dir "
-          "under the runner's temp dir (not the checkout), EKIT_PARSER_HOME set for them and, through GITHUB_ENV, for "
-          "the later steps",
-          rc == 0 and genv == [f"EKIT_PARSER_HOME={home}"] and ran == [["home", home], ["cwd", os.path.join(d, "tmp")],
-          ["; touch pwned", "$(touch pwned)", "`id`"], ["make", prog]] and not os.path.exists(os.path.join(d, "pwned"))
-          and os.access(prog, os.X_OK), str((rc, out, genv, ran)))
-    check("parser install: the engine is asked about the base only, with the home under the runner's temp dir",
-          engine == [["parser-install", "--repo", f"{d}/ws/caller", "--base", "b" * 40, "--stack", "mini",
-                      "--project-dir", ".", "--home", home]], str(engine))
-    rc, out, genv, _, ran = install_run(d, {"steps": [], "program": None})
-    check("parser install: nothing to install (a built-in, a pattern file) runs nothing and passes",
-          rc == 0 and ran == [] and genv == [f"EKIT_PARSER_HOME={home}"], str((rc, out, ran)))
-    rc, out, genv, _, ran = install_run(d, {"steps": [[sys.executable, rec, "exit", "3"], [sys.executable, rec, "after"]],
-                                            "program": prog})
-    check("parser install: a failed step stops the install, fails the step (continue-on-error) and names it",
-          rc == 1 and ran == [["exit", "3"]] and "::error::parser install step failed (3)" in out
-          and "not installed by the declared package" in out and genv == [f"EKIT_PARSER_HOME={home}"], str((rc, out, ran)))
-    rc, out, _, _, ran = install_run(d, {"steps": [[os.path.join(d, "no-such-installer"), "x"]], "program": prog})
-    check("parser install: an installer missing on the runner fails the step, named", rc == 1
-          and "::error::parser install step failed (cannot run: " in out, out)
-    rc, out, _, _, ran = install_run(d, {"steps": [[sys.executable, rec, "ok"]], "program": prog})
-    check("parser install: steps that leave no program fail the step", rc == 1 and ran == [["ok"]]
+
+    # install_run clears tmp/ (the home) before each run: the program, where a case needs one, is put back by a
+    # caller() hook, which runs after the clear
+    def with_prog(kind="file"):
+        def make(_caller):
+            os.makedirs(os.path.dirname(prog), exist_ok=True)
+            if kind == "dir":
+                os.makedirs(prog, exist_ok=True)
+            else:
+                with open(prog, "w") as f:
+                    f.write("#!/bin/sh\n")
+                os.chmod(prog, 0o755)
+            return {}
+        return make
+
+    ok = {"stack": "mini", "adapter": "a.toml", "steps": [["x"]], "program": prog, "failed": None}
+    rc, out, genv, engine, tmpdir = install_run(d, ok, 0, caller=with_prog())
+    check("parser install (#108): the engine runs the steps (`--run`), asked about the base only, with the home and "
+          "TMPDIR under the runner's temp dir; EKIT_PARSER_HOME reaches the later steps through GITHUB_ENV",
+          rc == 0 and genv == [f"EKIT_PARSER_HOME={home}"] and tmpdir == os.path.join(d, "tmp")
+          and engine == [["parser-install", "--repo", f"{d}/ws/caller", "--base", "b" * 40, "--stack", "mini",
+                          "--project-dir", ".", "--home", home, "--run"]], str((rc, out, genv, engine, tmpdir)))
+    rc, out, genv, _, _ = install_run(d, {"steps": [], "program": None, "failed": None})
+    check("parser install: nothing to install (a built-in, a pattern file) passes",
+          rc == 0 and genv == [f"EKIT_PARSER_HOME={home}"], str((rc, out)))
+    failed = {"step": 2, "argv": ["pip", "install", "x==1"], "status": 3, "output": "no such wheel"}
+    rc, out, genv, _, _ = install_run(d, dict(ok, failed=failed), 1)
+    check("parser install (#108): a failed step (exit 1, `failed` set) fails the step (continue-on-error) naming its "
+          "number, status and argv",
+          rc == 1 and "::error::parser install step 2 failed (3): pip install x==1: " in out
+          and "not installed by the declared package" in out and genv == [f"EKIT_PARSER_HOME={home}"], out)
+    rc, out, _, _, _ = install_run(d, dict(ok, failed=dict(failed, status="cannot run: No such file or directory",
+                                                               argv=["a\nb", "c%d", "e\rf"])), 1)
+    check("parser install: an installer missing on the runner fails the step, named, its text kept one command line "
+          "(LF, CR and % escaped as workflow-command data)",
+          rc == 1 and "::error::parser install step 2 failed (cannot run: No such file or directory): "
+                      "'a%0Ab' c%25d 'e%0Df': " in out, out)
+    rc, out, _, _, _ = install_run(d, ok, 1)
+    check("parser install (#108): exit 1 with no failed step is no program", rc == 1
           and f"::error::the install steps left no program at {prog}" in out, out)
-    for printed, rc_engine, why in (({"steps": [[sys.executable, rec, "x"]]}, 2, "exit 2"), ({"steps": "rm -rf /"}, 0,
-                                    "steps: want a list of argv lists"), ({"steps": [[]]}, 0, "steps: want a list of"),
-                                    ([], 0, "list indices")):
-        rc, out, _, _, ran = install_run(d, printed, rc_engine)
-        check(f"parser install: an engine error or output that is not argv lists runs nothing and fails the step ({why})",
-              rc == 1 and ran == [] and "::error::mech-review parser-install: " in out and why in out, out)
+    rc, out, _, _, _ = install_run(d, ok, 0)
+    check("parser install: steps that leave no program fail the step", rc == 1
+          and f"::error::the install steps left no program at {prog}" in out, out)
+    rc, out, _, _, _ = install_run(d, ok, 0, caller=with_prog("dir"))
+    check("parser install (#108): a dir at the program path is no program", rc == 1
+          and f"::error::the install steps left no program at {prog}" in out, out)
+    rc, out, _, _, _ = install_run(d, "", 1)
+    check("parser install (#108): the engine's exit 1 with nothing printed (it could not write its install record) is "
+          "named so, never a JSON error", rc == 1 and "::error::mech-review parser-install could not write its install "
+          "record" in out and "Expecting value" not in out, out)
+    deep = "[" * 100000  # json's error for it differs by Python (RecursionError to 3.13; 3.14: its own stack check or
+    try:                 # a ValueError): the step names whichever this one raises, as printed (a line break after it)
+        json.loads(deep + "\n")
+        deep_why = "parsed"
+    except (ValueError, RecursionError) as e:
+        deep_why = str(e).split(" (")[0]  # up to any "(used N kB)" or "(char N)": the stack use varies per run
+    for printed, rc_engine, why in ((ok, 2, "exit 2"), ("not json", 0, "Expecting value"), ({"steps": []}, 0, "'failed'"),
+                                    (deep, 1, deep_why),
+                                    (dict(ok, failed="x"), 1, "failed: want null or"),
+                                    (dict(ok, failed=dict(failed, argv="pip")), 1, "failed: want null or"), ([], 0, "list indices")):
+        rc, out, _, _, _ = install_run(d, printed, rc_engine)
+        check(f"parser install: an engine error or output that does not read fails the step ({why})",
+              rc == 1 and "::error::mech-review parser-install: " in out and why in out, out)
 
     # the real engine on a fixture repo: the base's [parser] installs, the PR's changed one never does
     import subprocess
@@ -1375,7 +1402,8 @@ with tempfile.TemporaryDirectory() as d:
     os.makedirs(fake)
     with open(os.path.join(fake, "python3"), "w") as f:  # `python3 -m venv P`: a venv whose pip writes the program
         f.write(f"#!{sys.executable} -I\nimport os, sys\nassert sys.argv[1:3] == ['-m', 'venv'], sys.argv\n"
-                "os.makedirs(sys.argv[3] + '/bin')\nwith open(sys.argv[3] + '/bin/python', 'w') as f:\n"
+                "os.makedirs(sys.argv[3] + '/bin')\nopen(sys.argv[3] + '/venv-cwd', 'w').write(os.getcwd() + '|' + "
+                "','.join(os.listdir('.')))\nwith open(sys.argv[3] + '/bin/python', 'w') as f:\n"
                 f"    f.write('#!{sys.executable} -I\\nimport os, sys\\nd = os.path.dirname(os.path.dirname(sys.argv[0]))\\n"
                 "open(d + \"/pip.log\", \"w\").write(\" \".join(sys.argv[1:]))\\n"
                 "open(d + \"/bin/mini-facts\", \"w\").close()\\nos.chmod(d + \"/bin/mini-facts\", 0o755)\\n')\n"
@@ -1404,12 +1432,17 @@ with tempfile.TemporaryDirectory() as d:
     try:
         with open(os.path.join(prefix, "1.0.0", "pip.log")) as f:
             pip_log = f.read()
-    except OSError as e:
-        pip_log = str(e)
+        with open(os.path.join(prefix, "1.0.0", "venv-cwd")) as f:
+            venv_cwd, cwd_files = f.read().split("|")
+    except (OSError, ValueError) as e:
+        pip_log, venv_cwd, cwd_files = str(e), "", "?"
     check("parser install: on the real engine, the base's [parser] installs (the PR's changed version never does)",
           rc == 0 and pip_log == "-m pip install mini-facts==1.0.0" and genv == [f"EKIT_PARSER_HOME={home}"]
           and os.access(os.path.join(prefix, "1.0.0", "bin", "mini-facts"), os.X_OK)
-          and sorted(os.listdir(prefix)) == ["1.0.0"], str((rc, out, pip_log)))
+          and sorted(os.listdir(prefix)) == ["1.0.0", "1.0.0.install.json"], str((rc, out, pip_log)))
+    check("parser install: on the real engine, each step runs in a fresh empty dir under the runner's temp dir (not the "
+          "checkout)", os.path.dirname(venv_cwd) == os.path.join(d, "tmp") and cwd_files == ""
+          and os.path.basename(venv_cwd).startswith("ekit-parser-install-"), str((venv_cwd, cwd_files)))
     rc, out, _, _, _ = install_run(d, None, extra_env={"STACK": "python"}, caller=fixture)
     check("parser install: on the real engine, a built-in stack installs nothing", rc == 0 and not os.path.exists(home)
           and "install:" not in out, str((rc, out)))
