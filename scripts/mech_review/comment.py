@@ -14,6 +14,7 @@ OVERSIZE_ROWS = 50
 CELL_MAX = 200
 WAIVER_LINES_MAX = 20  # per kind: Waived, Waiver ignored
 CUT_NOTE = "Comment cut at the size limit. Full result: `mech-review-json` artifact of this run."
+JSON_SUMMARY = "<details><summary>JSON (full result)</summary>"  # opens the folded JSON block
 
 
 LINE_MAX = 1000  # a line that is no cell: the headline, the head, a crash reason
@@ -339,8 +340,8 @@ def _body(env, shown, json_text, omit_lines=False):
     if json_text is None:
         lines.append("JSON omitted (comment size limit). Full result: `mech-review-json` artifact of this run.")
     else:
-        fence = _fence(json_text)
-        lines += ["### JSON", "", f"{fence}json", json_text, fence]
+        fence = _fence(json_text)  # folded: the full result stays in the comment, one click away
+        lines += [JSON_SUMMARY, "", f"{fence}json", json_text, fence, "", "</details>"]
     return "\n".join(lines) + "\n"
 
 

@@ -22,7 +22,8 @@ from test_comment_cli import Api
 poster = _kit.load("mech-comment")
 
 SHA = "a" * 40
-HEADINGS = ("## mech-review", "### JSON")
+HEADINGS = ("## mech-review",)
+FOLD = (comment.JSON_SUMMARY, "</details>")  # the renderer's own lines around the JSON block
 TABLE_HEADERS = ("| id | severity | file:line | problem | forbidden |",
                  "| id | stack | severity | file:line | problem | forbidden |",
                  "| stack | adapter | project dir | result |")
@@ -80,6 +81,11 @@ def problems(body, env):
     lines = body.split("\n")
     if lines[0] != comment.MARKER:
         found.append("the marker is not the first line")
+    for fold in FOLD:  # once each, the JSON block between them, the close the last line
+        if lines.count(fold) > 1:
+            found.append(f"{fold!r} on more than one line")
+    if "</details>" in lines and lines[-2:] != ["</details>", ""]:
+        found.append("</details> is not the last line")
     fence, header, table = None, None, None
     for n, line in enumerate(lines):
         if fence is not None:
@@ -96,7 +102,7 @@ def problems(body, env):
         if m:
             fence, fence_kind, json_lines = m.group(1), m.group(2), []
             continue
-        if n == 0 or line in HEADINGS or not line:
+        if n == 0 or line in HEADINGS or line in FOLD or not line:
             table = None if not line else table
             continue
         if line in TABLE_HEADERS:
@@ -162,7 +168,7 @@ HOSTILE = "@octocat @org/team <img src=x> ![x](https://e.vil/p.png) [a](http://e
 
 def body_text(body):
     """the comment without its JSON block, where every field is also, as JSON"""
-    return body.split("\n### JSON\n")[0]
+    return body.split("\n" + comment.JSON_SUMMARY + "\n")[0]
 
 
 class TestTableCells(Inert):
@@ -448,7 +454,7 @@ class TestResultJson(unittest.TestCase):
         before = copy.deepcopy(env)
         body = comment.render(env)
         self.assertEqual(env, before)
-        block = re.search(r"\n### JSON\n\n(`{3,})json\n(.*)\n\1\n$", body, re.S).group(2)
+        block = re.search(r"\n<details><summary>JSON \(full result\)</summary>\n\n(`{3,})json\n(.*)\n\1\n\n</details>\n$", body, re.S).group(2)
         self.assertEqual(block, json.dumps(before, indent=2))
 
 

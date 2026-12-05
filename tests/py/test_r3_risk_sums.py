@@ -130,7 +130,7 @@ class TestReadersGuards(unittest.TestCase):
     R3 = {"status": "partial", "note": "3/5 tested", "timing": {"wall_s": 2.0}}
 
     def line(self, **r3):
-        body = comment.render(counts.env_with(dict(self.R3, **r3))).split("### JSON")[0]
+        body = comment.render(counts.env_with(dict(self.R3, **r3))).split(comment.JSON_SUMMARY)[0]
         return [x for x in body.splitlines() if "by risk class" in x]
 
     def test_control_whole_counts_that_add_up_get_the_line(self):
@@ -170,11 +170,11 @@ class TestCommentSums(unittest.TestCase):
         r3 = {"status": "partial", "note": "3/5 tested", "tested": 3, "total": 5, "timing": {"wall_s": 2.0}}
         for bad in ({"branch": {"tested": 100, "total": 10 ** 12}}, {"branch": {"tested": 3, "total": 4}},
                     {"branch": {"tested": 2, "total": 5}}):
-            body = comment.render(counts.env_with(dict(r3, by_risk=bad))).split("### JSON")[0]
+            body = comment.render(counts.env_with(dict(r3, by_risk=bad))).split(comment.JSON_SUMMARY)[0]
             self.assertIn("R3 timing: 3/5 mutants, 2s wall", body, bad)
             self.assertNotIn("by risk class", body, bad)
         body = comment.render(counts.env_with(dict(r3, total=None, by_risk={"branch": {"tested": 3, "total": 5}})))
-        self.assertNotIn("by risk class", body.split("### JSON")[0])
+        self.assertNotIn("by risk class", body.split(comment.JSON_SUMMARY)[0])
 
 
 if __name__ == "__main__":

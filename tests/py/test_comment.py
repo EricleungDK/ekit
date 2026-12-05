@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest import mock
 
@@ -209,7 +210,7 @@ class TestSizeBoundaries(unittest.TestCase):
     def test_one_char_over_the_limit_the_ready_made_lines_give_way_first(self):
         full = comment.render(self.env())
         body = self.render_at(self.env(), len(full) - 1)
-        self.assertIn("\n### JSON\n", body)
+        self.assertIn("\n<details><summary>JSON (full result)</summary>\n", body)
         self.assertNotIn("/mech-waive R2-00000000 <why this is OK>", body)
 
     def test_the_cut_keeps_everything_up_to_the_last_line_break_that_fits(self):
@@ -242,7 +243,24 @@ class TestBody(unittest.TestCase):
         self.assertTrue(body.startswith(comment.MARKER + "\n## mech-review\n"))
         self.assertIn("| removed test fn b | deleting tests |\n\n" + comment.WAIVE_HELP + "\n\n"
                       "R2-deadbeef · `removed test fn b` (`tests/a.rs:7`)\n```\n/mech-waive R2-deadbeef <why this is OK>\n```\n"
-                      "\n### JSON\n", body)
+                      "\n<details><summary>JSON (full result)</summary>\n", body)
+
+    def test_the_json_is_folded_into_a_details_block_at_the_end(self):
+        env = envelope([entry()])
+        body = comment.render(env)
+        fold = "\n<details><summary>JSON (full result)</summary>\n\n```json\n"
+        self.assertIn("```\n" + fold, body)  # right after the last waive block, one blank line between
+        self.assertTrue(body.endswith("\n```\n\n</details>\n"), body[-80:])
+        self.assertNotIn("### JSON", body)
+        self.assertEqual(body.count("<details>"), 1)
+        self.assertEqual(json.loads(body.split(fold)[1][:-len("\n```\n\n</details>\n")]), env)
+
+    def test_no_details_block_when_the_json_is_left_out(self):
+        many = [dict(entry(eid=f"R2-{i:08x}"), problem="p" * 300, file="f" * 300, forbidden="x" * 300) for i in range(300)]
+        body = comment.render(envelope(many))
+        self.assertIn("JSON omitted", body)
+        self.assertNotIn("<details>", body)
+        self.assertNotIn("</details>", body)
 
     def test_the_help_names_the_command_and_the_job_to_rerun(self):
         self.assertEqual(comment.WAIVE_HELP, "People with write access can waive a `fail` entry: copy its line below, "
@@ -264,14 +282,14 @@ class TestReadyMadeWaivers(unittest.TestCase):
                       "R2-deadbeef · `removed test fn b` (`tests/a.rs:7`)\n```\n/mech-waive R2-deadbeef <why this is OK>\n```\n\n"
                       "R4-11111111 · `removed test fn b` (`tests/a.rs:7`)\n```\n/mech-waive R4-11111111 <why this is OK>\n```\n\n"
                       "All fail entries at once\n```\n/mech-waive R2-deadbeef <why this is OK>\n"
-                      "/mech-waive R4-11111111 <why this is OK>\n```\n\n### JSON\n", body)
+                      "/mech-waive R4-11111111 <why this is OK>\n```\n\n<details><summary>JSON (full result)</summary>\n", body)
 
     def test_confirm_waived_and_ci_entries_get_no_line(self):
         env = waiver.apply(envelope([entry(eid="R2-00000001", severity="confirm"), entry(eid="R2-00000002"),
                                      entry(eid="CI-00000003", check="CI"), entry(eid="R2-00000004")]),
                            {"R2-00000002": {"by": "eric", "reason": "moved"}})
         body = comment.render(env)
-        self.assertIn("\n```\n/mech-waive R2-00000004 <why this is OK>\n```\n\n### JSON\n", body)
+        self.assertIn("\n```\n/mech-waive R2-00000004 <why this is OK>\n```\n\n<details><summary>JSON (full result)</summary>\n", body)
         self.assertEqual(body.count("/mech-waive "), 1, body)
         self.assertNotIn("All fail entries at once", body)
 
@@ -305,7 +323,7 @@ class TestReadyMadeWaivers(unittest.TestCase):
         self.assertLessEqual(len(body), comment.COMMENT_LIMIT)
         self.assertIn("| R2-00000045 | fail |", body)  # the 70th row
         self.assertNotIn("_showing first", body)
-        self.assertIn(comment.WAIVE_HELP + "\n\n" + comment.WAIVE_OMITTED + "\n\n### JSON\n", body)
+        self.assertIn(comment.WAIVE_HELP + "\n\n" + comment.WAIVE_OMITTED + "\n\n<details><summary>JSON (full result)</summary>\n", body)
         self.assertNotIn("\n/mech-waive ", body)
 
     def test_many_entries_stay_within_the_limit_and_the_lines_give_way_to_a_note(self):

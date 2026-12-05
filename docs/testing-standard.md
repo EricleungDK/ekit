@@ -80,6 +80,8 @@ Status, one item per check, stack or feature, one line each and a blank line bet
 - Inert PR comment (#158): every field the mech-review comment prints (notes, entry fields, waiver lines, stack names and rows, the headline, the head, a crash reason) is cut first, then shown as written when it is plain text outside its own code spans (no autolink, issue reference or emoji shortcode, but for the exceptions the CI doc names), else as one code span; invisible and default-ignorable characters are shown as escapes; see [CI doc](mech-review-ci.md#result).
 - Parser on every OS (#108): a pip-declared parser installs into the Windows venv layout (`Scripts/python.exe`, `Scripts/<name>.exe`; cargo and go `<name>.exe`; go's `GOBIN` set by the engine's Python, no `env`) and runs with `SYSTEMROOT`, `TEMP`, `TMP` there; a path starting with `-` reaches the parser as `./<path>`; a failing parser makes R1 and R4 `n/a` with one `CI` `env` entry naming it and its exit code (no exit 2); `parser-install --run` runs and records the install steps, and a failed step is named where the parser is reported missing; R2's parser entry's problem is the same one bounded line; the R0 runtime half reads a Windows listing's `\` paths under a project dir as git's (tests/py/test_issue108_parser.py; Windows itself: tests/windows-smoke.py).
 
+- Folded JSON in the PR comment: the mech-review comment's JSON block is a closed `<details>` block (`JSON (full result)`) at its end, every field unchanged; the summary, table and waiver lines above it stay open.
+
 ## Contents
 
 1. [Good test](#1-good-test)
