@@ -176,6 +176,8 @@ git clone --depth 1 https://github.com/EricleungDK/ekit ~/.ekit
 2. Give it a task through the orchestrator: `/ekit:orchestrate-agent fix #12`. It writes an acceptance checklist, delegates, reviews, and may not stop until the finish report is given.
 3. Put the checks on your PRs: `/ekit:ci-doctor`. It detects your stack, writes the workflow, and opens a PR for you to merge. A language with no built-in stack gets a generated adapter file first: [adding a language](docs/adding-a-language.md).
 
+New to ekit? [Getting started](docs/getting-started.md) walks through install, a first session, the PR checks and their result in one page.
+
 ## Words used here
 
 | Term | Meaning |
