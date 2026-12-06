@@ -5,14 +5,14 @@ description: End-of-work report, done or blocked. Use before saying work is done
 
 Every outcome ends in one report, with **evidence** per claim. "Done" is a claim the report proves.
 
-Trivial work (no acceptance criteria, no code behaviour changed) gets the light form instead: the `## Finish: done` line, then one line per change with its evidence, plus what stays uncommitted. Steps below apply to everything else.
+Trivial work (no acceptance criteria, no code behaviour changed) gets the light form: the `## Finish: done` line, one line per change with its evidence, and what stays uncommitted. Everything else follows the steps below.
 
 ## 1. Re-verify
 
 At report time, rerun the decisive commands: tests, typecheck, build. Counts and results come from this run, never from memory.
 
-- CLI or app deliverable: install it the way a user gets it, into a throwaway location (a temp venv, `npm pack` plus a local install, `cargo install --root <tmp>`; taste-it's drivers.md has each), then run the command from there. Never install into the user's global environment to verify, and never editable: that runs the source tree. A built binary or `playwright --list` counts as not run.
-- The report's `Env:` line is what `<py> -I <kit>/scripts/preflight.py --env` prints, run now as a plain command in the shell the verify commands ran in (`<py>` = the Python named by the `[ekit] Python:` session line (`python3`, `py -3` or `python`: the first that is 3.9+); no such line → `python3`, else `py -3`, else `python`). It names that shell once; a row whose command ran in another shell names its own (`task-verify.py run` prints the shell it used) (`<kit>` = the `scripts/` parent named by the `[ekit] Scenario runner:` session line, else `~/.ekit`). Copy it; never write it from memory or from an earlier report. A command you ran outside the sandbox says so in its own row.
+- CLI or app deliverable: install it the way a user gets it, into a throwaway location (a temp venv, `npm pack` plus a local install, `cargo install --root <tmp>`; taste-it's drivers.md has each), and run it from there. Never install into the user's global environment to verify, and never editable (that runs the source tree). A built binary or `playwright --list` counts as not run.
+- The report's `Env:` line is what `<py> -I <kit>/scripts/preflight.py --env` prints, run now as a plain command in the shell the verify commands ran in. `<py>` = the Python named by the `[ekit] Python:` session line (`python3`, `py -3` or `python`: the first that is 3.9+); no such line → `python3`, else `py -3`, else `python`. `<kit>` = the `scripts/` parent named by the `[ekit] Scenario runner:` session line, else `~/.ekit`. The line names that shell once; a row whose command ran in another shell names its own (`task-verify.py run` prints the shell it used). Copy it; never write it from memory or from an earlier report. A command you ran outside the sandbox says so in its own row.
 - Mech-review envelope present (PR comment or CLI) → follow [mech.md](mech.md).
 - Repo with `.ekit/scenarios/` → follow [scenarios.md](scenarios.md).
 
@@ -56,7 +56,7 @@ Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
 
 Scenario row evidence: `RUN run <id>` → `PASS <id>`, `<results.json / transcript path>`, `RUN check` exit 0. A scenario with `artifacts` in results.json (screenshots): add their paths to the row.
 
-Backed by: a green check may rest on a run you did not start in this round: a pass is recorded per tree, so a full scenario run (yours, or local CI's scenarios step) or a verify command's pass on these same files counts, and so does a pass of a command declared to cover another (`task-verify.py covers`). Copy the lines that name the run behind each green, as printed, never from memory: `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`; `task-verify.py --repo <checkout> check <session>` exit 0 prints one line per verify command, `passed on these files` or `covered by <command>, which passed on these files`. A ✅ row whose evidence is a scenario or verify command names that run in its Evidence cell too.
+Backed by: a green check may rest on a run you did not start this round. A pass is recorded per tree, so a full scenario run (yours, or local CI's scenarios step) or a verify command's pass on these same files counts, as does a pass of a command declared to cover another (`task-verify.py covers`). Copy the lines naming the run behind each green, as printed, never from memory: `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`; `task-verify.py --repo <checkout> check <session>` exit 0 prints one line per verify command, `passed on these files` or `covered by <command>, which passed on these files`. A ✅ row whose evidence is a scenario or verify command names that run in its Evidence cell too.
 
 Features line: copy the `N of M features working` line `RUN check` printed, as printed ([scenarios.md](scenarios.md)); never count by hand. `RUN check` printed none → leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working: scenarios.md says when.
 
@@ -66,7 +66,7 @@ Each 👤 row gets a Needs-you block (same shape as in Blocked; Run/Expect becom
 
 Each unresolved `needs-human` mech entry gets one too, with `Decide:` in place of `Run:`. Such an entry means not done.
 
-Any ⚠️ row means the report says "done except the rows marked ⚠️", never plain "done".
+Any ⚠️ row: the verdict is "done except the rows marked ⚠️", never plain "done".
 
 ### Blocked
 
