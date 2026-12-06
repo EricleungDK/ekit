@@ -77,9 +77,13 @@ Commit (doctor reads HEAD), then rerun `DOCTOR`. Done when it exits 0: with no e
 
 ## 5. Open the PR
 
-Push and open the PR. Body: doctor's `summary` at the branch head, the `trial` verdicts, each input and why. Say how the PR's own mech-review check reads. A repo with a built-in stack: red `needs-human` by design (it edits `.github/**`); the owner reads the change, posts that entry's ready-made `/mech-waive <id> <reason>` line with a reason, re-runs the failed `report` job (the mech-waive caller only works once merged: GitHub runs comment workflows from the default branch), and merges on green. A setup PR (setup.md) whose base resolves no stack (no built-in project there): the `dormant` stack, its `Did not run:` line naming the plan's stacks, checked from the next PR on; the rules that need no stack still give their `needs-human` entries there (`.github/**`, a declared `[mutation.tool]`, a target OS other than linux), waived the same way; the owner merges on the proof report (a setup PR's green comes from the waivers alone, so the body says to merge on the proof report) and makes the check required after the merge. One whose base resolves a built-in stack beside the new one: the check runs, as for a repo with a built-in stack, and setup.md step 8 names its entries.
+Push and open the PR. Body: doctor's `summary` at the branch head, the `trial` verdicts, each input and why. Say how the PR's own mech-review check reads:
 
-Report the PR URL via finish. Stopped before the PR with its files ready (no remote, asked to, step 4's Needs-you stop) → the final report itself carries the full caller YAML and PR body. A proof that did not pass (setup.md, repair.md) has no PR to show: its report is the blocked one that file names.
+- A repo with a built-in stack: red `needs-human` by design (it edits `.github/**`); the owner reads the change, posts that entry's ready-made `/mech-waive <id> <reason>` line with a reason, re-runs the failed `report` job (the mech-waive caller only works once merged: GitHub runs comment workflows from the default branch), and merges on green.
+- A setup PR (setup.md) whose base resolves no stack (no built-in project there): the `dormant` stack, its `Did not run:` line naming the plan's stacks, checked from the next PR on; the rules that need no stack still give their `needs-human` entries there (`.github/**`, a declared `[mutation.tool]`, a target OS other than linux), waived the same way; the owner merges on the proof report (a setup PR's green comes from the waivers alone, so the body says to merge on the proof report) and makes the check required after the merge.
+  - One whose base resolves a built-in stack beside the new one: the check runs, as for a repo with a built-in stack, and setup.md step 8 names its entries.
+
+Report the PR URL via finish. Stopped before the PR with its files ready (no remote, asked to, step 4's Needs-you stop) → the final report carries the full caller YAML and PR body. A proof that did not pass (setup.md, repair.md) has no PR to show: its report is the blocked one that file names.
 
 ## Stack plan
 

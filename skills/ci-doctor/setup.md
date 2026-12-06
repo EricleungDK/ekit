@@ -33,7 +33,7 @@ Done when: the list and its fixtures are on disk and `.ekit/adapters/<name>.toml
 
 Read how the repo writes its tests (test files, the manifest's test and lint setup), then write `.ekit/adapters/<name>.toml` for this repo: generated from what it holds, never copied from the kit's own test fixtures (`<kit>/tests/fixtures/adapters/`, ekit's tests of the format; the graders fail a copy). Its keys: `name`, `manifests` (every manifest of the build in the folder, e.g. both `build.gradle.kts` and `settings.gradle.kts`: one it leaves out reads as a second project), `extensions`, `target-os` (step 1's), the lexer, tests, asserts, suppressions and mutation tables, `[mutation.tool]`, `[commands]` (install, build, lint, test: the repo's own toolchain), `[run]`, `[run.list]` and `[run.outcome]`. With it, step 2's `runtime/controls.json`: each control's file and test, named as this adapter names tests.
 
-The proof runs the R3 control on the fixture project, so it cannot see whether the repo's own build runs the declared mutation tool (a plugin the build file must name, say). Check that it does. If it does not, add that wiring to the setup PR, or leave `[mutation.tool]` out so that R3 reads `n/a`. The PR body says which.
+The proof runs the R3 control on the fixture project, so it cannot see whether the repo's own build runs the declared mutation tool (a plugin the build file must name, say). Check that it does; if not, add that wiring to the setup PR, or leave `[mutation.tool]` out so that R3 reads `n/a`. The PR body says which.
 
 ## 4. Prove it with R0
 
