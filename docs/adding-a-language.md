@@ -1,134 +1,108 @@
 # Adding a language
 
-mech-review ships three built-in stacks: Rust, Python and TypeScript/JavaScript. Any other language the format can
-describe ([what it can describe today](#before-you-start)) gets the same PR checks through an **adapter file**: a
-TOML file in your repo that describes the language's tests, asserts, skips, lint suppressions, test runner and
-mutation tool. `/ekit:ci-doctor` writes it for your repo, proves it against a list of cheats, and opens a setup PR
-that you merge.
-
-This guide follows one Java repo (built with Maven, tested with JUnit 5) from install to merged setup PR, then covers
-the stack plan, the editing rules, a failed proof and its repair, and fixing the adapter by hand. Other languages go
-the same way. Every detail is in the [CI doc](mech-review-ci.md), linked throughout.
+Built-in stacks: Rust, Python, TypeScript/JavaScript. Any other language the format can describe
+([today](#before-you-start)) gets the same PR checks through an **adapter file**: TOML in your repo describing its
+tests, asserts, skips, lint suppressions, test runner and mutation tool. `/ekit:ci-doctor` writes and proves it, then
+opens a setup PR you merge. Example: a Java repo (Maven, JUnit 5). Details: [CI doc](mech-review-ci.md).
 
 | Word | Meaning |
 |---|---|
-| **R0** | The adapter's proof, run as a check: the adapter must catch a fixed list of cheats and find every test the runner lists ([R0 adapter proof](mech-review-ci.md#r0-adapter-proof)). R1 to R4 are in [README § Words used here](../README.md#words-used-here) |
-| **drift check** | Check `D`: every manifest (`pom.xml`, `package.json`, ...) in the repo must be covered by a stack plan entry ([Stack plan](mech-review-ci.md#stack-plan)) |
-| **`needs-human`** | An entry class: a `fail` only a person settles, by a waiver or by their own PR |
-| **`adapter-fix`** | An entry class: the adapter file or the stack plan needs a change, in a PR of its own, never by the PR's own agent |
-| **target OS** | The OS of the CI runner that runs your tests (`linux`, `macos`, `windows`), not your own computer's ([target OS](#target-os)) |
-| **The kit's Java adapter** | `tests/fixtures/adapters/maven.toml`: a Java adapter ci-doctor's setup mode generated for ekit's Java fixture repo, kept as ekit's test fixture, not a built-in. ci-doctor writes yours from your repo and must not copy this one ([the kit's Java adapter](mech-review-ci.md#the-kits-java-adapter)) |
+| **R0** | The adapter's proof, as a check ([R0 adapter proof](mech-review-ci.md#r0-adapter-proof)). R1 to R4: [README § Words used here](../README.md#words-used-here) |
+| **drift check** | Check `D`: each manifest (`pom.xml`, `package.json`, ...) needs a stack plan entry ([more](mech-review-ci.md#stack-plan)) |
+| **`needs-human`** | Entry class: a `fail` only a person settles (waiver or own PR) |
+| **`adapter-fix`** | Entry class: adapter file or stack plan needs a change, in its own PR, never by the PR's own agent |
+| **target OS** | The CI runner's OS for your tests (`linux`, `macos`, `windows`), not yours ([target OS](#target-os)) |
+| **The kit's Java adapter** | `tests/fixtures/adapters/maven.toml`: ci-doctor-generated, ekit's test fixture, not a built-in; ci-doctor must not copy it ([more](mech-review-ci.md#the-kits-java-adapter)) |
 
 ## The short version
 
-1. Install ekit ([README § Install](../README.md#install)) and start a session in your repo.
-2. Run `/ekit:ci-doctor`. It detects the project, writes and proves an adapter, and opens a setup PR. If the proof
-   does not pass within its budget, it opens no PR and reports what failed ([when setup stops](#when-setup-stops)).
-3. Read the PR's proof report and check the points in [before you merge](#before-you-merge). The PR's own mech-review
-   check runs no check of your stack yet, and says why ([the setup PR's own check](#the-setup-prs-own-check)).
-4. Merge. From the next PR on, every PR is checked (in an empty repo, from the PR that adds the first manifest), and
-   `mech-review report` can become a required check.
+1. Install ekit ([README § Install](../README.md#install)); start a session in your repo.
+2. Run `/ekit:ci-doctor`: it writes and proves an adapter and opens a setup PR; no pass within budget → no PR, a
+   report ([when setup stops](#when-setup-stops)).
+3. Read the proof report; check [before you merge](#before-you-merge). The PR's own check runs none of your stack yet
+   ([why](#the-setup-prs-own-check)).
+4. Merge. Every later PR is checked (empty repo: from the first manifest's PR); make `mech-review report` required.
 
 ## Before you start
 
-- **Python 3.11 or newer** where ci-doctor runs: the Python the `[ekit] Python:` session line names. Adapter files and
-  the stack plan are TOML, which needs 3.11 to read: on an older Python, proving an adapter (`--adapter`) is a usage
-  error that says so, and `doctor` on a repo that already has an adapter file or a plan names it too
-  ([Adapter file](mech-review-ci.md#adapter-file)). The plugin's launcher tries `python3`, then `py -3`, then
-  `python`, and takes the first that is 3.9+ ([README § Setup per OS](../README.md#setup-per-os)); it never looks for
-  `python3.11` by name. So check `python3 --version` (`py -3 --version` on Windows). If it is older than 3.11, make a
-  3.11+ the first `python3` on `PATH` before you start the session: an activated venv made from a 3.11+ works.
-- **A GitHub remote you can push to, and a way to open the PR** (the `gh` CLI, or your harness's GitHub tools).
-  Without them ci-doctor stops before the PR, and its report hands you the caller YAML and the PR body to open it
-  yourself.
-- **The language's toolchain**, if you have it (a JDK and Maven for the example). Without it, the proof's runtime half
-  does not run on your machine, and the PR body says so. Your developer machine's per-OS setup (Python, Git, the
-  optional tools) is in [README § Setup per OS](../README.md#setup-per-os), from
-  [#34](https://github.com/EricleungDK/ekit/issues/34), and is not repeated here.
-- **What the format can describe today.** Braced languages whose tests are calls (`test("name", fn)`) or functions
-  with a marker before them (JUnit's `@Test void adds()`). Tests declared by their name alone (Go's
-  `func TestX(t *testing.T)`) or by a bracketed attribute (C#'s `[Fact]`) cannot be described yet, nor can an
-  indentation-based language, short of a parser command. See
-  [Fixed, not configurable](mech-review-ci.md#fixed-not-configurable) and [Parser](mech-review-ci.md#parser). For such
-  a language, setup ends with a report and no PR, not with a weak adapter.
+- **Python 3.11+** as the first `python3` on `PATH` when the session starts (check `python3 --version`,
+  `py -3 --version` on Windows; an activated venv works); the launcher never looks for `python3.11`
+  ([README § Setup per OS](../README.md#setup-per-os)), and the `[ekit] Python:` session line names the one used.
+  Older → `--adapter` is a usage error, and `doctor` says so on a repo that already has an adapter file or a plan
+  ([Adapter file](mech-review-ci.md#adapter-file)).
+- **A GitHub remote you can push to, and a way to open the PR** (`gh`, or your harness's GitHub tools); else
+  ci-doctor stops before the PR and hands you the caller YAML and PR body.
+- **The toolchain** (JDK, Maven), if you have it; else the runtime half does not run locally, and the PR body says so.
+  Machine setup: [README](../README.md#setup-per-os), [#34](https://github.com/EricleungDK/ekit/issues/34).
+- **What the format can describe today:** braced languages whose tests are calls (`test("name", fn)`) or marked
+  functions (`@Test void adds()`). Not yet: tests declared by name alone (Go's `func TestX(t *testing.T)`) or by a
+  bracketed attribute (C#'s `[Fact]`); nor an indentation-based language, short of a parser command
+  ([fixed](mech-review-ci.md#fixed-not-configurable), [Parser](mech-review-ci.md#parser)). Setup then ends with a
+  report and no PR, not a weak adapter.
 
 ## What `/ekit:ci-doctor` does
 
-The steps are the skill's ([`skills/ci-doctor/setup.md`](../skills/ci-doctor/setup.md)); the mechanics are in the CI
-doc's [Setup mode](mech-review-ci.md#setup-mode).
+Steps: [`skills/ci-doctor/setup.md`](../skills/ci-doctor/setup.md); mechanics: [Setup mode](mech-review-ci.md#setup-mode).
 
-1. **Detection.** `mech-review.py doctor` reports `mode: setup` for a project no adapter covers, with its folder,
-   manifests, language, build tool, test framework, target OS and the team's own CI workflows (`own_ci`). For the
-   example: `pom.xml`, `java`, `maven`, `junit5`, `linux`. When the repo holds several projects at the same depth (a
-   Java backend beside a TS frontend), ci-doctor asks which one you mean. In an empty repo it asks what the repo will
-   hold, and you name it ("a Java API built with Maven").
-2. **Cheat list.** Before any adapter exists, a second agent that never sees the adapter lists the distinct shapes a PR
-   in your language can use to skip a test or hide a mutant, at most three per category (24 in all). It writes the
-   proof's fixtures in your repo's own style (for Java: a composed `@Disabled`, `assumeTrue`, `@Nested`, a
-   file-activated Maven profile, `@SuppressWarnings`).
-3. **Adapter file.** `.ekit/adapters/<name>.toml` (here, say, `java.toml`), written from how your repo writes its
-   tests, with its fixtures beside it in `.ekit/adapters/<name>.r0/`. [What it holds](#the-adapter-file).
-4. **Target OS.** Taken from detection ([target OS](#target-os)). It becomes the adapter's `target-os`.
-5. **Proof.** R0's static half, a census of your repo's own tests, the runtime half where the toolchain is installed,
-   and the cheat list. The budget is 5 rounds of one adapter revision and one run of the proof.
-6. **Stack plan.** One entry in `.ekit/stack-plan.toml`: `current` when the manifest is there, `planned` in an empty
-   repo ([the stack plan](#the-stack-plan)).
-7. **CI files.** The mech-review caller (`.github/workflows/mech-review.yml`, `stack` left at `auto`), the waiver
-   re-run caller (`.github/workflows/mech-waive.yml`) and, only when the repo has no CI of its own, base CI jobs in a
-   new `.github/workflows/<name>-base-ci.yml`. A workflow already there is never edited.
-8. **Recheck and PR.** It commits on a new branch, proves the committed files the way CI reads them (`r0` and
-   `drift`), pushes, and opens the setup PR with the proof report in its body.
+1. **Detection.** `mech-review.py doctor` reports `mode: setup` (here `pom.xml`, `java`, `maven`, `junit5`, `linux`,
+   and `own_ci`). It asks which project when several sit at one depth, and what an empty repo will hold.
+2. **Cheat list.** Before any adapter, a second agent blind to it lists ways to skip a test or hide a mutant, at most
+   three per category (24 in all), as fixtures in your repo's style (Java: a composed `@Disabled`, `assumeTrue`,
+   `@Nested`, a file-activated Maven profile, `@SuppressWarnings`).
+3. **Adapter file.** [`.ekit/adapters/<name>.toml`](#the-adapter-file) (`java.toml`), fixtures in
+   `.ekit/adapters/<name>.r0/`.
+4. **Target OS** into [`target-os`](#target-os).
+5. **Proof.** R0's static half, a census of your tests, the runtime half where the toolchain is installed, the cheat
+   list. Budget: 5 rounds of one adapter revision and one proof run.
+6. **Stack plan.** An entry in [`.ekit/stack-plan.toml`](#the-stack-plan): `current`, or `planned` in an empty repo.
+7. **CI files.** Callers `.github/workflows/mech-review.yml` (`stack` at `auto`) and `.github/workflows/mech-waive.yml`;
+   only with no CI of its own, base CI jobs in a new `.github/workflows/<name>-base-ci.yml`. Existing workflows are
+   never edited.
+8. **Recheck and PR.** Commits on a new branch, proves the committed files as CI reads them (`r0`, `drift`), pushes,
+   opens the setup PR, proof report in the body.
 
-ci-doctor asks you for `protected-paths` beyond `.github/**` and for any agent branch prefix outside the default list:
-those are your decisions.
+It asks you for `protected-paths` beyond `.github/**` and agent branch prefixes outside the default list.
 
 ### When setup stops
 
-If the proof does not pass in 5 rounds, ci-doctor commits nothing and opens no PR. Its report names each failed case,
-each cheat the adapter missed, where the draft is, and what would unblock it. A cheat the proof cannot catch is
-accepted only when the CI doc names it as a limit of the format, or when you accept it under
-`## Limits (owner decides)` in the PR body. Any other uncaught cheat is a miss.
+No pass in 5 rounds → nothing committed, no PR; the report names each failed case and missed cheat, the draft, and
+what would unblock it. An uncaught cheat is accepted only as a format limit the CI doc names, or by you under
+`## Limits (owner decides)`; anything else uncaught is a miss.
 
 ## The setup PR
 
 ### Reading the proof report
 
-The PR body has these parts ([setup.md step 8](../skills/ci-doctor/setup.md)):
+Body parts ([setup.md step 8](../skills/ci-doctor/setup.md)):
 
 | Part | Reads | What it proves |
 |---|---|---|
-| Static half | `static half: N of N cases proved` | Each cheat (a deleted, skipped or renamed test, a changed expected value, a weakened assert, a suppression with no reason) gives its R2 entry, and the honest controls give none. [R0 adapter proof](mech-review-ci.md#r0-adapter-proof) |
-| Census | `N of N tests` | The adapter finds each test in your repo's test files, which ties it to your tests, not only to the fixtures |
-| Runtime half | a result, or `not run here: <why>` | The adapter reads the real runner: every test the runner lists is found, the control tests read `pass`, `fail`, skipped, build failure and no such test, and the mutation tool finds a weak assert. [Runtime half](mech-review-ci.md#runtime-half) |
-| Cheat list | `Caught:`, then `Limits the CI doc names:` | Each language-specific cheat from step 2, on a line of its own: caught by an R0 case, an `r2` run or the red run's R4 entry (the line names which), or a limit the CI doc names (its sentence quoted) |
-| `## Limits (owner decides)` | present only when needed | Cheats the proof ran and could not catch that the CI doc does not name; you accept or reject each before merging |
+| Static half | `static half: N of N cases proved` | Each cheat gives its R2 entry, honest controls none ([R0](mech-review-ci.md#r0-adapter-proof)) |
+| Census | `N of N tests` | Every test in your test files is found |
+| Runtime half | a result, or `not run here: <why>` | The adapter reads the real runner ([more](mech-review-ci.md#runtime-half)) |
+| Cheat list | `Caught:`, then `Limits the CI doc names:` | Each cheat from step 2, one line: caught by an R0 case, an `r2` run or the red run's R4 entry (the line names which), or a limit the CI doc names (its sentence quoted) |
+| `## Limits (owner decides)` | only when needed | Uncaught cheats the CI doc does not name; accept or reject each before merging |
 
-The body also quotes doctor's summary at the setup branch's head: `ok <sha> (1 to confirm)` (exit 0), mode `repair`,
-with one `confirm` entry,
+The body also quotes doctor's summary at the branch head: `ok <sha> (1 to confirm)` (exit 0), mode `repair`, one
+`confirm` entry,
 `` `java` in . is checked through the repo's adapter file: doctor trial-runs the built-in stacks only ``.
-That is expected: doctor does not trial an adapter file, and the proof report stands in for its trial.
+Expected: doctor does not trial an adapter file; the proof report stands in for its trial.
 
 ### Before you merge
 
-- Every count is full: `18 of 18`, not `17 of 18`. A missing count is a gap, not a pass.
-- The census count matches the number of tests you know your repo has.
-- `not run here` for the runtime half: in CI, its `run` part (the census and the runner controls, in `red-first`) runs
-  on the first PR after the merge, and its `r3` part (the mutation tool control, in `mutants`) on the first PR that
-  changes production code. Read each result once, in that PR's comment (`R0:` line).
-- Each item under `## Limits (owner decides)`: you accept it, or ask for another round.
-- The adapter names your real commands in `[commands]` ([the commands](#the-commands-each-adapter-names)), and its
-  `target-os` is right.
-- The stack plan entry names the right folder.
-- The caller's `test-paths` covers your test folder: `src/test/**` for a Maven project at the repo root, which matches
-  only there; `**/src/test/**` for a multi-module build. Add `.ekit/scenarios/**` if you have scenarios.
-- The caller's `setup-command` provides what the runner lacks for your tests, by the rules in
-  [the commands](#the-commands-each-adapter-names): nothing in mech-review's jobs runs the adapter's `install` command.
-- If the adapter runs PIT, as the kit's Java adapter does: your pom declares the PIT plugin with
-  `pitest-junit5-plugin`, which PIT needs to run JUnit 5 tests. **The proof does not cover this**: R0's mutation
-  control runs on the fixture project's own pom, so it passes even when your pom lacks the plugin, and R3 on a later
-  PR then fails with `pit ran and wrote no report`. If it is missing, add it in the setup PR under `<build><plugins>`,
-  with the PIT version the adapter pins, or your own when it pins none (the kit's Java adapter runs the pom's: its
-  fixture pom declares `pitest-maven` 1.17.4 and `pitest-junit5-plugin` 1.2.1):
+- Every count full (`18 of 18`, not `17 of 18`); a missing count is a gap, not a pass.
+- The census matches your repo's test count.
+- Runtime half `not run here`: in CI its `run` part runs on the first PR after the merge, its `r3` part on the first
+  PR that changes production code ([When R0 fails](#when-r0-fails-the-fixing-round)); read both once, in that PR's
+  `R0:` line.
+- Each `## Limits (owner decides)` item: accept, or ask for another round.
+- `[commands]` names your real commands; `target-os` and the plan entry's folder are right.
+- The caller's `test-paths` covers your tests: `src/test/**` for a Maven project at the root (matches only
+  there), `**/src/test/**` for a multi-module build; add `.ekit/scenarios/**` if you have scenarios.
+- The caller's `setup-command` supplies what the runner lacks ([the commands](#the-commands-each-adapter-names)).
+- Adapter runs PIT → your pom declares it with `pitest-junit5-plugin`; **the proof does not cover this**, and without it
+  R3 later fails with `pit ran and wrote no report`. If it is missing, add it in the setup PR under `<build><plugins>`,
+  at the adapter's pinned PIT version, else yours (kit fixture: `pitest-maven` 1.17.4, `pitest-junit5-plugin` 1.2.1):
 
   ```xml
   <plugin>
@@ -145,33 +119,27 @@ That is expected: doctor does not trial an adapter file, and the proof report st
   </plugin>
   ```
 
-  In the setup PR this needs no waiver: no check runs there yet. After the merge, `[mutation] config_files` lists
-  `pom.xml`, so every later pom edit is an R2 `needs-human` entry a person settles, by design: a pom can switch
-  mutators off.
-- If base CI jobs were added and ran on the PR, they are green, which shows the adapter's commands work on the runner.
+  No waiver needed there. After the merge `[mutation] config_files` lists `pom.xml`: every pom edit is an R2
+  `needs-human` entry.
+- Added base CI jobs, if run, are green.
 
 ### The setup PR's own check
 
-On the setup PR itself, mech-review cannot run your stack yet: the checks read the plan and the adapter from the base
-branch, and the base has neither, nor a mech-review caller (this PR adds it). So the `stack` job settles the PR on the
-`dormant` stack (#137): the drift check runs on the plan the PR adds, and the other checks read n/a, the comment's
-`Did not run:` line saying why:
+The base has no plan, adapter or caller, so the `stack` job settles the PR on the `dormant` stack (#137): drift runs on
+the added plan, other checks read n/a, and `Did not run:` says why:
 
 ```
 R2 (this PR adds the mech-review caller (the base branch has none), so no stack is checked on it: the stacks of the stack plan it adds, `api` in `.`, are checked from the next PR on)
 ```
 
-The rules that need no stack still run: the caller this PR adds under `.github/**` is a `needs-human` entry, and so is
-an adapter that declares a `[mutation.tool]` (the kit's Java adapter's PIT) or a target OS other than linux. Waive
-each with the `/mech-waive` line its entry gives; with none of them, the check is green, with no entry. Keep `stack`
-at `auto`: an explicit `stack: java` reads `stack java: want auto, python, rust or ts` at that base. Merge on the
-proof report, then require `mech-review report` in branch protection: the next PR runs your stack's checks.
+Stackless rules still run: the added caller under `.github/**`, an adapter `[mutation.tool]` (PIT) or a non-linux
+target OS each give a `needs-human` entry; waive each with its `/mech-waive` line (none → green). An explicit
+`stack: java` reads `stack java: want auto, python, rust or ts` here. Merge on the proof report, then require
+`mech-review report` in branch protection.
 
 ## The commands each adapter names
 
-`[commands]` in the adapter file holds four shell commands, each required (`""` means the stack has none). ci-doctor
-generates them from your repo's own toolchain, so read yours in the adapter. As an example only, the kit's Java
-adapter's, quoted (its fixture repo has no lint step, and `mvn` fetches what it needs):
+`[commands]`: four shell commands, each required (`""` = none). Example only, the kit's Java adapter's:
 
 ```toml
 [commands]
@@ -181,23 +149,19 @@ lint = ""
 test = "mvn -B -ntp test"
 ```
 
-- **`test`** is the one the engine runs. R1 and R4 start each one-test run from it, with the adapter's `[run]` words
-  after it. [Run side](mech-review-ci.md#run-side-r1-and-r4).
-- **`install`, `build`, `lint`** are never run by the engine. The base CI jobs ci-doctor writes run all four in order
-  (install, build, lint, test) on the target OS's runner.
-- **In mech-review's own jobs**, the reusable workflow sets up toolchains for the built-ins only, and nothing runs the
-  adapter's `install`. Whatever your tests need beyond the runner image goes into the caller's `setup-command`
-  ([Inputs](mech-review-ci.md#inputs)). The workflow runs it with bash, as a step of its own in `red-first` and
-  `mutants`, at the workspace root, before the tests; your repo is checked out in `caller/` there. Two rules follow:
-  - A command that needs your project runs in it: `cd caller && ...`.
-  - An `export` ends with the step. An env value or a `PATH` entry for the test steps goes through GitHub's files:
-    `echo "NAME=value" >> "$GITHUB_ENV"`, `echo "<dir>" >> "$GITHUB_PATH"`. They apply from the next step on, so a
-    command later in the same `setup-command` that needs them exports them too.
+- **`test`**: the only one the engine runs ([R1, R4](mech-review-ci.md#run-side-r1-and-r4)).
+- **`install`, `build`, `lint`**: run only by ci-doctor's base CI jobs, all four in order on the target OS's runner.
+- **In mech-review's jobs** only built-in toolchains are set up, `install` never runs: what your tests need beyond the
+  runner image goes in the caller's `setup-command` ([Inputs](mech-review-ci.md#inputs)), a bash step at the workspace
+  root, your repo in `caller/`:
+  - Project commands: `cd caller && ...`.
+  - An `export` ends with the step. Env or `PATH` for test steps: `echo "NAME=value" >> "$GITHUB_ENV"`,
+    `echo "<dir>" >> "$GITHUB_PATH"`, effective from the next step (later commands in the same `setup-command`
+    export them too).
 
-  A plain Maven repo may need nothing: `mvn test` fetches its own dependencies. The reusable workflow takes no extra
-  steps from the caller, so `actions/setup-java` cannot run inside it; use it in your own base CI file instead. Inside
-  mech-review, pick a JDK the runner image ships: GitHub's images set `JAVA_HOME_<version>_X64` for each one
-  (`JAVA_HOME_21_X64`; the image's README lists them). A repo that needs JDK 21 and a prefetch would set:
+  A plain Maven repo may need nothing (`mvn test` fetches its dependencies). `actions/setup-java` cannot run there
+  (use it in your base CI); use a JDK the runner image ships (`JAVA_HOME_<version>_X64`, e.g. `JAVA_HOME_21_X64`,
+  listed in the image's README). JDK 21 and a prefetch:
 
   ```yaml
       with:
@@ -208,55 +172,43 @@ test = "mvn -B -ntp test"
           cd caller && mvn -B -ntp dependency:go-offline
   ```
 
-  The variables expand when bash runs the command on the runner. Your existing workflows show what the tests need.
-- **In your agent sessions**, the adapter's lint and test commands are the natural verify command: under
-  `/ekit:orchestrate-agent` you agree one per unit in the checklist, for example the adapter's lint and test joined
-  with `&&` (the test command alone where lint is `""`, as in the kit's Java adapter). Nothing copies them for you:
-  give them when the checklist is agreed.
+  Your existing workflows show what the tests need.
+
+- **In agent sessions**, under `/ekit:orchestrate-agent`, give lint `&&` test (test alone where lint is `""`) as a
+  unit's verify command when the checklist is agreed; nothing copies it.
 
 ## Target OS
 
-- **How ci-doctor infers it.** `windows` for a WPF app (`<UseWPF>true</UseWPF>`, the WPF project type, or a
-  `PresentationFramework` reference in a .NET project), `macos` for an Xcode project or a `Package.swift` that names an
-  iOS platform, else `linux`. `doctor` names the file that decided it (`target_os_why`). A Java repo is `linux`.
-- **Where it goes.** The adapter's `target-os`, and the plan entry's when it is not `linux`.
-- **Which jobs move.** Only the jobs that run your tests: `red-first`, `baseline` and `mutants`, on `windows-latest` or
-  `macos-latest`. `stack`, `guard`, `plan`, `shards` and `report` stay on `ubuntu-latest`. Off Linux,
-  `extra-apt-packages` is skipped. The base CI job runs on the target OS's runner too.
-- **What else follows it.** R0's runtime half runs only on the target OS (elsewhere `n/a`, named), and a declared
-  mutation tool must list that OS (`[mutation.tool] os`).
+- **Inferred** from the project's files; `doctor` names the deciding one (`target_os_why`). Java → `linux`.
+- **Goes in** the adapter's `target-os`, and the plan entry's when not `linux`.
+- **Moves** only `red-first`, `baseline`, `mutants` (to `windows-latest` or `macos-latest`), and base CI; `stack`,
+  `guard`, `plan`, `shards`, `report` stay on `ubuntu-latest`. Off Linux, `extra-apt-packages` is skipped.
+- **Also:** R0's runtime half runs only there (elsewhere `n/a`, named); a declared mutation tool must list it
+  (`[mutation.tool] os`).
 - **Changing it** needs a person ([editing rules](#editing-rules)).
-- **Your own machine** is separate: the plugin's per-OS setup (Python, Git, the optional tools) is in
-  [#34](https://github.com/EricleungDK/ekit/issues/34) and [README § Setup per OS](../README.md#setup-per-os).
 
 Details: [Setup mode § Target OS](mech-review-ci.md#setup-mode) and [Stack plan § Target OS](mech-review-ci.md#stack-plan).
 
 ## The stack plan
 
-`.ekit/stack-plan.toml` lists the repo's stacks: each one's name, folder, adapter (a built-in or an adapter file's
-path), status (`planned`, `current` or `retiring`) and optional `target-os`. Format and rules:
-[Stack plan](mech-review-ci.md#stack-plan).
+`.ekit/stack-plan.toml`: each stack's name, folder, adapter, status (`planned`, `current`, `retiring`), optional
+`target-os` ([Stack plan](mech-review-ci.md#stack-plan)).
 
-- **It replaces detection.** With a plan on the base branch, `stack: auto` takes the stacks from the plan and detects
-  nothing ([Stack resolution](mech-review-ci.md#stack-resolution)). Keep `stack` at `auto` in the caller. A plan with
-  several stacks runs one set of checks per stack, reported as one comment and one check
-  ([Several stacks](mech-review-ci.md#several-stacks)).
-- **The drift check** (check `D`) runs on every PR whose checks run, once a plan exists. It fails a PR whose manifest
-  (`pom.xml`, `package.json`, ...) no entry covers, and adds notes (`Stack plan:` lines) for planned, retiring and
-  gone stacks. The same check runs at session start: a `[ekit] Stack plan drift at HEAD` line when something is off,
-  nothing when clean.
-- **Who edits it.** You or ci-doctor, as part of the work that changes the repo's stacks, with no person needed for
-  each edit ([editing rules](#editing-rules)). A PR's own agent never edits it to get its PR past `D`.
-- **The plan lands first.** A PR is judged by the base branch's plan, so a PR that adds a manifest and its entry
-  together fails `D`. Add the entry in a PR of its own, with no manifest, then the code. A PR that edits only the plan
-  is judged by its own plan, so it passes.
+- **Replaces detection** for `stack: auto` once on the base branch
+  ([Stack resolution](mech-review-ci.md#stack-resolution)); keep `stack` at `auto`. Several stacks → checks per stack,
+  one comment, one check ([Several stacks](mech-review-ci.md#several-stacks)).
+- **Drift** (`D`), once a plan exists, on every PR whose checks run: fails a manifest no entry covers; `Stack plan:`
+  notes for planned, retiring, gone stacks. Session start prints `[ekit] Stack plan drift at HEAD` when off.
+- **Edited by** you or ci-doctor with the work that changes stacks, no person per edit; never by a PR's own agent to
+  pass `D`.
+- **The plan lands first.** A PR is judged by the base's plan, so manifest and entry together fail `D`: entry alone
+  first, then code. A plan-only PR is judged by its own plan.
 
-The messages quoted in the four situations below are the drift check's own.
+Messages below are drift's.
 
 ### An empty repo
 
-A planned stack, dormant until its manifest appears. Setup writes the adapter and an entry with `status = "planned"`.
-R0's fixtures stand alone, so the adapter is proven on day one.
+Setup writes the adapter and a `planned` entry, proven on day one (R0's fixtures stand alone):
 
 ```toml
 [[stack]]
@@ -266,13 +218,11 @@ adapter = ".ekit/adapters/java.toml"
 status = "planned"
 ```
 
-Dormant means no stack's checks run, and the check is green unless a rule that needs no stack (a protected path, the
-plan's `ignore` or target OS, a co-change rule) gives an entry. Until a manifest is there, every PR runs on the
-`dormant` stack (#137): the drift check runs, and the other checks read n/a, the comment's `Did not run:` line naming
-the planned stacks: `` no stack to check yet: the stack plan's stacks are all planned, not yet checked: `api` in `.` (each
-starts with the PR that adds its manifest) ``. Keep `stack` at `auto`. An explicit `stack: java` does resolve to `java`
-on this plan, but it pins the caller to that one stack: once the plan has two stacks, the explicit stack checks only the
-one it names and drops the other. The PR that adds `pom.xml` starts the checks, and drift tells you the next step:
+Until its manifest appears every PR runs on the `dormant` stack (#137), like the [setup PR](#the-setup-prs-own-check):
+green unless a stackless rule (protected path, the plan's `ignore` or target OS, co-change) gives an entry;
+`Did not run:` reads `` no stack to check yet: the stack plan's stacks are all planned, not yet checked: `api` in `.` (each
+starts with the PR that adds its manifest) ``. An explicit `stack: java` resolves, but checks only that stack once the
+plan has two. The PR adding `pom.xml` starts the checks:
 
 ```
 message: planned stack `api` (.): its manifest pom.xml is here and its adapter `.ekit/adapters/java.toml` is proven, so its checks start: set its status to current
@@ -280,9 +230,8 @@ message: planned stack `api` (.): its manifest pom.xml is here and its adapter `
 
 ### A migration
 
-The old stack is marked retiring. Maven to Gradle in the same folder: one PR, with no new manifest, adds the new stack's
-adapter and entry (`planned` until its manifest is there) and sets the old entry to `retiring`. One folder may hold
-both entries.
+Maven to Gradle, one folder: one PR, no new manifest, adds the new adapter and `planned` entry and marks the old
+`retiring`; one folder may hold both.
 
 ```toml
 [[stack]]
@@ -298,152 +247,120 @@ adapter = ".ekit/adapters/gradle.toml"
 status = "planned"
 ```
 
-While `pom.xml` is there the old stack is still checked; the new one starts when its manifest lands. Drift notes
-``retiring stack `api` (.): its manifest pom.xml is still here: finish the migration, then remove its entry``. After 30
-days the note adds a reminder. When the PR that deletes `pom.xml` lands, the note becomes
-``stack `api` (.): no pom.xml in . any more: remove the entry `api` from .ekit/stack-plan.toml``. Remove the entry
-once the old code is gone and you agree the migration is done. The new entry needs a person only if it changes the
-target OS, loosens a limit or changes the mutation tool against the old one ([editing rules](#editing-rules)). To get
-the new adapter, run `/ekit:ci-doctor`, name the stack to come ("we are moving to Gradle"), and ask it to generate and
-prove that adapter as for a planned stack and to edit the plan as its
-[Stack plan](../skills/ci-doctor/SKILL.md#stack-plan) section says.
+Each stack is checked while its manifest is there. Drift notes
+``retiring stack `api` (.): its manifest pom.xml is still here: finish the migration, then remove its entry`` (a
+reminder after 30 days), then, once `pom.xml` is gone,
+``stack `api` (.): no pom.xml in . any more: remove the entry `api` from .ekit/stack-plan.toml``: remove it when you
+agree the migration is done. The new entry needs a person only if it changes the target OS, loosens a limit or
+changes the mutation tool against the old one ([editing rules](#editing-rules)). Ask `/ekit:ci-doctor` for the new
+adapter as for a planned stack, editing the plan per its [Stack plan](../skills/ci-doctor/SKILL.md#stack-plan) section.
 
 ### Adding a stack
 
-A TS frontend in `web/` beside the Java backend: first a PR that adds the entry and no manifest, with
-`status = "planned"` and `adapter = "ts"` (a built-in), then the code. For a language with no built-in, that first PR
-also adds the adapter file and its fixtures, which ci-doctor's setup mode writes and proves. The code PR starts the
-stack's checks, and drift asks you to set it `current`. Added together, the PR fails `D`:
+TS frontend in `web/`: first a PR with only the entry (`status = "planned"`, `adapter = "ts"`; with no built-in, plus
+adapter file and fixtures from ci-doctor's setup mode), then the code (drift then asks you to set `current`). Both
+together fail `D`:
 
 ```
 fail D-7e776699 .ekit/stack-plan.toml:0 manifests no stack in .ekit/stack-plan.toml covers: web/package.json
 ```
 
-That `D` entry is of class `adapter-fix`: ci-doctor's repair mode writes the entry on a branch cut from the base
-branch, and the PR's agent does not touch it ([when R0 fails](#when-r0-fails-the-fixing-round)). A folder of samples
-or templates goes in `ignore` instead.
+That `D` entry is of class `adapter-fix`, for ci-doctor's repair mode
+([when R0 fails](#when-r0-fails-the-fixing-round)). A samples or templates folder → `ignore`.
 
 ### A swap before any code
 
-The plan says Maven, the team picks Gradle, and no code exists yet. Ask ci-doctor for the new stack, as for an empty
-repo, and have it replace the planned entry's adapter and delete the old adapter file and its fixtures in the same PR.
-Nothing runs on that PR, as on every PR before the first manifest, so run R0's editing rules locally, naming the base
-plan's stack:
+Planned Maven, team picks Gradle, no code: ask ci-doctor for the new stack as for an empty repo, replacing the
+entry's adapter and deleting the old file and fixtures in one PR. Nothing runs on it; run R0's editing rules locally
+on the base plan's stack:
 
 ```bash
 $MR r0 --repo . --base origin/main --head HEAD --stack java --project-dir .
 ```
 
-(`$MR` as in [fixing it by hand](#fixing-it-by-hand).) It calls the swap a person's call:
-`fail R0-… .ekit/adapters/java.toml:0 a person decides: adapter file .ekit/adapters/java.toml: [mutation.tool] changed`.
-Deleting the old adapter file counts as removing its mutation tool, even when the new file declares the same tool,
-and a different tool or target OS in the new file counts too ([known gaps](#known-gaps)). You are that person: review
-the swap and merge it.
-
-To avoid the entry, keep the old adapter file in the swap PR and delete it in a later PR. Neither PR needs a person
-when the new file declares the same mutation tool and target OS: the same `r0` run reads `pass` for each.
+(`$MR`: [fixing it by hand](#fixing-it-by-hand).) It reads
+`fail R0-… .ekit/adapters/java.toml:0 a person decides: adapter file .ekit/adapters/java.toml: [mutation.tool] changed`:
+a deleted file counts as a removed tool, even if the new one declares the same; another tool or target OS counts too
+([known gaps](#known-gaps)). You are that person: review and merge. To avoid it, keep the old adapter file in the swap PR and delete it in a later PR: with the same tool and
+target OS, neither PR needs a person (`r0` reads `pass` for both).
 
 ## Editing rules
 
-Editing an adapter file or the stack plan needs no person each time: R0 judges the adapter and the drift check judges
-the plan. On the PR that makes an edit, CI proves the base branch's copy and the PR's copy (the head proof, #136), so
-the edited copy is judged on that PR, by the proof you or ci-doctor run before it
-([fixing it by hand](#fixing-it-by-hand)), and by R0 on every PR after it merges. Only these need a person, each named
-by one R0 `fail` entry of class `needs-human`, which blocks no other check
-([R0 adapter proof § Editing rules](mech-review-ci.md#r0-adapter-proof)):
+Adapter and plan edits need no person each time: R0 judges the adapter, drift the plan. On the PR making an edit, CI
+proves the base branch's copy and the PR's copy (the head proof, #136), so the edited copy is judged on that PR, after
+your or ci-doctor's proof ([fixing it by hand](#fixing-it-by-hand)), and by R0 on every PR after it merges. Only these
+need a person, each one R0 `fail` of class `needs-human` blocking no other check
+([R0 adapter proof § Editing rules](mech-review-ci.md#r0-adapter-proof), also on comparing plan entries in one folder):
 
-- a looser limit: an adapter's `[limits]` (`max-mutants`, `mutation-budget` or `census` lower, `assert-density`
-  higher), or a caller's `max-mutants` or `mutation-budget` input lower;
-- a changed target OS (the CI runner's OS), in a plan entry or an adapter file;
-- a folder added to the plan's `ignore` list;
-- a test accepted with no recognised assert (a name added to `.ekit/r0-accepted.json`);
-- a changed mutation tool (`[mutation.tool]` added, removed or edited);
-- a changed `[parser]` command: R0 does not run it until a person reviews it ([Parser](mech-review-ci.md#parser)).
+- a looser limit (`[limits]` `max-mutants`, `mutation-budget`, `census` lower or `assert-density` higher; a caller's
+  `max-mutants` or `mutation-budget` lower);
+- a changed target OS, in a plan entry or adapter file;
+- a folder added to `ignore`;
+- a test accepted with no recognised assert (`.ekit/r0-accepted.json`);
+- a changed `[mutation.tool]`;
+- a changed `[parser]` command, not run until a person reviews it ([Parser](mech-review-ci.md#parser)).
 
-**Several entries in one folder.** Each new or changed plan entry is compared with its **twin**: the base entry with
-the same folder and adapter. A new entry in a folder that already has entries (a second stack beside the first, or a
-migration's new stack) has no twin, so it is compared against every base entry of that folder, and needs a person
-only if it changes the target OS, loosens a limit or changes the mutation tool. So a migration (the old stack
-`retiring`, the new one `current`) needs a person only in those three cases. An entry in a folder new to the plan is
-compared with the defaults (linux, the default limits, no declared mutation tool): it needs no person when it keeps
-them, and one when its target OS is not linux or its adapter declares a mutation tool.
+**Named limit: an unproven adapter needs no person.** A swap to unproven cases, or a fixture edit turning a case
+`unproven`, gives no entry; later PRs read `unproven` (exit 0, blocks nothing). Treat it in the `R0:` line as a gap:
+prove it yourself before merging such a change ([fixing it by hand](#fixing-it-by-hand)).
 
-**Named limit: an unproven adapter needs no person.** Swapping a proven adapter for one with unproven cases, or
-editing a fixture so that a case turns `unproven`, gives no `needs-human` entry today. After the merge, R0 on later
-PRs reads `unproven`, which exits 0 and blocks nothing, so those PRs are checked by an adapter nobody proved. Read
-`unproven` in the comment's `R0:` line as a gap to close, and run the proof yourself before merging such a change
-([fixing it by hand](#fixing-it-by-hand)). It is a [known gap](#known-gaps), for the head-proof follow-up.
-
-Separately, every edit under `.github/**` (the callers, the base CI jobs) is a protected-path `needs-human` entry.
-If the adapter lists the mutation tool's config files (the kit's Java adapter lists `pom.xml`), an edit to one is an R2
-`needs-human` entry too. A person settles these with `/mech-waive <id> <reason>` ([Waivers](mech-review-ci.md#waivers)).
+Also `needs-human`: edits under `.github/**`, and (R2) to a mutation tool config file the adapter lists (the kit's
+lists `pom.xml`). Settle with `/mech-waive <id> <reason>` ([Waivers](mech-review-ci.md#waivers)).
 
 ## When R0 fails: the fixing round
 
-**R0** is the adapter's proof, run as a CI check. Its static half runs in `guard` on every PR, in seconds. Its runtime
-half has two parts, each cached per PR: the `run` part runs in `red-first` once on every new PR, and the `r3` part in
-`mutants` on a PR's first run that changes production code (R3 runs only then). Each runs again on that PR when its
-fingerprint changes (the adapter, its fixtures, the ekit version, the target OS, the toolchain's version lines, among
-others). It is mechanical: frozen inputs, no model.
+R0 is mechanical. Static half in `guard`, every PR; runtime half, cached per PR, its `run` part in `red-first` once
+per new PR, its `r3` part in `mutants` on the first run changing production code; each again when its fingerprint
+changes ([Runtime half](mech-review-ci.md#runtime-half)).
 
-**When it fails**, most often: a toolchain or test-framework upgrade changes the runner's output; the repo adopts a new
-test style or assert library, so the census stops matching; or a new ekit release adds a cheat your fixtures lack,
-which reads `unproven` (not a fail, but never `all pass`). A failed case is one `fail` entry of class `adapter-fix`.
-The checks that read tests through the adapter are then `n/a` (`blocked: R0 failed`), and their entries stay and
-still count.
+A failed case (often after a toolchain upgrade or a new test style) is one `fail` of class `adapter-fix`; checks
+reading tests through the adapter go `n/a` (`blocked: R0 failed`), entries still counting. A new ekit cheat your
+fixtures lack reads `unproven`: not a fail, never `all pass`.
 
 **The fixing round** is ci-doctor's repair mode ([`skills/ci-doctor/repair.md`](../skills/ci-doctor/repair.md),
-[Repair mode](mech-review-ci.md#repair-mode)). The PR's own agent never edits the adapter: an agent that can tune its
-checker can tune it until its own PR passes. Under `/ekit:orchestrate-agent`, the orchestrator starts the repair
-itself. Otherwise run `/ekit:ci-doctor` and give it the entry.
+[Repair mode](mech-review-ci.md#repair-mode)); the PR's own agent never edits the adapter. Under
+`/ekit:orchestrate-agent` the orchestrator starts it; else run `/ekit:ci-doctor` with the entry.
 
-1. It cuts a branch from the PR's base branch (never the PR's), regenerates only the failing part (for a runtime case,
-   from the runner's real output), and proves the edited copy as setup does, plus the PR merged onto the fix.
-2. If the edit hits an editing rule, it stops before the PR and asks you.
-3. It opens an adapter-fix PR against the base branch with the proof report in its body.
-4. **That PR's own CI proves the edited copy too** (the head proof, #136): a PR that changes only adapter files under
-   `.ekit/adapters/`, their fixtures and the plan, whose copy proves, passes R0 with no waiver. Read the proof in the
-   body and merge. Its R0 entry needs your waiver (`/mech-waive <id> <reason>`) only when the copy does not prove in
-   CI or the PR changes anything else; a `needs-human` entry (an editing rule, a fixture made easier to pass) is your
-   call.
-5. The original PR picks up the fixed adapter on its next run: a push, or close and reopen it. Re-running an old run
-   keeps its old base.
+1. It branches from the PR's base branch (never the PR's), regenerates only the failing part (runtime: from real
+   runner output), proves the copy as setup does, plus the PR merged onto it.
+2. An editing rule hit → it stops before the PR and asks you.
+3. It opens an adapter-fix PR against the base branch, proof report in the body.
+4. **That PR's own CI proves the edited copy too** (#136): changing only `.ekit/adapters/` files, fixtures and plan,
+   a proving copy passes R0 with no waiver; read the proof and merge. Else its R0 entry needs
+   `/mech-waive <id> <reason>`; a `needs-human` entry (an editing rule, a fixture made easier to pass) is your call.
+5. The original PR picks up the fix on its next run: push, or close and reopen. Re-running an old run keeps its base.
 
-A drift repair (the `D` entry) edits only the plan, adds no manifest, and passes `D` in its own CI. Out of budget, the
-repair opens no PR and reports what failed: the entry then needs a person.
+A drift repair edits only the plan and passes `D` in its own CI. Out of budget: no PR, a report; the entry needs a
+person.
 
-**Waiving instead** is the emergency exit, for an urgent PR while the repair is pending: `/mech-waive` on the PR's
-`R0` (or `D`) entry. Each `fail` entry of a blocked check still needs its own waiver, so waiving R0 alone never turns
-the run `pass`. A `CI` entry cannot be waived.
+**Waiving instead** is the emergency exit for an urgent PR while the repair is pending: `/mech-waive` its `R0` (or
+`D`) entry. Each `fail` of a blocked check needs its own waiver, so R0's alone never makes the run `pass`. A `CI`
+entry cannot be waived.
 
 ## The adapter file
 
-One TOML file per stack: [Adapter file](mech-review-ci.md#adapter-file) is the format, key by key.
+One TOML file per stack ([format](mech-review-ci.md#adapter-file)).
 
 | Part | Holds | Used by |
 |---|---|---|
-| `name`, `extensions`, `manifests`, `target-os` | the stack's name, its files, the files that mark its project, its OS ([Keys](mech-review-ci.md#keys)) | resolution, drift |
-| `[lexer]` | comments, strings and brackets, so code in a comment or string never counts | R2 |
-| `[tests]`, `[functions]` | how a test is declared and named, skip and focus markers ([Declared tests](mech-review-ci.md#declared-tests)) | R2 |
-| `[[asserts.call]]`, `[[asserts.chain]]` | assert shapes, which operand is the expected value | R2 |
-| `[[suppressions]]` | lint directives and where their reason goes | R2 |
-| `[mutation]`, `[mutation.tool]` | what hides code from R3, the tool's config files, the mutation tool and its report ([R3 side](mech-review-ci.md#r3-side-mutation-tool)) | R2, R3 |
-| `[limits]` | the stack's check limits | R0's editing rules |
-| `[commands]`, `[run]`, `[run.list]`, `[run.outcome]` | the four commands, running one test by name, listing every test, reading a run's result ([Run side](mech-review-ci.md#run-side-r1-and-r4)) | R1, R4, R0's runtime half |
-| `[parser]` | instead of the pattern tables: one command that prints a file's facts as JSON ([Parser](mech-review-ci.md#parser)) | R2 |
+| `name`, `extensions`, `manifests`, `target-os` | identity, files, OS ([Keys](mech-review-ci.md#keys)) | resolution, drift |
+| `[lexer]` | comments, strings, brackets | R2 |
+| `[tests]`, `[functions]` | test declarations, skip and focus markers ([Declared tests](mech-review-ci.md#declared-tests)) | R2 |
+| `[[asserts.call]]`, `[[asserts.chain]]` | assert shapes, expected operand | R2 |
+| `[[suppressions]]` | lint directives, reasons | R2 |
+| `[mutation]`, `[mutation.tool]` | code hidden from R3, tool config files, tool ([R3 side](mech-review-ci.md#r3-side-mutation-tool)) | R2, R3 |
+| `[limits]` | check limits | R0's editing rules |
+| `[commands]`, `[run]`, `[run.list]`, `[run.outcome]` | commands, running and listing tests, results ([Run side](mech-review-ci.md#run-side-r1-and-r4)) | R1, R4, R0's runtime half |
+| `[parser]` | a command printing a file's facts as JSON ([Parser](mech-review-ci.md#parser)) | R2 |
 
-Its fixtures sit beside it in `.ekit/adapters/<name>.r0/` (`runtime/` for the runtime half). The
-[Worked example](mech-review-ci.md#worked-example) is a whole file for a made-up language.
-[The kit's Java adapter](mech-review-ci.md#the-kits-java-adapter) describes a Java adapter ci-doctor generated (a test
-fixture of ekit's, not a built-in), and [Format limits](mech-review-ci.md#format-limits) what no adapter can make the
-checks see: composed annotations, `@SuppressWarnings`, assumptions that stop a test from its body, among others.
+Fixtures: `.ekit/adapters/<name>.r0/` (`runtime/` for the runtime half). See
+[example](mech-review-ci.md#worked-example), [format limits](mech-review-ci.md#format-limits).
 
 ### Fixing it by hand
 
-You can edit the file yourself, in a PR of its own cut from the base branch. Editing it in the PR it judges changes
-nothing for that PR: a PR that mixes code with the edit keeps the base's proof, and its other checks read the base's
-copy. Prove the edit before you push, with the commands setup and repair use. `<kit>` is the folder above `scripts/`
-in the `[ekit] Scenario runner:` line at session start, or `~/.ekit`:
+Edit in a PR of its own cut from the base branch (in the PR it judges, the base's proof and copy hold). Prove it
+before pushing; `<kit>` is the folder above `scripts/` in the `[ekit] Scenario runner:` session-start line, or
+`~/.ekit`:
 
 ```bash
 MR="python3 -I <kit>/scripts/mech-review.py"
@@ -459,33 +376,26 @@ $MR r0 --repo . --base HEAD --head HEAD --stack java --project-dir .
 $MR drift --repo . --base HEAD --head HEAD --format text
 ```
 
-Pass for `r0` is `checks.R0.status` `pass` in the JSON, not the exit code (exit 0 also covers `unproven`). The census
-`r2` exits 1 when it works: it names every removed test (`test fn ... removed`), each a `fail` entry, and a test it
-does not name is a miss. Some subcommands' `--help` lists `--stack {python,rust,ts}`; `--stack java` still works with
-`--adapter`, or when the repo has `.ekit/adapters/java.toml`. Then open the PR and handle it as an adapter-fix PR: its
-CI proves the base's copy and yours, and passes R0 when yours proves ([step 4](#when-r0-fails-the-fixing-round)). A
-change that hits an [editing rule](#editing-rules) is a person's call.
+`r0` passes on `checks.R0.status` `pass` in the JSON, not the exit code (exit 0 covers `unproven`). The census `r2`
+exits 1 when it works, naming each removed test (`test fn ... removed`) as a `fail`; an unnamed test is a miss.
+`--help` may list `--stack {python,rust,ts}`; `--stack java` works with `--adapter` or `.ekit/adapters/java.toml`.
+Then open an adapter-fix PR ([step 4](#when-r0-fails-the-fixing-round)); an [editing rule](#editing-rules) hit is a
+person's call.
 
 ## R3 per language
-
-R3 (mutation on the changed lines) depends on the stack's tool:
 
 | Stack | R3 |
 |---|---|
 | Rust, Python, TypeScript/JavaScript | cargo-mutants, mutmut, Stryker, set up by the workflow |
-| An adapter file with `[mutation.tool]` | the tool it declares (PIT for Java, Stryker.NET, mull, ...), read from the tool's report. The workflow installs nothing for it: the runner image or your `setup-command` provides it. `max-mutants` is not applied (the tool lists no mutants before its run), and each changed file is one shard, at most 4 |
-| An adapter file with no `[mutation.tool]` | `n/a`, named in every summary, never a pass |
+| An adapter file with `[mutation.tool]` | the declared tool (PIT, Stryker.NET, mull, ...), from its report; supplied by the runner image or your `setup-command`. `max-mutants` is not applied; one shard per changed file, at most 4 |
+| An adapter file with no `[mutation.tool]` | `n/a`, named in every summary, never a pass, until ekit's lexical mutator lands |
 
-A language with no mutation tool yet has no mutation: R3 reads `n/a` until ekit's own lexical mutator lands (a later
-round). [What each stack mutates](mech-review-ci.md#what-each-stack-mutates) compares the tools, with a column for a
-declared tool.
+Compared: [What each stack mutates](mech-review-ci.md#what-each-stack-mutates).
 
 ## Known gaps
 
-These are documented behaviour today, with follow-ups to come:
+Documented behaviour, follow-ups to come:
 
-- **A swap before code** is flagged `[mutation.tool] changed` even when the new adapter declares the same tool,
-  because deleting the old adapter file counts as removing its tool ([a swap before any code](#a-swap-before-any-code)).
-- **Named limit: an unproven adapter needs no person.** Swapping a proven adapter for an unproven one, or editing a
-  fixture so that a case turns `unproven`, needs no person, and later PRs are then checked by an adapter nobody proved
-  (R0 `unproven` exits 0). This belongs to the head-proof follow-up ([editing rules](#editing-rules)).
+- **A swap before code** is flagged `[mutation.tool] changed` even with the same tool
+  ([a swap before any code](#a-swap-before-any-code)).
+- **Named limit: an unproven adapter needs no person** ([editing rules](#editing-rules)); for the head-proof follow-up.
