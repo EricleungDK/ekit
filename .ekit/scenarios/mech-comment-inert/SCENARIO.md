@@ -7,5 +7,5 @@
   2. Head deletes a test in each hostile file and changes `test_v`'s expected value to `@octocat <img src=x> [l](https://evil.example) | a |<U+202E><U+200B>`.
   3. `mech-review.py r2`, and `mech-review.py mutants --project-dir <that folder>` (R3 n/a: no manifest).
   4. `mech-comment.py --pr 1 --head <sha> --envelope r2=... --envelope mutants=...` against the kit's fake GitHub.
-- expected: exit 1; above the JSON block, no line's text outside code spans holds `@octocat`, `<img`, `<!--`, `](`, `www.`, `https://` or `Owned`; no heading but `## mech-review` and `### JSON`, no list item; three entry rows of 5 cells each, the two hostile file names shown as code; one `Did not run:` line naming R3, at most 300 characters; no raw U+202E or U+200B, their `\u` escapes shown.
+- expected: exit 1; above the JSON block, no line's text outside code spans holds `@octocat`, `<img`, `<!--`, `](`, `www.`, `https://` or `Owned`; no heading but `## mech-review`, no list item; three entry rows of 5 cells each, the two hostile file names shown as code; one `Did not run:` line naming R3, at most 300 characters; no raw U+202E or U+200B, their `\u` escapes shown.
 - children: plain

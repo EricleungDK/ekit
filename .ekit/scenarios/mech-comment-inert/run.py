@@ -52,7 +52,7 @@ for line in md.splitlines():
     for tok in ("@octocat", "<img", "<!--", "](", "www.", "https://", "Owned"):
         hasnt(f"live text of line {line[:60]!r}", text, tok)
     if line.startswith("#"):
-        if line not in ("## mech-review", "### JSON"):
+        if line != "## mech-review":
             fail(f"a heading rendered from PR text: {line!r}")
     if line.startswith(("- ", "* ", "+ ")):
         fail(f"a list item rendered from PR text: {line!r}")

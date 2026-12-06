@@ -50,7 +50,7 @@ c.eq("one Did not run line", len(dnr), 1)
 c.has("Did not run names R1 and the parser", dnr[0], "R1 (")
 c.has("Did not run names the exit code", dnr[0], "exited with status 3")
 heads = [ln for ln in text.splitlines() if ln.lstrip().startswith("#")]
-c.eq("headings outside the JSON block", heads, ["## mech-review", "### JSON"])
+c.eq("headings outside the JSON block", heads, ["## mech-review"])
 for ln in text.splitlines():
     c.eq("a rule line from the parser's output", ln.strip() in ("---", "***", "___"), False)
     c.eq("a mention outside a code span", "@" in c.outside_spans(ln), False)

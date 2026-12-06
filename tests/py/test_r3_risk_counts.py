@@ -188,7 +188,7 @@ class TestCommentRiskLine(unittest.TestCase):
                     {"branch": {"tested": 3, "total": 2}}, {"branch": {"tested": False, "total": 1}}):
             body = comment.render(env_with(dict(self.R3, by_risk=bad)))
             self.assertIn("R3 timing: 3/5 mutants, 2s wall", body, bad)
-            self.assertNotIn("by risk class", body.split("### JSON")[0], bad)
+            self.assertNotIn("by risk class", body.split(comment.JSON_SUMMARY)[0], bad)
 
 
 if __name__ == "__main__":
