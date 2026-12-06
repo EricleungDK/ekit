@@ -3,7 +3,7 @@ name: mistake-to-check
 description: Turn one agent mistake into a mechanical check, or one line saying why none. Use when an agent mistake should become a check (failure-triage, the review relay and finish hand each one over; so can retro), and to promote or remove a rule it made.
 ---
 
-One **mistake** in, one result out: the **change** that makes a machine catch it next time, or one `No check:` line saying why none is made. A rule in the agent docs was written and still broken; the result here is something that runs.
+One **mistake** in, one result out: the **change** that makes a machine catch it next time, or one `No check:` line saying why none. A rule in the agent docs was written and still broken; the result here is something that runs.
 
 `<kit>`: the ekit checkout (the `[ekit] Scenario runner:` session line names its `scripts/`; else `~/.ekit`). `<py>`: the `[ekit] Python:` session line's Python, else `python3`.
 
@@ -12,17 +12,17 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 - **The mistake**, one line: what the agent did, and the rule or expectation it broke.
 - **Its evidence**: the failing run (CI run, check entry, transcript) and the commit or PR that carries the mistake. Find what is missing with `git log` and `gh`; a mistake with no commit or PR to name gets `No check: <mistake>: no commit or PR to name as its incident`.
 
-**From ekit's own skills.** An agent invokes this skill itself at three moments: failure-triage, the orchestrator's review relay and finish each hand over an agent's mistake when they meet one. No retro run is needed for that.
+**From ekit's own skills.** The agent invokes this skill itself at three moments: failure-triage, the orchestrator's review relay and finish each hand over an agent's mistake they meet. No retro run is needed for that.
 
 **From `retro`** (optional). The owner's `retro` skill (outside this kit) finds a run's mistakes and hands them here one at a time, each with the mistake line, its evidence and, when it knows one, a second example. Run this skill once per mistake and give retro back that mistake's result line (step 4).
 
 ## 1. Filter
 
-Answer each question yes, with the answer written down, or stop at the first no with `No check: <mistake>: <the question>: <why>`.
+Answer each question yes, writing the answer down, or stop at the first no with `No check: <mistake>: <the question>: <why>`.
 
 1. **Decidable**: a machine says yes or no from files, the diff or an exit code, with no judgment. "The changelog did not change" is decidable; "the test is too weak" is judgment.
 2. **A class**: name a second, different example of the same mistake (another PR, another file, another run). One you cannot name makes it an **instance**: the test that fixed it already guards it.
-3. **Visible at check time**: what the check reads (the diff, the repo at head, a command's exit code) shows the mistake when the check runs. A mistake that shows only on another machine (local differs from CI, an OS the local run lacks) goes on to the environment row of step 2, whose result is an environment fix.
+3. **Visible at check time**: what the check reads (the diff, the repo at head, a command's exit code) shows the mistake when the check runs. A mistake that shows only on another machine (local differs from CI, an OS the local run lacks) goes on to step 2's environment row: an environment fix.
 4. **Worth its upkeep**: a repeat costs more (CI round trips, the owner's time) than the check does (its false positives, its two cases, its edits when the code moves).
 
 ## 2. Remove the possibility, then route
@@ -65,7 +65,7 @@ The check is one of ekit's gates: a hook, or a script whose exit code a skill st
 
 ### The environment: no rule
 
-The failure lives in a machine, not in the diff: no rule over the diff can see it. The change is the environment fix: the one command that runs what CI runs (`scripts/ci-local.py` for ekit's own work), a setup script, a pinned tool version, or a CI job on the missing OS (ekit's `hooks-macos`). When the fix already exists, the result is `No check: <mistake>: environment: <the fix that covers it>`.
+The failure lives in a machine, not in the diff, so no rule over the diff can see it. The change is the environment fix: the one command that runs what CI runs (`scripts/ci-local.py` for ekit's own work), a setup script, a pinned tool version, or a CI job on the missing OS (ekit's `hooks-macos`). When the fix already exists, the result is `No check: <mistake>: environment: <the fix that covers it>`.
 
 ## 3. Life of a rule
 
@@ -78,7 +78,7 @@ The orchestrator adds, promotes and removes rules on its own: no owner approval 
 
 ## 4. Result
 
-One result per mistake, its change committed on a branch of its own with its proof (the linter's two cases, the co-change rule's R0 and R2 runs, the gate's red-first test), and one line for the caller, retro and the finish report:
+One result per mistake: its change, committed on a branch of its own with its proof (the linter's two cases, the co-change rule's R0 and R2 runs, the gate's red-first test), and one line for the caller, retro and the finish report:
 
 - `Rule added: <id> (<where it lives>), from <incident>`
 - `Rule promoted: <id> to fail, after <the PRs it fired on>`
