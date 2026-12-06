@@ -21,7 +21,7 @@ Taster writes or updates scenarios and reports each finding with the scenario id
 
 ## 2. Scenarios
 
-Runner: use the `[ekit] Scenario runner:` line from session context (absolute path, same in plugin and cloud installs). Absent (harness without hooks): `<py> ~/.ekit/scripts/scenarios.py` (`<py>`: `python3`, else `py -3`, else `python`, the first that is 3.9+), after `git clone --depth 1 https://github.com/EricleungDK/ekit ~/.ekit` if missing; `<kit>` below = `~/.ekit`. Below, `RUN` = that command.
+Runner: the `[ekit] Scenario runner:` line from session context (absolute path, same in plugin and cloud installs). Absent (harness without hooks): `<py> ~/.ekit/scripts/scenarios.py` (`<py>`: `python3`, else `py -3`, else `python`, the first that is 3.9+), after `git clone --depth 1 https://github.com/EricleungDK/ekit ~/.ekit` if missing; `<kit>` below = `~/.ekit`; `RUN` = that command.
 
 Layout, committed in the repo:
 
@@ -39,12 +39,12 @@ Layout, committed in the repo:
 - **expected**: observable result
 - **feature**: on a seeded scenario (§7), the feature the user asked for that it proves works: `- feature: <name>`; a feature's scenarios share the name
 
-Write the run file as `run.py`: it runs with the Python the hooks found, on any OS, bash or not. Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (PowerShell: `pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones keep running wherever their shell is. A `run.ps1` exits with its own `exit N`, else 1 when an error stops it, else the last native command's exit code: one that handles a native command's failure ends with `exit 0`. One run file per folder: two or more → FAIL naming them. A host without the run file's shell → `NOT-RUN <id>: ... (env)`, never PASS: verification debt (finish skill). No `SCENARIO.md` → FAIL. Nothing under a `fixtures/` dir is a scenario, even a sample project with a run file of its own. The run file gets `EKIT_REPO`, `EKIT_SCENARIO_DIR`, `EKIT_PARENT_DIR`, `EKIT_ARTIFACT_DIR` in a fresh temp cwd; a child reuses its parent's setup and fixtures via `EKIT_PARENT_DIR`. Scenarios write to their temp cwd only; writing into `EKIT_REPO` fails the run (untracked Python bytecode excepted). They run with `PYTHONDONTWRITEBYTECODE=1` (one that tests bytecode caching must unset it: `unset`, `os.environ.pop`) and without the caller's `PYTHONOPTIMIZE`, `PYTHONSAFEPATH`, `PYTHONINSPECT`. Files a person should see, screenshots first, go in `EKIT_ARTIFACT_DIR`: the runner keeps them beside the transcript and lists them under `artifacts` in results.json.
+Write the run file as `run.py`: it runs with the Python the hooks found, on any OS, bash or not. Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (PowerShell: `pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones keep running wherever their shell is. A `run.ps1` exits with its own `exit N`, else 1 when an error stops it, else the last native command's exit code: one that handles a native command's failure ends with `exit 0`. One run file per folder: two or more → FAIL naming them. A host without the run file's shell → `NOT-RUN <id>: ... (env)`, never PASS: verification debt (finish skill). No `SCENARIO.md` → FAIL. Nothing under a `fixtures/` dir is a scenario, even a sample project with a run file of its own. The run file gets `EKIT_REPO`, `EKIT_SCENARIO_DIR`, `EKIT_PARENT_DIR`, `EKIT_ARTIFACT_DIR` in a fresh temp cwd; a child reuses its parent's setup and fixtures via `EKIT_PARENT_DIR`. Scenarios write to their temp cwd only: writing into `EKIT_REPO` fails the run (untracked Python bytecode excepted). They run with `PYTHONDONTWRITEBYTECODE=1` (one that tests bytecode caching must unset it: `unset`, `os.environ.pop`) and without the caller's `PYTHONOPTIMIZE`, `PYTHONSAFEPATH`, `PYTHONINSPECT`. Files a person should see, screenshots first, go in `EKIT_ARTIFACT_DIR`; the runner keeps them beside the transcript, listed under `artifacts` in results.json.
 
 ### Reuse before write
 
 Read every existing `SCENARIO.md` first. Then, in order:
-1. Existing scenario already covers the use case → reuse; add the new criterion to **covers**, extend **steps**.
+1. A scenario already covers the use case → reuse; add the new criterion to **covers**, extend **steps**.
 2. Behaviour changed → update that scenario.
 3. Feature built on a use case → **branch**: child folder under it.
 4. Only a new use case → new top-level scenario.
@@ -78,13 +78,13 @@ A seeding task (§7) has its own bar: its scenarios fail by design until their f
 
 Each finding gets one verdict.
 
-**fix**: the agent can repair it. Send back to the implementer with the failing scenario id and its transcript as the repro, then re-run the **full** set. Max 3 rounds; still red → **human** with the 3 transcripts.
+**fix**: the agent can repair it. Send it back to the implementer with the failing scenario id and its transcript as the repro, then re-run the **full** set. Max 3 rounds; still red → **human** with the 3 transcripts.
 
 **human**: only when nothing the agent can reach, CI included, can run the check, or it needs human judgement (taste, visual, real account). Reaching for human on a runnable check is a mistake: reclass as fix and run it. Each human item is a Needs-you block (finish skill) with exact steps, expected result, why it matters, and the scenario's screenshot paths from results.json when it has them; the criterion row is 👤 human-only.
 
 ## 6. Bug from use
 
-A user reports a bug, the agent finds one while using the deliverable, or failure-triage hands one over. The scenario decides whether it is real, so it runs **before any fix edit**.
+A user reports a bug, the agent finds one in use, or failure-triage hands one over. The scenario decides whether it is real, so it runs **before any fix edit**.
 
 1. Sort it:
    - a user sees the symptom through the installed deliverable → scenario
@@ -94,7 +94,7 @@ A user reports a bug, the agent finds one while using the deliverable, or failur
 3. `RUN run <id>` on the unfixed code:
    - `FAIL` on the reported symptom → real. Verdict **fix**; the transcript is the repro.
    - `FAIL` for another reason (the scenario itself is broken) → repair the scenario, run again.
-   - `PASS` → not reproduced. No code change. Undo what was written for it, report the run, and ask the reporter for the missing step (exact command, input, version).
+   - `PASS` → not reproduced: no code change. Undo what was written for it, report the run, and ask the reporter for the missing step (exact command, input, version).
 4. After the fix: full `RUN run`, `RUN check`, then `RUN can-fail <baseline-ref>` with the commit before the fix as baseline → `CAN-FAIL ✓ <id>` for the bug's scenario.
 
 Report each bug with its scenario id and the runner lines: the `FAIL` from before the fix, the `PASS` after. A reproduction by hand is not that evidence.
@@ -110,7 +110,7 @@ A new app, or features described before their code exists: seed user-level scena
 5. Right after writing each one: `RUN seeded <id>`.
    - `SEEDED ✓ <id>`: it fails on the repo as it is. Read why it failed: the reason on its `SEEDED ✓` line, and its transcript. One that fails for another reason than the missing feature (a syntax error, a wrong path, a broken fixture) is broken: repair it, run `RUN seeded <id>` again. Seeded once it fails on the missing feature.
    - `CHECKS NOTHING YET <id>`: it passes before its feature exists: report it as "checks nothing yet". It is not seeded until `RUN seeded <id>` fails it: tighten its assertion, run again.
-   - `N/A <id>`: this host cannot run it: verification debt. `ERROR <id>`: fix what it names (the feature line, the run files, a write into the repo), run again.
+   - `N/A <id>`: this host cannot run it (verification debt). `ERROR <id>`: fix what it names (the feature line, the run files, a write into the repo), run again.
 6. Then a full `RUN run`, then `RUN check`. A seeding task (scenarios written, no feature built) reports with the finish skill's Done branch, by the §4 seeding bar: each proposal (written as proposed, written as reworded, or rejected: not written), each written one's `RUN seeded` line, and the `N of M features working` line `RUN check` printed.
 
 Seeded scenarios stay red until their feature works; `RUN run` and `RUN check` count them in `N of M features working`.
