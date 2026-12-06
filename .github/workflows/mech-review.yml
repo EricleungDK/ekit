@@ -206,10 +206,11 @@ jobs:
           overwrite: true
       - name: install the declared parser (the base's adapter file, #27)
         # the [parser] of the base branch's adapter file for this leg (parser-install reads no head copy, ADR 0001):
-        # its install argvs, each run as argv, never through a shell; nothing for a built-in or a pattern file.
-        # EKIT_PARSER_HOME, under the runner's temp dir (empty when the job starts), reaches this job's later engine
-        # steps through GITHUB_ENV. A failed install is not a stop: the engine reads the parser as not installed by
-        # the declared package, a blocking CI entry, never a pass
+        # `parser-install --run` runs its install argvs, each as argv, never through a shell, in a fresh empty dir under
+        # the runner's temp dir (TMPDIR), and records how they went, so the engine names a failed step (#108); nothing
+        # for a built-in or a pattern file. EKIT_PARSER_HOME, under the runner's temp dir (empty when the job starts),
+        # reaches this job's later engine steps through GITHUB_ENV. A failed install is not a stop: the engine reads
+        # the parser as not installed by the declared package, a blocking CI entry, never a pass
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -223,39 +224,45 @@ jobs:
           import shlex
           import subprocess
           import sys
-          import tempfile
+
+
+          def data(v):
+              """v as a workflow command's data: no line break or % can start another command"""
+              return str(v).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
 
           ws, home = os.environ["GITHUB_WORKSPACE"], os.path.join(os.environ["RUNNER_TEMP"], "ekit-parsers")
           with open(os.environ["GITHUB_ENV"], "a") as out:
               out.write(f"EKIT_PARSER_HOME={home}\n")
-          env = dict(os.environ, EKIT_PARSER_HOME=home)
+          # TMPDIR: the steps' fresh dir is under the runner's temp dir, not the checkout, whose files `python -m pip`
+          # would import from its cwd
+          env = dict(os.environ, EKIT_PARSER_HOME=home, TMPDIR=os.environ["RUNNER_TEMP"])
           p = subprocess.run([sys.executable, "-I", "-S", f"{ws}/ekit/scripts/mech-review.py", "parser-install", "--repo",
                               f"{ws}/caller", "--base", os.environ["BASE_SHA"], "--stack", os.environ["STACK"],
-                              "--project-dir", os.environ["PROJECT_DIR"], "--home", home], stdout=subprocess.PIPE, env=env)
+                              "--project-dir", os.environ["PROJECT_DIR"], "--home", home, "--run"],
+                             stdout=subprocess.PIPE, env=env)
+          if p.returncode == 1 and not p.stdout.strip():  # the engine said why on stderr, above in this log
+              print("::error::mech-review parser-install could not write its install record (its message is above): "
+                    "no parser installed (the engine reports it)")
+              sys.exit(1)
           try:
-              if p.returncode:
+              if p.returncode not in (0, 1):
                   raise ValueError(f"exit {p.returncode}")
               got = json.loads(p.stdout)
-              steps, program = got["steps"], got.get("program")
-              if not isinstance(steps, list) or not all(
-                      isinstance(s, list) and s and all(isinstance(w, str) for w in s) for s in steps):
-                  raise ValueError("steps: want a list of argv lists")
-          except (ValueError, KeyError, TypeError, AttributeError) as e:
-              print(f"::error::mech-review parser-install: {e}: no parser installed (the engine reports it)")
+              failed, program = got["failed"], got.get("program")
+              if failed is not None and not (isinstance(failed, dict) and isinstance(failed.get("argv"), list)
+                                             and all(isinstance(w, str) for w in failed["argv"])):
+                  raise ValueError("failed: want null or {step, argv, status, output}")
+          except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+              print(f"::error::mech-review parser-install: {data(e)}: no parser installed (the engine reports it)")
               sys.exit(1)
-          cwd = tempfile.mkdtemp(prefix="ekit-parser-install-", dir=os.environ["RUNNER_TEMP"])  # fresh: not the
-          for argv in steps:  # checkout, whose files `python -m pip` would import from its cwd
-              print(f"install: {shlex.join(argv)}", flush=True)
-              try:
-                  rc = subprocess.run(argv, env=env, cwd=cwd).returncode
-              except OSError as e:
-                  rc = f"cannot run: {e.strerror or e}"
-              if rc != 0:
-                  print(f"::error::parser install step failed ({rc}): {shlex.join(argv)}: the engine reads the parser "
-                        "as not installed by the declared package, a blocking CI entry")
-                  sys.exit(1)
-          if isinstance(program, str) and not os.access(program, os.X_OK):
-              print(f"::error::the install steps left no program at {program}: the engine reads the parser as not "
+          if failed:
+              print(f"::error::parser install step {data(failed.get('step'))} failed ({data(failed.get('status'))}): "
+                    f"{data(shlex.join(failed['argv']))}: the engine reads the parser as not installed by the declared "
+                    "package, a blocking CI entry")
+              sys.exit(1)
+          if p.returncode or isinstance(program, str) and not (os.path.isfile(program) and os.access(program, os.X_OK)):
+              print(f"::error::the install steps left no program at {data(program)}: the engine reads the parser as not "
                     "installed by the declared package")
               sys.exit(1)
           PY
@@ -433,10 +440,11 @@ jobs:
         run: bash -c "$SETUP_COMMAND"
       - name: install the declared parser (the base's adapter file, #27)
         # the [parser] of the base branch's adapter file for this leg (parser-install reads no head copy, ADR 0001):
-        # its install argvs, each run as argv, never through a shell; nothing for a built-in or a pattern file.
-        # EKIT_PARSER_HOME, under the runner's temp dir (empty when the job starts), reaches this job's later engine
-        # steps through GITHUB_ENV. A failed install is not a stop: the engine reads the parser as not installed by
-        # the declared package, a blocking CI entry, never a pass
+        # `parser-install --run` runs its install argvs, each as argv, never through a shell, in a fresh empty dir under
+        # the runner's temp dir (TMPDIR), and records how they went, so the engine names a failed step (#108); nothing
+        # for a built-in or a pattern file. EKIT_PARSER_HOME, under the runner's temp dir (empty when the job starts),
+        # reaches this job's later engine steps through GITHUB_ENV. A failed install is not a stop: the engine reads
+        # the parser as not installed by the declared package, a blocking CI entry, never a pass
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -450,39 +458,45 @@ jobs:
           import shlex
           import subprocess
           import sys
-          import tempfile
+
+
+          def data(v):
+              """v as a workflow command's data: no line break or % can start another command"""
+              return str(v).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
 
           ws, home = os.environ["GITHUB_WORKSPACE"], os.path.join(os.environ["RUNNER_TEMP"], "ekit-parsers")
           with open(os.environ["GITHUB_ENV"], "a") as out:
               out.write(f"EKIT_PARSER_HOME={home}\n")
-          env = dict(os.environ, EKIT_PARSER_HOME=home)
+          # TMPDIR: the steps' fresh dir is under the runner's temp dir, not the checkout, whose files `python -m pip`
+          # would import from its cwd
+          env = dict(os.environ, EKIT_PARSER_HOME=home, TMPDIR=os.environ["RUNNER_TEMP"])
           p = subprocess.run([sys.executable, "-I", "-S", f"{ws}/ekit/scripts/mech-review.py", "parser-install", "--repo",
                               f"{ws}/caller", "--base", os.environ["BASE_SHA"], "--stack", os.environ["STACK"],
-                              "--project-dir", os.environ["PROJECT_DIR"], "--home", home], stdout=subprocess.PIPE, env=env)
+                              "--project-dir", os.environ["PROJECT_DIR"], "--home", home, "--run"],
+                             stdout=subprocess.PIPE, env=env)
+          if p.returncode == 1 and not p.stdout.strip():  # the engine said why on stderr, above in this log
+              print("::error::mech-review parser-install could not write its install record (its message is above): "
+                    "no parser installed (the engine reports it)")
+              sys.exit(1)
           try:
-              if p.returncode:
+              if p.returncode not in (0, 1):
                   raise ValueError(f"exit {p.returncode}")
               got = json.loads(p.stdout)
-              steps, program = got["steps"], got.get("program")
-              if not isinstance(steps, list) or not all(
-                      isinstance(s, list) and s and all(isinstance(w, str) for w in s) for s in steps):
-                  raise ValueError("steps: want a list of argv lists")
-          except (ValueError, KeyError, TypeError, AttributeError) as e:
-              print(f"::error::mech-review parser-install: {e}: no parser installed (the engine reports it)")
+              failed, program = got["failed"], got.get("program")
+              if failed is not None and not (isinstance(failed, dict) and isinstance(failed.get("argv"), list)
+                                             and all(isinstance(w, str) for w in failed["argv"])):
+                  raise ValueError("failed: want null or {step, argv, status, output}")
+          except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+              print(f"::error::mech-review parser-install: {data(e)}: no parser installed (the engine reports it)")
               sys.exit(1)
-          cwd = tempfile.mkdtemp(prefix="ekit-parser-install-", dir=os.environ["RUNNER_TEMP"])  # fresh: not the
-          for argv in steps:  # checkout, whose files `python -m pip` would import from its cwd
-              print(f"install: {shlex.join(argv)}", flush=True)
-              try:
-                  rc = subprocess.run(argv, env=env, cwd=cwd).returncode
-              except OSError as e:
-                  rc = f"cannot run: {e.strerror or e}"
-              if rc != 0:
-                  print(f"::error::parser install step failed ({rc}): {shlex.join(argv)}: the engine reads the parser "
-                        "as not installed by the declared package, a blocking CI entry")
-                  sys.exit(1)
-          if isinstance(program, str) and not os.access(program, os.X_OK):
-              print(f"::error::the install steps left no program at {program}: the engine reads the parser as not "
+          if failed:
+              print(f"::error::parser install step {data(failed.get('step'))} failed ({data(failed.get('status'))}): "
+                    f"{data(shlex.join(failed['argv']))}: the engine reads the parser as not installed by the declared "
+                    "package, a blocking CI entry")
+              sys.exit(1)
+          if p.returncode or isinstance(program, str) and not (os.path.isfile(program) and os.access(program, os.X_OK)):
+              print(f"::error::the install steps left no program at {data(program)}: the engine reads the parser as not "
                     "installed by the declared package")
               sys.exit(1)
           PY
