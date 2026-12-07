@@ -82,6 +82,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Folded JSON in the PR comment: the JSON block is a closed `<details>` block (`JSON (full result)`) at the end; summary, table and waiver lines stay open.
 
+- Failed scenario's transcript in ci-local (#167): under each `FAIL` line, the last 40 lines of its transcript, its last `ASSERT FAILED` line kept; a missing or unreadable transcript is named; verdict line and exit unchanged.
+
 ## Contents
 
 1. [Good test](#1-good-test)

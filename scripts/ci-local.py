@@ -23,7 +23,10 @@ scenarios:
          is not run here, naming it and what is missing: the runner's NOT-RUN (no shell for its run file), or a
          scenario that exits non-zero with its own one fail message on stderr, `ASSERT FAILED: unrunnable here: <what>`
          (lib.sh: fail "unrunnable here: ..."), as its last stderr line and its only ASSERT FAILED line. A timeout or a
-         bad folder stays a FAIL. No verdict line, or PASS: 0/0, is not run here.
+         bad folder stays a FAIL. No verdict line, or PASS: 0/0, is not run here. Under each FAIL line of the runner's
+         output (#167): the end of that scenario's transcript, its last 40 lines (stdout and stderr) cut at 300
+         characters each, its last ASSERT FAILED line first when it is above them; a transcript that is missing or
+         unreadable is named so. A passing scenario, and one not run here, get nothing under their line.
 mech and r3 test the HEAD commit (uncommitted changes are not in them); suite and scenarios run the working tree.
 Each step ends as `<step>: passed|failed|not run here: <detail>`; a step that could not run is not a pass.
 --r3-env-dir keeps r3-local's tool and results (its --env-dir; your own dir, never one another run uses).
@@ -72,6 +75,8 @@ PASSED, FAILED, NOT_RUN = "passed", "failed", "not run here"
 UNRUNNABLE = re.compile(r"^ASSERT FAILED: unrunnable here: (.+)$")
 # the runner's verdict line, once every scenario ran; an unfiltered run may print `N of M features working` after it
 VERDICT = re.compile(r"^(PASS|FAIL|NOT-RUN): ((\d+)/(\d+) scenarios)$")
+# a failed scenario's transcript under its FAIL line (#167): its last TAIL lines, each cut to WIDTH characters
+TAIL, WIDTH = 40, 300
 
 
 class Stop(Exception):
@@ -193,14 +198,21 @@ def _runner():
     return mod
 
 
-def _missing_tool(transcript):
-    """what the scenario says this machine lacks: its own fail message, the last line it wrote to stderr and its only
-    `ASSERT FAILED: ` line (lib.sh's fail writes one, then exits), read as `ASSERT FAILED: unrunnable here: <what>`.
-    None for any other: a tail of captured output, or a quoted failure, is no message."""
+def _read(transcript):
     if not isinstance(transcript, str):  # open() takes an int as a file descriptor: never one of this process's
         raise TypeError(f"transcript {transcript!r} is not a path")
     with open(transcript, encoding="utf-8", errors="replace") as f:
-        text = f.read()
+        return f.read()
+
+
+def _missing_tool(transcript):
+    return _unrunnable(_read(transcript))
+
+
+def _unrunnable(text):
+    """what the scenario says this machine lacks: its own fail message, the last line it wrote to stderr and its only
+    `ASSERT FAILED: ` line (lib.sh's fail writes one, then exits), read as `ASSERT FAILED: unrunnable here: <what>`.
+    None for any other: a tail of captured output, or a quoted failure, is no message."""
     err = text.partition("\n--- stderr ---\n")[2].rsplit("\n--- exit:", 1)[0]
     lines = [x.strip() for x in err.splitlines() if x.strip()]
     if not lines or [x for x in lines if x.startswith("ASSERT FAILED: ")] != lines[-1:]:
@@ -209,10 +221,66 @@ def _missing_tool(transcript):
     return m.group(1) if m else None
 
 
+def _tail(path, text):
+    """the lines printed under a failed scenario's FAIL line: the end of its transcript (#167), each line cut to WIDTH,
+    and its last `ASSERT FAILED` line first when that is above the last TAIL lines"""
+    lines = text.splitlines()
+    cut = max(len(lines) - TAIL, 0)
+    asserts = [i for i, l in enumerate(lines) if l.lstrip().startswith("ASSERT FAILED")]
+    above = asserts and asserts[-1] < cut
+    which = "its last ASSERT FAILED line, then the last" if above else "last"
+    head = [f"  transcript: {path} ({which} {len(lines) - cut} of {len(lines)} lines)"]
+    shown = ([lines[asserts[-1]], "..."] if above else []) + lines[cut:]
+    return head + [("  | " + (l if len(l) <= WIDTH else l[:WIDTH] + "...")).rstrip() for l in shown]
+
+
+def _tails(repo):
+    """{a failed scenario's FAIL line as the runner printed it: the lines to print under it}. A passing scenario and
+    one not run here get none; a transcript that is missing or unreadable is named. Never raises: rows of another
+    shape get nothing (the verdict line names them)."""
+    try:
+        sc = _runner()
+        with open(os.path.join(sc.outdir(repo), "results.json"), encoding="utf-8") as f:
+            rows = list(json.load(f)["scenarios"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    tails = {}
+    for r in rows:
+        try:
+            if not r.get("reason") or sc.not_here(r):
+                continue
+            line, path = f"FAIL {r['id']}: {r['reason']}", r.get("transcript")
+        except (AttributeError, KeyError):
+            continue
+        if path is None:
+            tails[line] = ["  transcript: none named in results.json"]
+            continue
+        try:
+            text = _read(path)
+        except FileNotFoundError:
+            tails[line] = [f"  transcript: {path} is missing"]
+            continue
+        except (OSError, TypeError) as e:
+            tails[line] = [f"  transcript: {path} is unreadable ({type(e).__name__}: {e})"]
+            continue
+        if r["reason"] == f"exit {r.get('exit')}" and _unrunnable(text) is not None:
+            continue  # not run here, named in the verdict line
+        tails[line] = _tail(path, text)
+    return tails
+
+
 def scenarios(run, a):
     rc, out, err = run([sys.executable, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY])
-    _show(out, err)
     verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
+    # results.json is written before the verdict line: with no verdict it may be an earlier run's
+    tails = _tails(a.repo) if verdict else {}
+    if out.strip():
+        for line in out.rstrip().splitlines():
+            print(line)
+            for t in tails.get(line, ()):
+                print(t)
+    if err.strip():
+        print(err.rstrip(), file=sys.stderr)
     if not verdict:  # no scenarios, or the runner stopped before its verdict
         return NOT_RUN, f"scenarios.py run exit {rc}: {_last(err, _last(out, 'no result'))}"
     word, counted, passed, total = verdict.groups()

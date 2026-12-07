@@ -739,6 +739,126 @@ class Scenarios(Tmp):
                                               "OSError: [Errno 28] No space left on device")
 
 
+    # #167: a failed scenario's transcript tail under its FAIL line, so CI's log names the cause
+    def transcripts(self):
+        """{id: transcript path} from the results.json the real run wrote"""
+        with open(os.path.join(ci._runner().outdir(self.tmp), "results.json"), encoding="utf-8") as f:
+            return {r["id"]: r["transcript"] for r in json.load(f)["scenarios"]}
+
+    @staticmethod
+    def under(out, line):
+        """the indented lines printed right under `line`"""
+        lines = out.splitlines()
+        i = lines.index(line) + 1
+        block = []
+        while i < len(lines) and lines[i].startswith("  "):
+            block.append(lines[i])
+            i += 1
+        return block
+
+    def test_a_failed_scenario_prints_its_transcript_tail_under_its_fail_line(self):
+        self.scenario("bad", 'echo "doing x"; echo "ASSERT FAILED: plan lines: expected [a] got [b]" >&2; exit 1')
+        self.scenario("good", "exit 0")
+        r, line = self.run_scenarios("--step", "scenarios")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(line, "scenarios: failed: 1 of 2 failed: bad (exit 1)")  # the verdict as before
+        block = self.under(r.stdout, "FAIL bad: exit 1")
+        self.assertEqual(block[0], f"  transcript: {self.transcripts()['bad']} (last 10 of 10 lines)")
+        self.assertEqual(block[1:3], ["  | command: bash run.sh",
+                                      f"  | scenario: {os.path.join(self.tmp, '.ekit', 'scenarios', 'bad')}"])
+        self.assertRegex(block[3], r"^  \| cwd: \S+")
+        self.assertEqual(block[4:], ["  | --- stdout ---", "  | doing x", "  |", "  | --- stderr ---",
+                                     "  | ASSERT FAILED: plan lines: expected [a] got [b]", "  |",
+                                     "  | --- exit: 1 ---"])
+        self.assertIn("FAIL bad: exit 1\n  transcript: ", r.stdout)
+        self.assertEqual(self.under(r.stdout, "PASS good"), [])
+
+    def test_a_long_transcript_is_cut_to_its_tail_keeping_its_last_assert_failed_line(self):
+        # lib.sh's fail with captured output after it: the message is far above the last 40 lines
+        self.scenario("noisy", 'echo "ASSERT FAILED: first" >&2; echo "ASSERT FAILED: base: exit 1" >&2; '
+                               'for i in $(seq 1 60); do echo "out $i" >&2; done; '
+                               'printf "%01000d\\n" 0 >&2; exit 1')
+        r, line = self.run_scenarios("--step", "scenarios")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(line, "scenarios: failed: 1 of 1 failed: noisy (exit 1)")
+        block = self.under(r.stdout, "FAIL noisy: exit 1")
+        self.assertEqual(block[:3], [f"  transcript: {self.transcripts()['noisy']} (its last ASSERT FAILED line, "
+                                     "then the last 40 of 71 lines)", "  | ASSERT FAILED: base: exit 1", "  | ..."])
+        self.assertEqual(block[3:], [f"  | out {i}" for i in range(24, 61)]
+                         + ["  | " + "0" * 300 + "...", "  |", "  | --- exit: 1 ---"])
+
+    def test_a_passing_or_unrunnable_scenario_prints_nothing_under_its_line(self):
+        self.scenario("good", "exit 0")
+        self.scenario("traced", 'echo "ASSERT FAILED: unrunnable here: strace is missing" >&2; exit 1')
+        r, line = self.run_scenarios("--step", "scenarios", "--unrunnable-ok")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(line, "scenarios: not run here: traced: strace is missing")
+        self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("  ")], [])
+
+    def test_a_scenario_the_runner_could_not_run_prints_nothing_under_its_line(self):
+        log = os.path.join(self.tmp, "win.log")
+        with open(log, "w") as f:
+            f.write("command: powershell run.ps1\n--- stdout ---\n\n--- stderr ---\n\n--- exit: None ---\n")
+        self.evidence({"verdict": "NOT-RUN", "scenarios": [
+            {"id": "good", "exit": 0}, {"id": "win", "exit": None, "transcript": log,
+                                        "reason": "PowerShell is not on this machine (env)"}]})
+        out = "PASS good\nNOT-RUN win: PowerShell is not on this machine (env)\nNOT-RUN: 1/2 scenarios\n"
+        r = self.main(Fake(scenarios=(1, out, "")), "--step", "scenarios")
+        self.assertEqual(self.verdicts(r), ["scenarios: not run here: win: PowerShell is not on this machine (env)"])
+        self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("  ")], [])
+
+    def test_a_transcript_that_is_missing_or_unreadable_is_named_and_the_verdict_is_as_before(self):
+        gone, folder = os.path.join(self.tmp, "gone.log"), os.path.join(self.tmp, "a-dir.log")
+        os.makedirs(folder)
+        timeout = {"id": "slow", "exit": None, "reason": "timeout after 1s"}
+        cases = (  # (row, the line under its FAIL line, the verdict line)
+            (dict(timeout, transcript=gone), f"  transcript: {gone} is missing",
+             "scenarios: failed: 1 of 1 failed: slow (timeout after 1s)"),
+            (dict(timeout), "  transcript: none named in results.json",
+             "scenarios: failed: 1 of 1 failed: slow (timeout after 1s)"),
+            (dict(timeout, transcript=folder), f"  transcript: {folder} is unreadable (IsADirectoryError: ",
+             "scenarios: failed: 1 of 1 failed: slow (timeout after 1s)"),
+            (dict(timeout, transcript=7), "  transcript: 7 is unreadable (TypeError: transcript 7 is not a path)",
+             "scenarios: failed: 1 of 1 failed: slow (timeout after 1s)"),
+            ({"id": "slow", "exit": 1, "reason": "timeout after 1s", "transcript": gone},
+             f"  transcript: {gone} is missing", "scenarios: failed: 1 of 1 failed: slow (timeout after 1s)"),
+        )
+        for row, under, verdict in cases:
+            with self.subTest(row=row):
+                self.evidence({"verdict": "FAIL", "scenarios": [row]})
+                r = self.main(Fake(scenarios=(1, f"FAIL slow: {row['reason']}\nFAIL: 0/1 scenarios\n", "")),
+                              "--step", "scenarios")
+                os.remove(os.path.join(self.tmp, ".git", "ekit", "results.json"))
+                os.rmdir(os.path.join(self.tmp, ".git", "ekit"))
+                self.assertEqual(r.returncode, 1)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                self.assertEqual(self.verdicts(r), [verdict])
+                block = self.under(r.stdout, f"FAIL slow: {row['reason']}")
+                self.assertEqual(len(block), 1, block)
+                self.assertTrue(block[0].startswith(under), block[0])
+
+    def test_an_exit_failure_whose_transcript_is_gone_is_named_and_stays_not_run_here(self):
+        gone = os.path.join(self.tmp, "gone.log")
+        self.evidence({"verdict": "FAIL", "scenarios": [{"id": "bad", "exit": 1, "reason": "exit 1",
+                                                         "transcript": gone}]})
+        r = self.main(Fake(scenarios=(1, "FAIL bad: exit 1\nFAIL: 0/1 scenarios\n", "")), "--step", "scenarios")
+        self.assertEqual(r.returncode, 1)
+        self.assertRegex(self.verdicts(r)[0], r"^scenarios: not run here: FAIL: 0/1 scenarios, but no readable "
+                                              r"results.json \(FileNotFoundError: ")
+        self.assertEqual(self.under(r.stdout, "FAIL bad: exit 1"), [f"  transcript: {gone} is missing"])
+
+    def test_results_of_another_shape_print_no_tail_and_never_crash(self):
+        for doc in ({"scenarios": {"bad": {}}}, {"scenarios": ["bad"]}, ["bad"], {"scenarios": [{"reason": "x"}]}):
+            with self.subTest(doc=doc):
+                self.evidence(doc)
+                r = self.main(Fake(scenarios=(1, "FAIL bad: exit 1\nFAIL: 0/1 scenarios\n", "")),
+                              "--step", "scenarios")
+                os.remove(os.path.join(self.tmp, ".git", "ekit", "results.json"))
+                os.rmdir(os.path.join(self.tmp, ".git", "ekit"))
+                self.assertEqual(r.returncode, 1)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                self.assertEqual(self.under(r.stdout, "FAIL bad: exit 1"), [])
+
 class Steps(Tmp):
     """--step picks the steps (#116: the tests workflow's scenarios job runs ci-local's scenarios step alone)."""
 
