@@ -190,8 +190,15 @@ class CopilotHook(Case):
         home = os.path.join(self.base, "home")
         os.mkdir(home)
         os.symlink(_kit.ROOT, os.path.join(home, ".ekit"))
+        bin_dir = os.path.join(self.base, "bin")  # `python3` is this test's interpreter (under R3: mutmut's, which
+        os.mkdir(bin_dir)                          # the mutated scripts import from)
+        shim = os.path.join(bin_dir, "python3")
+        with open(shim, "w") as f:  # a wrapper, not a symlink: a venv's python needs its own path to find the venv
+            f.write(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+        os.chmod(shim, 0o755)
         cmd = self.config()["hooks"]["agentStop"][0]["bash"]
-        env = dict(os.environ, HOME=home, EKIT_STATE=os.path.join(self.base, "state"))
+        env = dict(os.environ, HOME=home, EKIT_STATE=os.path.join(self.base, "state"),
+                   PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
 
         def stop(**payload):  # Copilot's camelCase agentStop payload: no last message
             data = dict({"sessionId": "c1", "timestamp": 1, "cwd": self.repo, "transcriptPath": "/x",
