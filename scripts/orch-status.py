@@ -176,7 +176,7 @@ def gh_pages(run, wt, endpoint, key):
             return rc, None, err
         items += body[key]
         if len(body[key]) < PER_PAGE:
-            return 0, items, ""
+            return rc, items, err
         page += 1
 
 
@@ -198,7 +198,7 @@ def ci_line(run, wt, branch):
         rc, statuses, err = gh_pages(run, wt, f"{commit}/status", "statuses")
     if rc != 0:
         return f"gh unavailable ({err})" if rc == 127 else f"checks unreadable ({err})"
-    states = [r["conclusion"] if r["status"] == "completed" else r["status"] for r in runs]
+    states = [r["conclusion"] or r["status"] for r in runs]  # conclusion is null until the run completes
     states += [s["state"] for s in statuses]
     counts = {}
     for state in states:
