@@ -168,6 +168,43 @@ class FinishHook(Case):
         self.assertEqual(json.loads(out)["decision"], "block")
 
 
+class CopilotHook(Case):
+    """hooks/copilot/ekit.json: Copilot CLI's agentStop hook (docs.github.com/en/copilot/reference/hooks-reference), its
+    bash command run as Copilot runs it, with Copilot's own payload; the kit at ~/.ekit, as the README clones it."""
+
+    def config(self):
+        with open(os.path.join(_kit.ROOT, "hooks", "copilot", "ekit.json")) as f:
+            return json.load(f)
+
+    def test_it_is_one_agent_stop_command_that_runs_finish_hook(self):
+        cfg = self.config()
+        self.assertEqual((cfg["version"], list(cfg["hooks"])), (1, ["agentStop"]))
+        [entry] = cfg["hooks"]["agentStop"]
+        self.assertEqual(entry["type"], "command")
+        for shell in ("bash", "powershell"):
+            self.assertTrue(entry[shell].endswith('/.ekit/scripts/task-verify.py" finish --hook'), entry[shell])
+
+    @unittest.skipIf(os.name == "nt", "the bash entry: Copilot runs the powershell one on Windows")
+    def test_its_bash_command_blocks_an_unverified_stop_and_lets_the_next_one_through(self):
+        home = os.path.join(self.base, "home")
+        os.mkdir(home)
+        os.symlink(_kit.ROOT, os.path.join(home, ".ekit"))
+        cmd = self.config()["hooks"]["agentStop"][0]["bash"]
+        env = dict(os.environ, HOME=home, EKIT_STATE=os.path.join(self.base, "state"))
+
+        def stop(**payload):  # Copilot's camelCase agentStop payload: no last message
+            data = dict({"sessionId": "c1", "timestamp": 1, "cwd": self.repo, "transcriptPath": "/x",
+                         "stopReason": "end_turn", "stop_hook_active": False}, **payload)
+            r = subprocess.run(["bash", "-c", cmd], input=json.dumps(data), capture_output=True, text=True,
+                               cwd=self.repo, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout) if r.stdout.strip() else None
+        out = stop()
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("no verify command was declared for branch `main`", out["reason"])
+        self.assertIsNone(stop(stop_hook_active=True))
+
+
 class PrePush(Case):
     """`install-pre-push`: git's own hook runs `check`, for every agent and person pushing from the repo."""
 
