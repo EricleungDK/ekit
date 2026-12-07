@@ -27,7 +27,7 @@ Tasks:
    <attribution trailer>
 7. Review: the orchestrator runs the mech checks, then your review (you cannot spawn agents). Stop and send your report (task 10) as a REVIEW REQUEST. Wait; findings arrive by message. Fix the real ones red-first, each in a new commit, re-verify, report again.
 8. Push: <yes after review passes and the R3 run of task 4: open the PR, then turn on its CI monitor (Auto-fix), approved at plan time; a failure wakes you: fix it as a CI round / no>.
-9. Fix rounds: 3 per source (review, taste, CI), counted apart; left: <review n, taste n, CI n>. The same mech `id` or the same finding (key: file plus a short title, as the orchestrator names it) failing a 3rd time: stop and report, whatever is left.
+9. Fix rounds: 3 per source (review, taste, CI), counted apart; left: <review n, taste n, CI n>. The same mech `id` or the same finding (key: file plus a short title, as the orchestrator names it) failing a 3rd time: stop and report, whatever is left. Failing a 2nd time: no patch; your report gives 2-3 alternative designs (what each changes, why the failing case then passes), and the next round builds the one the orchestrator picks.
 10. Report: load the finish skill; every report (review request, after a fix round, blocked) is its report, done or blocked branch, a row per checklist item you own, plus branch, base SHA, head SHA, files changed, focus areas, commits; for a fix, the error, its cause, new vs pre-existing. The issue and the PR stay with the orchestrator.
 
 Do not merge. A step that spawns agents, here or in a loaded skill: hand it to the orchestrator like review.
