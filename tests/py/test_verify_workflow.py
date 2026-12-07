@@ -25,6 +25,15 @@ def git(repo, *args):
                           capture_output=True, text=True)
 
 
+def outside(**extra):
+    """the environment of a process the kit runs in as an agent or git starts it, not as this test calls it: without
+    mutmut's MUTANT_UNDER_TEST, so under R3 that process runs the kit unmutated (its mutants are the in-process
+    tests' to kill; mutmut's stats mode cannot record a hit from a process outside its own directory)."""
+    env = {k: v for k, v in os.environ.items() if k != "MUTANT_UNDER_TEST"}
+    env.update(extra)
+    return env
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -197,8 +206,8 @@ class CopilotHook(Case):
             f.write(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
         os.chmod(shim, 0o755)
         cmd = self.config()["hooks"]["agentStop"][0]["bash"]
-        env = dict(os.environ, HOME=home, EKIT_STATE=os.path.join(self.base, "state"),
-                   PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
+        env = outside(HOME=home, EKIT_STATE=os.path.join(self.base, "state"),
+                      PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
 
         def stop(**payload):  # Copilot's camelCase agentStop payload: no last message
             data = dict({"sessionId": "c1", "timestamp": 1, "cwd": self.repo, "transcriptPath": "/x",
@@ -263,7 +272,8 @@ class PrePush(Case):
         self.tv("install-pre-push")
 
         def push():
-            r = subprocess.run(["git", "-C", self.repo, "push", "-q", "origin", "main"], capture_output=True, text=True)
+            r = subprocess.run(["git", "-C", self.repo, "push", "-q", "origin", "main"], capture_output=True, text=True,
+                               env=outside())
             return r.returncode, r.stderr
         rc, err = push()
         self.assertNotEqual(rc, 0)
@@ -282,7 +292,7 @@ class PrePush(Case):
             f.write(tv.pre_push_script(sys.executable, os.path.join(self.base, "gone", "task-verify.py")))
         os.chmod(self.hook_path(), 0o755)
         r = subprocess.run([self.hook_path(), "origin", "x"], cwd=self.repo, capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, env=outside())
         self.assertEqual(r.returncode, 1)
         self.assertIn("task-verify.py is gone (ekit moved or updated): run install-pre-push again", r.stderr)
 
