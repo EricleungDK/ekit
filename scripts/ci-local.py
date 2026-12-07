@@ -27,6 +27,11 @@ scenarios:
          output (#167): the end of that scenario's transcript, its last 40 lines (stdout and stderr) cut at 300
          characters each, its last ASSERT FAILED line first when it is above them; a transcript that is missing or
          unreadable is named so. A passing scenario, and one not run here, get nothing under their line.
+         As the job runs them (#168): the runner, and every scenario under it, run on the python3 of a throwaway
+         venv (python3 -I -m venv --without-pip: none of the developer's site-packages, so no pytest), its bin first
+         on PATH, with CI=true; the verdict line ends `(python3 without pytest, CI=true)`. No venv, or a venv python3
+         that still finds pytest (a PYTHONPATH), is not run here, naming it; no scenario runs on the developer's
+         python3.
 mech and r3 test the HEAD commit (uncommitted changes are not in them); suite and scenarios run the working tree.
 Each step ends as `<step>: passed|failed|not run here: <detail>`; a step that could not run is not a pass.
 --r3-env-dir keeps r3-local's tool and results (its --env-dir; your own dir, never one another run uses).
@@ -77,16 +82,21 @@ UNRUNNABLE = re.compile(r"^ASSERT FAILED: unrunnable here: (.+)$")
 VERDICT = re.compile(r"^(PASS|FAIL|NOT-RUN): ((\d+)/(\d+) scenarios)$")
 # a failed scenario's transcript under its FAIL line (#167): its last TAIL lines, each cut to WIDTH characters
 TAIL, WIDTH = 40, 300
+# #168: the tests workflow's scenarios job runs on a python3 with no pytest, CI=true (set by Actions). The step runs the
+# runner on a fresh venv's python3 (no site-packages of the python3 that made it), its bin first on PATH, CI=true
+AS_CI = "python3 without pytest, CI=true"
+NO_PYTEST = "import importlib.util, sys; sys.exit(importlib.util.find_spec('pytest') is not None)"
 
 
 class Stop(Exception):
     pass
 
 
-def run_cmd(argv, cwd=None):
-    """(exit code, stdout, stderr) of one command; a missing executable is 127, as a shell reports it."""
+def run_cmd(argv, cwd=None, env=None):
+    """(exit code, stdout, stderr) of one command (env: its whole environment, default this process's); a missing
+    executable is 127, as a shell reports it."""
     try:
-        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+        p = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
     except OSError as e:
         return 127, "", f"{argv[0]}: {e}\n"
     return p.returncode, p.stdout, p.stderr
@@ -270,7 +280,24 @@ def _tails(repo):
 
 
 def scenarios(run, a):
-    rc, out, err = run([sys.executable, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY])
+    with tempfile.TemporaryDirectory(prefix="ekit-ci-local-py-") as venv:
+        rc, _, err = run([sys.executable, "-I", "-m", "venv", "--without-pip", venv])
+        if rc != 0:
+            return NOT_RUN, f"no python3 without pytest here: python3 -m venv exit {rc}: {_last(err, 'no output')}"
+        bin_dir = os.path.join(venv, "bin")
+        py = os.path.join(bin_dir, "python3")
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""), CI="true")
+        rc, _, err = run([py, "-c", NO_PYTEST], env=env)  # a PYTHONPATH could still bring pytest in
+        if rc == 1:
+            return NOT_RUN, "no python3 without pytest here: the venv's python3 finds pytest (PYTHONPATH?)"
+        if rc != 0:
+            return NOT_RUN, f"no python3 without pytest here: the venv's python3 exit {rc}: {_last(err, 'no output')}"
+        verdict, detail, *why = _scenarios(run, a, py, env)
+    return (verdict, f"{detail} ({AS_CI})", *why)
+
+
+def _scenarios(run, a, py, env):
+    rc, out, err = run([py, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY], env=env)
     verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
     # results.json is written before the verdict line: with no verdict it may be an earlier run's
     tails = _tails(a.repo) if verdict else {}
