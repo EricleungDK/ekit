@@ -176,20 +176,18 @@ start "$A2" m1 >/dev/null; arm "$A2" m1 >/dev/null; start "$B2" m1 >/dev/null; a
 eq "$(stop "$B2" m1)" "" "second repo own baseline → allow"
 eq "$(stop "$A2" m1)" "" "first repo own baseline → allow"
 
-# --- verify commands: a done report stands only when each of the session's commands passed on the current files ---
+# --- verify commands: a done report stands only when each of the branch's commands passed on the current files ---
 unset EKIT_TASK_VERIFY_PY; TV="$ROOT/scripts/task-verify.py"
-V="$T/verify"; mkdir -p "$V"; git -C "$V" init -q; git -C "$V" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
-mktask() { jq -nc --arg c "$V" --arg d "$1" --arg t "$2" '{hook_event_name:"TaskCreated",session_id:"v1",cwd:$c,task_id:$t,task_description:$d}' | python3 -I "$TV" --hook; }
+V="$T/verify"; mkdir -p "$V"; git -C "$V" init -q -b main; git -C "$V" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 start "$V" v1 >/dev/null; arm "$V" v1 >/dev/null; echo a > "$V/a.txt"
-out="$(stop "$V" v1 false Stop "$REPORT")"; eq "$(dec "$out")" "block" "done, no verify command in the session → block"
-has "$(jq -r .reason <<<"$out")" "no verify command was declared for this session" "reason: no command declared"
-has "$(jq -r .reason <<<"$out")" "python3 $TV --repo $V --session v1 declare -- <command>" "reason gives the declare command with the session id"
-CLAUDE_CODE_SESSION_ID=v1 python3 -I "$TV" --repo "$V" declare -- 'test -f a.txt' 2>/dev/null
+out="$(stop "$V" v1 false Stop "$REPORT")"; eq "$(dec "$out")" "block" "done, no verify command on the branch → block"
+has "$(jq -r .reason <<<"$out")" "no verify command was declared for branch \`main\`" "reason: no command declared"
+has "$(jq -r .reason <<<"$out")" "python3 $TV --repo $V declare -- <command>" "reason gives the declare command, no session id"
+python3 -I "$TV" --repo "$V" declare -- 'test -f a.txt' 2>/dev/null
 out="$(stop "$V" v1 false Stop "$REPORT")"; has "$(jq -r .reason <<<"$out")" '`test -f a.txt`: no run recorded' "a declared command is asked for"
 lacks "$(jq -r .reason <<<"$out")" "declare --" "with a command declared, the reason is the run, not the declare call"
 has "$(jq -r .reason <<<"$out")" "python3 $TV --repo $V run -- <command>" "reason gives the run call"
-mktask 'Verify: `test -f a.txt`' 1; mktask 'Whole job. Verify: nothing on this line
-Verify: `test -f a.txt && test ! -f broken`' 2
+python3 -I "$TV" --repo "$V" declare -- 'test -f a.txt && test ! -f broken' 2>/dev/null
 out="$(stop "$V" v1 false Stop "$REPORT")"; eq "$(dec "$out")" "block" "done, commands never run → block"
 has "$(jq -r .reason <<<"$out")" '`test -f a.txt`: no run recorded' "reason names the command and what is missing"
 has "$(jq -r .reason <<<"$out")" 'run -- <command>' "reason gives the runner"
@@ -200,6 +198,7 @@ eq "$(stop "$V" v1 false Stop "$REPORT")" "" "every command green on these files
 echo b >> "$V/a.txt"
 out="$(stop "$V" v1 false Stop "$REPORT")"; eq "$(dec "$out")" "block" "edit after the passes → block"
 has "$(jq -r .reason <<<"$out")" "the files changed since the passing run" "reason: stale pass"
+has "$(python3 -I "$TV" --repo "$V" finish)" "the files changed since the passing run" "finish gives the Stop gate's answer"
 out="$(stop "$V" v1 true Stop "$REPORT")"; eq "$(dec "$out")" "block" "done repeated right after the block (stop_hook_active) → blocked again"
 has "$(jq -r .reason <<<"$out")" "the files changed since the passing run" "the retry gets the same reason"
 eq "$(stop "$V" v1 true Stop "thinking it over")" "" "retry without a report → let through"

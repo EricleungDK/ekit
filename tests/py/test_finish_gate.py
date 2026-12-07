@@ -44,8 +44,8 @@ class Verifier:
     def __init__(self):
         self.result, self.calls = (0, ""), []
 
-    def __call__(self, repo, session):
-        self.calls.append((repo, session))
+    def __call__(self, repo):
+        self.calls.append(repo)
         return self.result
 
 
@@ -469,7 +469,7 @@ class TestScenariosThisHostCannotRun(GateCase):
 
 
 class TestVerifyCommands(GateCase):
-    """A `done` report stands only when every verify command of the session passed on the files as they are."""
+    """A `done` report stands only when every verify command of the checkout passed on the files as they are."""
 
     def test_a_verify_command_this_host_cannot_run_says_so_and_takes_a_blocked_report(self):
         self.start()
@@ -608,16 +608,16 @@ class TestVerifyCommands(GateCase):
             f"`python3 {launcher.shown(os.path.join(_kit.SCRIPTS, 'task-verify.py'))} --repo {launcher.shown(self.repo)} "
             "run -- <command>`, fix what "
             "it shows, then give the finish report again. It cannot pass here → `## Finish: blocked`."))
-        self.assertEqual(self.verifier.calls[-1], (self.repo, "s1"))
+        self.assertEqual(self.verifier.calls[-1], self.repo)
 
-    def test_a_done_report_in_a_session_without_a_command_gets_the_declare_call(self):
+    def test_a_done_report_on_a_branch_without_a_command_gets_the_declare_call(self):
         self.work()
-        self.verifier.result = (4, "no verify command was declared for this session")
+        self.verifier.result = (4, "no verify command was declared for branch `main`")
         self.assertEqual(self.stop(DONE)["reason"], (
-            "[ekit] A done report needs verify commands, and no verify command was declared for this session. "
+            "[ekit] A done report needs verify commands: no verify command was declared for branch `main`. "
             "Declare the units' commands and the full suite for the whole job, each with "
             f"`python3 {launcher.shown(os.path.join(_kit.SCRIPTS, 'task-verify.py'))} --repo "
-            f"{launcher.shown(self.repo)} --session s1 "
+            f"{launcher.shown(self.repo)} "
             "declare -- <command>`, run each with `run -- <command>` in place of `declare`, then give the finish "
             "report again."))
 
@@ -734,9 +734,9 @@ class TestRunnerNotInstalled(GateCase):
     def gate_on(self, cmd):
         self.start()
         self.runner.tree = (0, "T1")
-        self.task_verify("--session", "s1", "declare", "--", cmd)
+        self.task_verify("declare", "--", cmd)
         self.task_verify("run", "--", cmd)
-        with mock.patch.object(fg, "verifier", lambda repo, session: self.task_verify("check", session)):
+        with mock.patch.object(fg, "verifier", lambda repo: self.task_verify("check")):
             return self.stop(DONE)
 
     def test_a_python_runner_not_installed_names_what_to_install(self):
@@ -759,22 +759,21 @@ class TestRunnerNotInstalled(GateCase):
 
 
 class TestVerifierProcess(unittest.TestCase):
-    """fg.verifier for real: it asks task-verify.py about the session's commands in the repo."""
+    """fg.verifier for real: it asks task-verify.py about the checkout's commands in the repo."""
 
-    def test_it_reports_check_for_the_session_and_repo(self):
+    def test_it_reports_check_for_the_checkouts_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = os.path.join(os.path.realpath(tmp), "repo")
             os.mkdir(repo)
-            subprocess.run(["git", "-C", repo, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", repo, "init", "-q", "-b", "main"], check=True)
             tv = os.path.join(_kit.SCRIPTS, "task-verify.py")
             with mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(tmp, "state"), "EKIT_SHELL": "bash"}):
-                payload = {"hook_event_name": "TaskCreated", "session_id": "s1", "cwd": repo, "task_id": "1",
-                           "task_description": "Verify: `true`"}
-                subprocess.run([sys.executable, "-I", tv, "--hook"], input=json.dumps(payload), text=True, check=True)
-                self.assertEqual(fg.verifier(repo, "s1"), (1, "`true`: no run recorded"))
-                self.assertEqual(fg.verifier(repo, "s2"), (4, "no verify command was declared for this session"))
+                self.assertEqual(fg.verifier(repo), (4, "no verify command was declared for branch `main`"))
+                subprocess.run([sys.executable, "-I", tv, "--repo", repo, "declare", "--", "true"], capture_output=True,
+                               check=True)
+                self.assertEqual(fg.verifier(repo), (1, "`true`: no run recorded"))
                 subprocess.run([sys.executable, "-I", tv, "--repo", repo, "run", "--", "true"], capture_output=True, check=True)
-                self.assertEqual(fg.verifier(repo, "s1"), (0, "`true`: passed on these files"))
+                self.assertEqual(fg.verifier(repo), (0, "`true`: passed on these files"))
 
 
 class TestReport(unittest.TestCase):

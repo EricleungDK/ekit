@@ -52,14 +52,11 @@ class VerifyCase(unittest.TestCase):
             f.write("a\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "init")
-        p = mock.patch.object(tv, "STATE", os.path.join(base, "state"))
-        p.start()
-        self.addCleanup(p.stop)
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
         for name in ("EKIT_STATE", "EK_STATE", "CLAUDE_CODE_SESSION_ID"):
-            os.environ.pop(name, None)  # records go to the repo's git dir; the session is the one a test names
+            os.environ.pop(name, None)  # records go to the repo's git dir; an old session id changes nothing
         # the commands below are POSIX shell lines: they are declared in bash (Git Bash on Windows), and the
         # commands ekit prints start the Python the hook found
         os.environ.update(EKIT_SHELL="bash", EKIT_PY="python3")
@@ -76,33 +73,27 @@ class VerifyCase(unittest.TestCase):
                 rc = e.code
         return rc or 0, err.getvalue()
 
-    def check(self, session="s1"):
-        """(exit code, stdout) of `check SESSION`: what the Stop gate reads."""
+    def check(self, repo=None):
+        """(exit code, stdout) of `check`: what the pre-push hook and the finish gate read."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = self.call(["--repo", self.repo, "check", session])[0]
+            rc = self.call(["--repo", repo or self.repo, "check"])[0]
         return rc, out.getvalue()
 
     def run_cmd(self, *cmd, repo=None):
         return self.call(["--repo", repo or self.repo, "run", "--", *cmd])[0]
 
-    def hook(self, event, desc=None, task="t1", session="s1", cwd=None, **extra):
-        data = dict({"hook_event_name": event, "session_id": session, "cwd": cwd or self.repo, "task_id": task,
-                     "task_subject": "Unit auth"}, **extra)
-        if desc is not None:
-            data["task_description"] = desc
-        return self.call(["--hook"], data)
+    def declare(self, *cmd, repo=None):
+        return self.call(["--repo", repo or self.repo, "declare", "--", *cmd])
 
-    def complete(self, desc=None, **kw):
-        return self.hook("TaskCompleted", desc, **kw)
+    def gate(self, cmd, repo=None):
+        """`cmd` declared on the checkout, then `check`'s (exit code, stdout)."""
+        self.declare(cmd, repo=repo)
+        return self.check(repo)
 
-    def blocked(self, why, cmd, subject="Unit auth"):
-        """What a blocked completion sends to the agent: exit 2 and this text on stderr."""
-        return 2, (f"[ekit] Task \"{subject}\" is not verified for the current files: {why}. "
-                   f"Run `python3 {TOOL} run -- {cmd}` in the checkout that "
-                   "holds the work, fix what it shows, and mark the task completed once it exits 0. The command is "
-                   "the one the task was created with: a different one is the user's call. It cannot pass here → "
-                   "leave the task open and report it blocked (finish skill).\n")
+    def red(self, why, cmd):
+        """`check` with `cmd` its only command, not green for `why`"""
+        return 1, f"`{cmd}`: {why}\n"
 
     def edit(self, text="b\n", repo=None):
         with open(os.path.join(repo or self.repo, "a.txt"), "a") as f:
@@ -110,22 +101,16 @@ class VerifyCase(unittest.TestCase):
 
 
 class Completion(VerifyCase):
-    def test_task_without_a_verify_line_completes(self):
-        self.assertEqual(self.complete("Add login and signup endpoints"), (0, ""))
-        self.assertEqual(self.complete(None), (0, ""))
+    def test_no_recorded_run_is_not_green_and_names_the_command(self):
+        self.assertEqual(self.gate("true"), self.red("no run recorded", "true"))
 
-    def test_no_recorded_run_blocks_and_names_the_command(self):
-        self.assertEqual(self.complete("Build it.\nVerify: `true`"), self.blocked("no run recorded", "true"))
-        self.assertEqual(self.complete("Verify: `true`", task_subject="Fix div"),
-                         self.blocked("no run recorded", "true", subject="Fix div"))
-
-    def test_passing_run_lets_the_task_complete(self):
+    def test_passing_run_is_green(self):
         self.assertEqual(self.run_cmd("true"), 0)
-        self.assertEqual(self.complete("Verify: `true`"), (0, ""))
+        self.assertEqual(self.gate("true"), (0, "`true`: passed on these files\n"))
 
     def test_failing_run_blocks_with_its_exit_code(self):
         self.assertEqual(self.run_cmd("exit 3"), 3)
-        self.assertEqual(self.complete("Verify: `exit 3`"), self.blocked("the run exited 3", "exit 3"))
+        self.assertEqual(self.gate("exit 3"), self.red("the run exited 3", "exit 3"))
 
     def test_run_reports_the_exit_code_on_stderr(self):
         self.assertEqual(self.call(["--repo", self.repo, "run", "--", "exit 3"]), (3, "task-verify: `exit 3` exited 3 in bash\n"))
@@ -136,40 +121,40 @@ class Completion(VerifyCase):
         self.assertEqual(self.run_cmd("test ! -f .git/flag"), 0)
         open(flag, "w").close()
         self.assertEqual(self.run_cmd("test ! -f .git/flag"), 1)
-        self.assertEqual(self.complete("Verify: `test ! -f .git/flag`")[0], 2)
+        self.assertEqual(self.gate("test ! -f .git/flag")[0], 1)
         os.remove(flag)
         self.assertEqual(self.run_cmd("test ! -f .git/flag"), 0)
-        self.assertEqual(self.complete("Verify: `test ! -f .git/flag`")[0], 0)
+        self.assertEqual(self.gate("test ! -f .git/flag")[0], 0)
 
     def test_each_command_keeps_its_own_result(self):
         self.run_cmd("true")
         self.run_cmd("test -f a.txt")
         self.run_cmd("false")
-        self.assertEqual(self.complete("Verify: `true`", task="t1")[0], 0)
-        self.assertEqual(self.complete("Verify: `test -f a.txt`", task="t2")[0], 0)
-        self.assertEqual(self.complete("Verify: `false`", task="t3"), self.blocked("the run exited 1", "false"))
+        self.assertEqual(self.gate("true")[0], 0)
+        self.assertEqual(self.gate("test -f a.txt")[0], 0)
+        self.assertEqual(self.gate("false"), self.red("the run exited 1", "false"))
 
     def test_edit_after_the_pass_blocks_until_rerun(self):
         self.run_cmd("true")
         self.edit()
-        self.assertEqual(self.complete("Verify: `true`"),
-                         self.blocked("the files changed since the passing run", "true"))
+        self.assertEqual(self.gate("true"),
+                         self.red("the files changed since the passing run", "true"))
         self.run_cmd("true")
-        self.assertEqual(self.complete("Verify: `true`")[0], 0)
+        self.assertEqual(self.gate("true")[0], 0)
 
     def test_commit_after_the_pass_keeps_it(self):
         self.edit()
         self.run_cmd("true")
         git(self.repo, "commit", "-q", "-am", "work")
-        self.assertEqual(self.complete("Verify: `true`")[0], 0)
+        self.assertEqual(self.gate("true")[0], 0)
 
     def test_a_pass_of_another_command_does_not_count(self):
         self.run_cmd("true")
-        self.assertEqual(self.complete("Verify: `test -f a.txt`")[0], 2)
+        self.assertEqual(self.gate("test -f a.txt")[0], 1)
 
     def test_command_given_as_words_matches_the_declared_line(self):
         self.assertEqual(self.run_cmd("test", "-f", "a.txt"), 0)
-        self.assertEqual(self.complete("Verify: `test  -f a.txt`")[0], 0)
+        self.assertEqual(self.gate("test  -f a.txt")[0], 0)
 
     def test_run_executes_in_the_repo_root(self):
         os.mkdir(os.path.join(self.repo, "sub"))
@@ -183,20 +168,21 @@ class Completion(VerifyCase):
         os.chdir(sub)
         self.assertEqual(self.call(["run", "--", "test -f a.txt"])[0], 0)
         os.chdir(here)
-        self.assertEqual(self.complete("Verify: `test -f a.txt`")[0], 0)
+        self.assertEqual(self.gate("test -f a.txt")[0], 0)
 
     def test_tree_that_cannot_be_hashed_is_no_pass(self):
         self.run_cmd("true")
         with mock.patch.object(tv.scenarios, "tree_hash", side_effect=SystemExit(3)):
-            self.assertEqual(self.complete("Verify: `true`"),
-                             self.blocked("the files changed since the passing run", "true"))
+            self.assertEqual(self.gate("true"),
+                             self.red("the files changed since the passing run", "true"))
             self.assertEqual(self.run_cmd("true"), 0)  # recorded without a tree: never a pass
-            self.assertEqual(self.complete("Verify: `true`")[0], 2)
+            self.assertEqual(self.gate("true")[0], 1)
         # hashed again, the files are the ones the first run passed on: one record per tree, that pass stands (#141)
-        self.assertEqual(self.complete("Verify: `true`")[0], 0)
+        self.assertEqual(self.gate("true")[0], 0)
 
-    def test_outside_a_git_repo_is_silent(self):
-        self.assertEqual(self.complete("Verify: `true`", cwd=os.path.realpath(self.tmp.name)), (0, ""))
+    def test_outside_a_git_repo_is_a_usage_error(self):
+        self.assertEqual(self.call(["--repo", os.path.realpath(self.tmp.name), "check"]),
+                         (2, f"task-verify: not a git repo: {os.path.realpath(self.tmp.name)}\n"))
 
 
 class Records(VerifyCase):
@@ -211,7 +197,7 @@ class Records(VerifyCase):
         key = hashlib.sha1(os.path.join(self.repo, ".git").encode()).hexdigest()
         self.assertTrue(os.path.isfile(os.path.join(state, "verify", key, "verify.json")))
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "ekit")))
-        self.assertEqual(self.complete("Verify: `true`")[0], 0)
+        self.assertEqual(self.gate("true")[0], 0)
 
     def test_file_that_is_not_a_record_list_reads_as_no_runs(self):
         path = os.path.join(self.repo, ".git", "ekit", "verify.json")
@@ -220,88 +206,49 @@ class Records(VerifyCase):
             with self.subTest(junk=junk):
                 with open(path, "w") as f:
                     f.write(junk)
-                self.assertEqual(self.complete("Verify: `true`"), self.blocked("no run recorded", "true"))
+                self.assertEqual(self.gate("true"), self.red("no run recorded", "true"))
         self.assertEqual(self.run_cmd("true"), 0)
-        self.assertEqual(self.complete("Verify: `true`")[0], 0)
+        self.assertEqual(self.gate("true")[0], 0)
 
 
-class DeclaredAtCreation(VerifyCase):
-    def test_creation_never_blocks(self):
-        self.assertEqual(self.hook("TaskCreated", "Verify: `true`"), (0, ""))
-        self.assertEqual(self.hook("TaskCreated", "no line"), (0, ""))
+class Check(VerifyCase):
+    """`check`: every verify command of the checkout, on the files as they are now."""
 
-    def test_command_from_creation_wins_over_a_later_edit(self):
-        self.hook("TaskCreated", "Verify: `test -f missing.txt`")
-        self.run_cmd("true")
-        self.assertEqual(self.complete("Verify: `true`"),
-                         self.blocked("no run recorded", "test -f missing.txt"))
-
-    def test_line_added_after_creation_is_used(self):
-        self.hook("TaskCreated", "no line yet")
-        self.assertEqual(self.complete("Verify: `true`")[0], 2)
-
-    def test_other_sessions_and_tasks_are_separate(self):
-        self.hook("TaskCreated", "Verify: `false`")
-        self.run_cmd("true")
-        self.assertEqual(self.complete("Verify: `true`", task="t2")[0], 0)
-        self.assertEqual(self.complete("Verify: `true`", session="s2")[0], 0)
-
-
-class SessionCheck(VerifyCase):
-    """`check SESSION`: every verify command of the session's tasks, on the files as they are now."""
-
-    def test_session_without_a_verify_command_is_not_green(self):
-        self.hook("TaskCreated", "no line")
-        self.assertEqual(self.check(), (4, "no verify command was declared for this session\n"))
+    def test_a_checkout_without_a_verify_command_is_not_green(self):
+        self.assertEqual(self.check(), (4, "no verify command was declared for branch `master`\n"))
 
     def test_each_command_that_did_not_pass_is_named(self):
-        self.hook("TaskCreated", "Verify: `true`", task="t1")
-        self.hook("TaskCreated", "Verify: `exit 3`", task="t2")
-        self.hook("TaskCreated", "Verify: `test -f a.txt`", task="t3")
+        for cmd in ("true", "exit 3", "test -f a.txt"):
+            self.declare(cmd)
         self.run_cmd("exit 3")
         self.run_cmd("test -f a.txt")
         self.assertEqual(self.check(), (1, "`exit 3`: the run exited 3\n`true`: no run recorded\n"))
 
     def test_all_passed_on_the_current_files_is_green(self):
-        self.hook("TaskCreated", "Verify: `true`", task="t1")
-        self.hook("TaskCreated", "Verify: `true`", task="t2")
+        self.declare("true")
+        self.declare("true")
         self.run_cmd("true")
         self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
         self.edit()
         self.assertEqual(self.check(), (1, "`true`: the files changed since the passing run\n"))
 
-    def test_only_this_sessions_commands_count(self):
-        self.hook("TaskCreated", "Verify: `false`", session="s2")
-        self.hook("TaskCreated", "Verify: `false`", session="s11")
-        self.hook("TaskCreated", "Verify: `true`")
+    def test_an_argument_after_check_is_ignored(self):
+        """the Stop gate of ekit 0.5 asked `check SESSION`"""
+        self.declare("true")
         self.run_cmd("true")
-        self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
-        self.assertEqual(self.check("s2")[0], 1)
-
-    def test_command_first_seen_at_completion_is_kept(self):
-        self.hook("TaskCreated", "no line yet")
-        self.assertEqual(self.complete("Verify: `false`")[0], 2)
-        self.run_cmd("true")
-        self.assertEqual(self.complete("Verify: `true`"), self.blocked("no run recorded", "false"))
-        self.assertEqual(self.check(), (1, "`false`: no run recorded\n"))
-
-    def test_before_any_task_hook_ran_there_is_no_command(self):
-        self.assertEqual(self.check()[0], 4)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.call(["--repo", self.repo, "check", "s9"]), (0, ""))
+        self.assertEqual(out.getvalue(), "`true`: passed on these files\n")
 
 
-class Declare(VerifyCase):
-    """`declare -- CMD`: the way to a verify command in a session that has no task list."""
+class Branches(VerifyCase):
+    """The commands belong to the checkout's branch, whichever agent, shell or session declared them (#agent-neutral):
+    a detached HEAD's belong to its worktree."""
 
-    def declare(self, *cmd, session="s1", repo=None):
-        env = {} if session is None else {"CLAUDE_CODE_SESSION_ID": session}
-        with mock.patch.dict(os.environ, env):
-            if session is None:
-                os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
-            return self.call(["--repo", repo or self.repo, "declare", "--", *cmd])
-
-    def test_declared_command_is_one_the_session_must_pass(self):
+    def test_declared_command_is_one_the_branch_must_pass(self):
         self.assertEqual(self.declare("test", "-f", "a.txt"),
-                         (0, "task-verify: `test -f a.txt` is a verify command of this session\n"))
+                         (0, "task-verify: `test -f a.txt` is a verify command of branch `master`\n"))
         self.assertEqual(self.check(), (1, "`test -f a.txt`: no run recorded\n"))
         self.run_cmd("test  -f a.txt")
         self.assertEqual(self.check(), (0, "`test -f a.txt`: passed on these files\n"))
@@ -312,38 +259,73 @@ class Declare(VerifyCase):
         self.declare("true")
         self.assertEqual(self.check(), (1, "`exit 3`: no run recorded\n`true`: no run recorded\n"))
 
-    def test_declared_commands_and_task_commands_are_one_list(self):
+    def test_another_branch_has_its_own_commands(self):
+        self.declare("false")
+        git(self.repo, "checkout", "-q", "-b", "feature")
+        self.assertEqual(self.check(), (4, "no verify command was declared for branch `feature`\n"))
         self.declare("true")
-        self.hook("TaskCreated", "Verify: `exit 3`")
-        self.hook("TaskCreated", "Verify: `true`", task="t2")
-        self.assertEqual(self.check(), (1, "`exit 3`: no run recorded\n`true`: no run recorded\n"))
+        self.run_cmd("true")
+        self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
+        git(self.repo, "checkout", "-q", "master")
+        self.assertEqual(self.check(), (1, "`false`: no run recorded\n"))
 
-    def test_the_session_is_the_one_in_the_environment(self):
-        self.declare("true", session="s2")
-        self.assertEqual(self.check()[1], "no verify command was declared for this session\n")
-        self.assertEqual(self.check("s2"), (1, "`true`: no run recorded\n"))
+    def test_no_session_id_is_needed_and_one_given_changes_nothing(self):
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "s1"
+        self.declare("true")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "s2"
+        self.assertEqual(self.call(["--repo", self.repo, "--session", "s3", "declare", "--", "false"]), (
+            0, "task-verify: --session is ignored: verify commands belong to the checkout's branch\n"
+               "task-verify: `false` is a verify command of branch `master`\n"))
+        del os.environ["CLAUDE_CODE_SESSION_ID"]
+        self.assertEqual(self.check(), (1, "`false`: no run recorded\n`true`: no run recorded\n"))
 
-    def test_the_session_may_be_given_as_an_argument_in_any_shell(self):
-        """`CLAUDE_CODE_SESSION_ID=x cmd` is bash only; `--session x` reads the same in PowerShell"""
-        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
-        self.assertEqual(self.call(["--repo", self.repo, "--session", "s7", "declare", "--", "true"]),
-                         (0, "task-verify: `true` is a verify command of this session\n"))
-        self.assertEqual(self.check("s7"), (1, "`true`: no run recorded\n"))
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1"}):
-            self.call(["--session", "s8", "--repo", self.repo, "declare", "--", "false"])
-        self.assertEqual(self.check("s8"), (1, "`false`: no run recorded\n"))
+    def test_commands_declared_under_a_session_id_are_not_read(self):
+        """the store of ekit 0.5: {session id: {...}}; left as it is, and the branch starts with none"""
+        path = os.path.join(self.repo, ".git", "ekit", "declared.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            json.dump({"0b8e-session": {"cmd:false": "false", "task:t1": "exit 3"}}, f)
+        self.assertEqual(self.check()[0], 4)
+        self.declare("true")
+        with open(path) as f:
+            self.assertEqual(json.load(f)["0b8e-session"], {"cmd:false": "false", "task:t1": "exit 3"})
+        self.assertEqual(self.check(), (1, "`true`: no run recorded\n"))
 
-    def test_without_a_session_id_nothing_is_declared(self):
-        self.assertEqual(self.declare("true", session=None), (
-            2, "task-verify: CLAUDE_CODE_SESSION_ID is not set: run this as a Claude Code Bash command, or set it "
-               "to the session id\n"))
-        self.assertEqual(self.declare("true", session=""), self.declare("true", session=None))
+    def test_a_detached_head_keeps_its_commands_with_its_worktree(self):
+        self.declare("false")
+        git(self.repo, "checkout", "-q", "--detach")
+        self.assertEqual(self.declare("true"), (
+            0, f"task-verify: `true` is a verify command of the detached HEAD in {launcher.shown(self.repo)}\n"))
+        self.run_cmd("true")
+        self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
+        git(self.repo, "checkout", "-q", "-b", "feature")  # a branch made from it starts with none
+        self.assertEqual(self.check()[0], 4)
+        git(self.repo, "checkout", "-q", "--detach")
+        self.assertEqual(self.check(), (0, "`true`: passed on these files\n"))
 
-    def test_declared_in_a_linked_worktree_counts_in_the_main_checkout(self):
+    def test_a_detached_head_in_another_worktree_is_another_checkout(self):
+        wt = os.path.join(os.path.realpath(self.tmp.name), "wt")
+        git(self.repo, "worktree", "add", "-q", "--detach", wt)
+        git(self.repo, "checkout", "-q", "--detach")
+        self.declare("true", repo=wt)
+        self.assertEqual(self.check()[0], 4)
+        self.assertEqual(self.check(wt), (1, "`true`: no run recorded\n"))
+
+    def test_declared_in_a_linked_worktree_counts_wherever_the_branch_is_checked_out(self):
         wt = os.path.join(os.path.realpath(self.tmp.name), "wt")
         git(self.repo, "worktree", "add", "-q", wt, "-b", "unit")
         self.declare("true", repo=wt)
+        self.assertEqual(self.check()[0], 4)  # the main checkout is on master
+        git(self.repo, "worktree", "remove", "--force", wt)
+        git(self.repo, "checkout", "-q", "unit")
         self.assertEqual(self.check(), (1, "`true`: no run recorded\n"))
+
+    def test_an_unborn_branch_is_a_branch(self):
+        fresh = os.path.join(os.path.realpath(self.tmp.name), "fresh")
+        os.mkdir(fresh)
+        git(fresh, "init", "-q", "-b", "start")
+        self.assertEqual(self.declare("true", repo=fresh),
+                         (0, "task-verify: `true` is a verify command of branch `start`\n"))
 
     def test_commands_sit_beside_the_runs(self):
         self.declare("true")
@@ -354,14 +336,15 @@ class Declare(VerifyCase):
         key = hashlib.sha1(os.path.join(self.repo, ".git").encode()).hexdigest()
         self.assertTrue(os.path.isfile(os.path.join(state, "verify", key, "declared.json")))
 
-    def test_file_that_is_not_a_session_map_reads_as_no_commands(self):
+    def test_file_that_is_not_a_map_reads_as_no_commands(self):
         path = os.path.join(self.repo, ".git", "ekit", "declared.json")
         os.makedirs(os.path.dirname(path))
-        for junk in ("[1]", "not json"):
+        for junk in ("[1]", "not json", '{"branch:master": [1]}'):
             with self.subTest(junk=junk):
                 with open(path, "w") as f:
                     f.write(junk)
-                self.assertEqual(self.check()[1], "no verify command was declared for this session\n")
+                self.assertEqual(self.check()[1], "no verify command was declared for branch `master`\n")
+        os.remove(path)
         self.declare("true")
         self.assertEqual(self.check(), (1, "`true`: no run recorded\n"))
 
@@ -377,7 +360,7 @@ class ReadOnlyGitDir(VerifyCase):
         self.addCleanup(self.unlock)
 
     def unlock(self):
-        """the hook runs outside the sandbox"""
+        """the same call outside the sandbox"""
         if self.undo:
             self.undo()
             self.undo = None
@@ -387,19 +370,18 @@ class ReadOnlyGitDir(VerifyCase):
                    "Permission denied. A sandbox keeps the git dir read-only: run it outside the sandbox, as "
                    f"`{call}`.\n")
 
-    def tool(self, verb, session=None):
-        return f"python3 {TOOL} --repo {launcher.shown(self.repo)} {f'--session {session} ' if session else ''}{verb} --"
+    def tool(self, verb):
+        return f"python3 {TOOL} --repo {launcher.shown(self.repo)} {verb} --"
 
     def test_run_that_cannot_record_is_not_a_pass(self):
         self.assertEqual(self.call(["--repo", self.repo, "run", "--", "test", "-f", "a.txt"]),
                          self.refused("verify.json", f"{self.tool('run')} 'test -f a.txt'"))
         self.unlock()
-        self.assertEqual(self.complete("Verify: `test -f a.txt`"), self.blocked("no run recorded", "test -f a.txt"))
+        self.assertEqual(self.gate("test -f a.txt"), self.red("no run recorded", "test -f a.txt"))
 
-    def test_declare_that_cannot_record_gives_the_call_with_the_session_id(self):
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1"}):
-            self.assertEqual(self.call(["--repo", self.repo, "declare", "--", "true"]), self.refused(
-                "declared.json", f"{self.tool('declare', session='s1')} true"))
+    def test_declare_that_cannot_record_gives_the_call_to_run_outside(self):
+        self.assertEqual(self.call(["--repo", self.repo, "declare", "--", "true"]), self.refused(
+            "declared.json", f"{self.tool('declare')} true"))
         self.unlock()
         self.assertEqual(self.check()[0], 4)
 
@@ -407,8 +389,8 @@ class ReadOnlyGitDir(VerifyCase):
 class Shells(VerifyCase):
     """A verify command is re-run in the shell it was declared in, whichever shell runs `run` later."""
 
-    def declare(self, cmd, shell):
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1", "EKIT_SHELL": shell}):
+    def declare_in(self, cmd, shell):
+        with mock.patch.dict(os.environ, {"EKIT_SHELL": shell}):
             return self.call(["--repo", self.repo, "declare", "--", cmd])
 
     def run_in(self, cmd, shell):
@@ -421,7 +403,7 @@ class Shells(VerifyCase):
 
     def test_a_bash_line_with_and_and_quotes_declared_in_bash_is_run_by_bash_from_powershell(self):
         line = "test -f a.txt && grep -q 'a' a.txt"
-        self.declare(line, "bash")
+        self.declare_in(line, "bash")
         self.assertEqual(self.run_in(line, "powershell"), (0, f"task-verify: `{line}` exited 0 in bash\n"))
         self.assertEqual(self.runs(), {line: (0, "bash")})
         self.assertEqual(self.check(), (0, f"`{line}`: passed on these files\n"))
@@ -441,7 +423,7 @@ class Shells(VerifyCase):
 
     def test_a_powershell_line_declared_in_powershell_is_run_by_powershell_from_bash(self):
         line = "if ((Get-Content 'a.txt') -eq 'a') { exit 0 } else { exit 7 }"
-        self.declare(line, "powershell")
+        self.declare_in(line, "powershell")
         calls, find, run = self.faked_powershell(7)
         with find, run:
             self.assertEqual(self.run_in(line, "bash"), (7, f"task-verify: `{line}` exited 7 in powershell\n"))
@@ -450,7 +432,7 @@ class Shells(VerifyCase):
 
     def test_a_line_with_and_and_declared_in_powershell_records_one_result_in_powershell(self):
         line = "git --version && exit 3"
-        self.declare(line, "pwsh")
+        self.declare_in(line, "pwsh")
         calls, find, run = self.faked_powershell(3)
         with find, run:
             self.assertEqual(self.run_in(line, "bash")[0], 3)
@@ -464,16 +446,16 @@ class Shells(VerifyCase):
         self.assertEqual(self.run_in("true", "powershell"), (0, "task-verify: `true` exited 0 in bash\n"))
 
     def test_a_command_whose_shell_this_machine_lacks_is_n_a_env_never_a_pass(self):
-        self.declare("true", "zsh")
+        self.declare_in("true", "zsh")
         with mock.patch.object(tv.shells, "find", return_value=None):
             self.assertEqual(self.run_in("true", "bash"),
                              (5, "task-verify: `true` is n/a (env): its shell zsh is not on this machine\n"))
         self.assertEqual(self.check(), (1, "`true`: n/a (env): its shell zsh is not on this machine\n"))
-        self.assertEqual(self.complete("Verify: `true`")[0], 2)
+        self.assertEqual(self.gate("true")[0], 1)
 
     def test_a_shell_given_by_path_is_the_one_run(self):
         bash = tv.shells.find("bash")
-        self.declare("echo $0 > .git/which", bash)
+        self.declare_in("echo $0 > .git/which", bash)
         self.assertEqual(self.run_in("echo $0 > .git/which", "powershell")[0], 0)
         self.assertEqual(self.runs()["echo $0 > .git/which"], (0, "bash"))
 
@@ -484,9 +466,9 @@ class Worktree(VerifyCase):
         git(self.repo, "worktree", "add", "-q", wt, "-b", "unit")
         self.edit(repo=wt)
         self.assertEqual(self.run_cmd("true", repo=wt), 0)
-        self.assertEqual(self.complete("Verify: `true`")[0], 0)
+        self.assertEqual(self.gate("true")[0], 0)
         self.edit("c\n", repo=wt)
-        self.assertEqual(self.complete("Verify: `true`")[0], 2)
+        self.assertEqual(self.gate("true")[0], 1)
 
     def test_removed_worktree_is_no_pass(self):
         wt = os.path.join(os.path.realpath(self.tmp.name), "wt")
@@ -494,56 +476,7 @@ class Worktree(VerifyCase):
         self.edit(repo=wt)  # other files than the main checkout's: the same files would be the same tree (#141)
         self.run_cmd("true", repo=wt)
         git(self.repo, "worktree", "remove", "--force", wt)
-        self.assertEqual(self.complete("Verify: `true`")[0], 2)
-
-
-class Teammate(VerifyCase):
-    """A teammate's turn end fires the hook too: blocking it on every try would hold the turn open for good."""
-
-    def test_teammate_is_blocked_once_per_tree(self):
-        kw = {"teammate_name": "implementer"}
-        self.assertEqual(self.complete("Verify: `true`", **kw)[0], 2)
-        self.assertEqual(self.complete("Verify: `true`", **kw)[0], 0)
-        self.edit()
-        self.assertEqual(self.complete("Verify: `true`", **kw)[0], 2)
-
-    def test_teammate_block_is_per_session_and_task(self):
-        kw = {"teammate_name": "implementer"}
-        self.assertEqual(self.complete("Verify: `true`", **kw)[0], 2)
-        self.assertEqual(self.complete("Verify: `true`", session="s2", **kw)[0], 2)
-        self.assertEqual(self.complete("Verify: `true`", task="t2", **kw)[0], 2)
-        self.assertEqual(self.complete("Verify: `true`", **kw)[0], 0)
-
-    def test_teammate_is_blocked_again_when_the_reason_changes(self):
-        kw = {"teammate_name": "implementer"}
-        self.assertEqual(self.complete("Verify: `false`", **kw), self.blocked("no run recorded", "false"))
-        self.run_cmd("false")
-        self.assertEqual(self.complete("Verify: `false`", **kw), self.blocked("the run exited 1", "false"))
-        self.assertEqual(self.complete("Verify: `false`", **kw), (0, ""))
-
-    def test_plain_session_is_blocked_every_time(self):
-        for _ in range(3):
-            self.assertEqual(self.complete("Verify: `true`")[0], 2)
-
-
-class VerifyLine(unittest.TestCase):
-    def test_forms(self):
-        for text, want in [
-            ("Verify: `pytest tests/test_a.py -q`", "pytest tests/test_a.py -q"),
-            ("Build.\n- verify: `npm test -- auth`\nMore.", "npm test -- auth"),
-            ("  **Verify:** `cargo test auth`", "cargo test auth"),
-            ("Verify: bash tests/run.sh", "bash tests/run.sh"),
-            ("Verify: `a`\nVerify: `b`", "a"),
-            ("We verify: nothing here by hand, see `x`", None),
-            ("Verify: `a` && `b`", "`a` && `b`"),
-            ("Verify: ``", None),
-            ("Verify: `  `", None),
-            ("Verify:", None),
-            ("", None),
-            (None, None),
-        ]:
-            with self.subTest(text=text):
-                self.assertEqual(tv.declared(text), want)
+        self.assertEqual(self.gate("true")[0], 1)
 
 
 # this Python by its name, its folder first on PATH (setUp): a plain word, which a full path quoted is not
@@ -584,20 +517,20 @@ class MissingRunner(VerifyCase):
                 out.seek(0)
                 self.child_output = out.read().decode("utf-8", "replace")
 
-    def na(self, cmd, fix, task="t1"):
-        """`cmd` reads n/a (env) with `fix`: in run (exit 5, its line last on stderr), check and the task hook"""
+    def na(self, cmd, fix):
+        """`cmd` reads n/a (env) with `fix`: in run (exit 5, its line last on stderr) and in check"""
         rc, err = self.call(["--repo", self.repo, "run", "--", cmd])
         self.ran = self.child_output  # what the run itself wrote, before the check below replaces it
         self.assertEqual(rc, 5, err)
         self.assertTrue(err.endswith(f"task-verify: `{cmd}` is n/a (env): {fix}\n"), err)
-        self.assertEqual(self.complete(f"Verify: `{cmd}`", task=task), self.blocked(f"n/a (env): {fix}", cmd))
-        self.assertIn(f"`{cmd}`: n/a (env): {fix}\n", self.check()[1])
+        rc, out = self.gate(cmd)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"`{cmd}`: n/a (env): {fix}\n", out)
 
-    def failed(self, cmd, rc, task="t1"):
+    def failed(self, cmd, rc):
         """`cmd` ran and failed: its exit code, never n/a"""
         self.assertEqual(self.run_cmd(cmd), rc)
-        self.complete(f"Verify: `{cmd}`", task=task)
-        self.assertIn(f"`{cmd}`: the run exited {rc}\n", self.check()[1])
+        self.assertIn(f"`{cmd}`: the run exited {rc}\n", self.gate(cmd)[1])
 
     def script(self, folder, body, name="python3"):
         """a sh script `name` in `folder`: the run's bash starts it (Git Bash too), task-verify never does"""
@@ -693,9 +626,9 @@ class MissingRunner(VerifyCase):
         self.module("ekit_runner", "import sys\nsys.exit(1)\n")  # in the repo root, not in sub
         os.mkdir(os.path.join(self.repo, "sub"))
         self.na(f"cd sub && {PY} -m ekit_runner",
-                f"install module ekit_runner for {PY} (that Python finds no ekit_runner)", task="sub")
+                f"install module ekit_runner for {PY} (that Python finds no ekit_runner)")
         self.module("ekit_other", "import sys\nsys.exit(1)\n", folder="sub")
-        self.failed(f"cd sub && {PY} -m ekit_other", 1, task="other")
+        self.failed(f"cd sub && {PY} -m ekit_other", 1)
 
     def test_a_python_that_is_only_the_store_stub_is_n_a_env(self):
         """the stub prints `Python was not found` and exits 9009, which only Windows can give: faked here"""
@@ -705,7 +638,7 @@ class MissingRunner(VerifyCase):
             return real(argv, **kw) if argv[0] == "git" else subprocess.CompletedProcess(argv, 9009)
         with mock.patch.object(tv.subprocess, "run", side_effect=run):
             self.assertEqual(self.run_cmd("python3 -m pytest"), 5)
-        self.complete("Verify: `python3 -m pytest`")
+        self.gate("python3 -m pytest")
         self.assertEqual(self.check(), (1, "`python3 -m pytest`: n/a (env): install Python: python3 ran no Python "
                                            "(exit 9009, the Microsoft Store stub)\n"))
 
@@ -751,18 +684,18 @@ class MissingRunner(VerifyCase):
         here = os.getcwd()
         self.addCleanup(os.chdir, here)
         os.chdir(os.path.join(base, "elsewhere"))
-        self.failed("./.venv/bin/python3 -m ekit_runner", 1, task="path")
+        self.failed("./.venv/bin/python3 -m ekit_runner", 1)
         os.environ["PATH"] = ".venv/bin" + os.pathsep + os.environ["PATH"]
-        self.failed("python3 -m ekit_runner", 1, task="entry")
+        self.failed("python3 -m ekit_runner", 1)
     def test_a_zero_exit_is_never_n_a(self):
         self.assertEqual(self.run_cmd(f"{PY} -m ekit_absent_runner || true"), 0)
-        self.assertEqual(self.complete(f"Verify: `{PY} -m ekit_absent_runner || true`"), (0, ""))
+        self.assertEqual(self.gate(f"{PY} -m ekit_absent_runner || true"), (0, f"`{PY} -m ekit_absent_runner || true`: passed on these files\n"))
 
     def test_a_zero_exit_is_never_asked_about(self):
         probes, patches = self.fake_runs(0, lambda argv: 3)  # a probe would say: no such module
         with patches[0], patches[1], patches[2]:
             self.assertEqual(self.run_cmd("python3 -m pytest"), 0)
-        self.assertEqual((probes, self.complete("Verify: `python3 -m pytest`")), ([], (0, "")))
+        self.assertEqual((probes, self.gate("python3 -m pytest")), ([], (0, "`python3 -m pytest`: passed on these files\n")))
 
     def test_an_installed_runner_whose_test_cannot_import_is_a_failed_run(self):
         self.module("ekit_runner", "import ekit_absent_dep\n")
@@ -813,7 +746,7 @@ class MissingRunner(VerifyCase):
                 (f'PYTHONPATH="$(pwd)/src" {PY} -m ekit_pkg', 1),
                 ("ekit_absent_tool117 'a b'", 127))):
             with self.subTest(cmd=cmd):
-                self.failed(cmd, rc, task=f"t{i}")
+                self.failed(cmd, rc)
 
     def test_a_probe_with_an_answer_it_does_not_know_is_a_failed_run(self):
         for shell, rc, probe_rc in (("bash", 127, 2), ("powershell", 1, 7)):
@@ -826,7 +759,7 @@ class MissingRunner(VerifyCase):
         for i, answer in enumerate((lambda argv: 2, lambda argv: OSError("cannot start"))):
             probes, patches = self.fake_runs(1, answer)
             with self.subTest(i=i), patches[0], patches[1], patches[2]:
-                self.failed("python3 -m pytest", 1, task=f"t{i}")
+                self.failed("python3 -m pytest", 1)
 
     def test_stdout_and_stderr_keep_their_order(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(_kit.SCRIPTS, "task-verify.py"), "--repo", self.repo,
@@ -877,7 +810,7 @@ class MissingRunner(VerifyCase):
                 find, run, env = self.faked(shell, rc)
                 with find, run, env:
                     self.assertEqual(self.run_cmd(cmd), 5)
-                self.complete(f"Verify: `{cmd}`", task=shell)
+                self.gate(f"{cmd}")
                 self.assertIn(f"`{cmd}`: n/a (env): install ekit_absent_tool117 ({shell} finds no "
                               "ekit_absent_tool117)\n", self.check()[1])
 
@@ -910,7 +843,7 @@ class MissingRunner(VerifyCase):
         with find, run, env:
             self.assertEqual(self.run_cmd("bin/ekit_tool_here -q"), 9009)
             self.assertEqual(self.run_cmd("bin/ekit_absent_tool117 -q"), 5)
-        self.complete("Verify: `bin/ekit_absent_tool117 -q`")
+        self.gate("bin/ekit_absent_tool117 -q")
         self.assertEqual(self.check(), (1, "`bin/ekit_absent_tool117 -q`: n/a (env): install bin/ekit_absent_tool117 "
                                            "(cmd finds no bin/ekit_absent_tool117)\n"))
 
@@ -961,7 +894,7 @@ class MissingRunner(VerifyCase):
         for i, py in enumerate(("python3.12", "python", "py", "python.exe", "Python3", "/usr/bin/python3")):
             with self.subTest(py=py):
                 self.assertEqual(self.bash_says(f"{py} -m pytest", 1), 5)
-                self.complete(f"Verify: `{py} -m pytest`", task=f"t{i}")
+                self.gate(f"{py} -m pytest")
                 self.assertIn(f"`{py} -m pytest`: n/a (env): install module pytest for {py} (", self.check()[1])
         for py in ("pythonic", "cpython3", "py3x"):
             with self.subTest(py=py):
@@ -974,7 +907,7 @@ class MissingRunner(VerifyCase):
                                  ("python3 -m ekit_a.b.c", "python3", "ekit_a")):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash_says(cmd, 1), 5)
-                self.complete(f"Verify: `{cmd}`", task=cmd)
+                self.gate(f"{cmd}")
                 self.assertIn(f"`{cmd}`: n/a (env): install module {pkg} for {interp} (", self.check()[1])
         for cmd in ("python3 -m", "python3 -I", "python3 script.py -m pytest", "python3 -cpass -m pytest",
                     "python3 -c pass -m pytest", "python3 -m 1abc", "python3 -m ekit-a"):
@@ -1035,21 +968,21 @@ class MissingRunner(VerifyCase):
 
 class Usage(VerifyCase):
     def test_run_without_a_command_is_a_usage_error(self):
-        usage = (2, "usage: task-verify.py [--repo DIR] [--session ID] declare -- CMD... | covers COVERED -- CMD... | "
-                    "run -- CMD... | check SESSION | task-verify.py --hook\n")
+        usage = (2, "usage: task-verify.py [--repo DIR] declare -- CMD... | covers COVERED -- CMD... | run -- CMD... | "
+                    "check | finish [--hook] | install-pre-push\n")
         for argv in ([], ["--repo"], ["--repo", self.repo], ["run"], ["run", "--"], ["run", "--", "", " "],
                      ["--repo", self.repo, "run", "--"], ["--repo", self.repo, "run", "true"], ["bogus", "--", "true"],
-                     ["run", "true", "--"], ["--hook", "x"], ["check"],
-                     ["check", "s1", "s2"], ["--repo", self.repo, "check"], ["declare"], ["declare", "--"],
-                     ["declare", "true"], ["declare", "--", " "], ["--session"], ["--session", "s1"],
-                     ["--repo", self.repo, "--session"], ["--session", "", "declare", "--", "true"],
+                     ["run", "true", "--"], ["--hook", "x"], ["check", "s1", "s2"],
+                     ["finish", "x"], ["finish", "--hook", "x"], ["install-pre-push", "x"], ["declare"],
+                     ["declare", "--"], ["declare", "true"], ["declare", "--", " "], ["--session"],
+                     ["--session", "s1"], ["--repo", self.repo, "--session"], ["--session", "", "declare", "--", "true"],
                      ["covers"], ["covers", " ", "--", "true"], ["covers", "x", "--", " "]):
             with self.subTest(argv=argv):
                 self.assertEqual(self.call(argv), usage)
 
     def test_outside_a_repo_every_verb_is_an_error(self):
         base = os.path.realpath(self.tmp.name)
-        for verb in (["declare", "--", "true"], ["check", "s1"]):
+        for verb in (["declare", "--", "true"], ["check"], ["finish"], ["install-pre-push"]):
             with self.subTest(verb=verb):
                 self.assertEqual(self.call(["--repo", base, *verb]), (2, f"task-verify: not a git repo: {base}\n"))
         rc, err = self.call(["--repo", base, "run", "--", "true"])

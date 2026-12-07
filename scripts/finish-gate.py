@@ -7,9 +7,11 @@ Work = the working tree's content differs from session start (runner `tree-hash`
 changes nothing; the baseline is per repo). With work done, the stop is allowed when:
 - the last assistant message carries the finish report (`## Finish: done` or `## Finish: blocked`), and
 - in a repo with .ekit/scenarios/, `check` is a fresh PASS for the current tree (a `blocked` report needs no PASS).
-- for a `done` report, every verify command of the session passed on the current tree (`task-verify.py check`):
-  the units' commands and the whole job's, whose task carries the full suite. A session with no such command is not
-  green. A `blocked` report needs none.
+- for a `done` report, every verify command of the checkout passed on the current tree (`task-verify.py check`):
+  the units' commands and the whole job's full suite. A checkout with no such command is not green. A `blocked`
+  report needs none.
+The checks a done report must pass are done_verdict's; `task-verify.py finish`, which any agent runs before it reports
+done, asks the same function, so the gate and the command never disagree.
 A tree that was reported stays allowed, but a done report on a tree only a blocked one was given for is checked again. A missing report blocks once per tree; scenarios or verify commands that are
 not green block every `done` report. stop_hook_active (the stop right after a block) is the loop guard: such a stop is
 let through, except one that gives a `done` report again. Saying done twice proves nothing, so its checks run each
@@ -90,8 +92,8 @@ def runner(repo, cmd):
     return r.returncode, (r.stdout.strip() or r.stderr.strip())
 
 
-def verifier(repo, session):
-    r = subprocess.run([sys.executable, "-I", VERIFY, "--repo", repo, "check", session], capture_output=True, text=True)
+def verifier(repo):
+    r = subprocess.run([sys.executable, "-I", VERIFY, "--repo", repo, "check"], capture_output=True, text=True)
     return r.returncode, (r.stdout.strip() or r.stderr.strip())
 
 
@@ -213,7 +215,7 @@ def unnamed(p, msg, tree="", derive=None):
     return [shown for shown, pattern in debt["items"] if not re.search(pattern, block, re.I)]
 
 
-def host_debt(top, session):
+def host_debt(top):
     """What this host cannot run for the files as they are: the scenarios that failed only on it, the verify
     commands it lacks the shell for: [(how it is named, a regex)]."""
     items = []
@@ -221,7 +223,7 @@ def host_debt(top, session):
         rc, why = runner(top, "check")
         if rc == 1 and why.startswith(NOT_HERE):
             items += [(f"`{i}`", named(i)) for i in (x.split(": ", 1)[0] for x in why[len(NOT_HERE):].split("; "))]
-    rc, why = verifier(top, session)
+    rc, why = verifier(top)
     items += [(f"`{m.group(1)}`", named(m.group(1))) for m in map(NA_LINE.fullmatch, why.splitlines()) if m]
     return items
 
@@ -235,6 +237,53 @@ HOST = "It cannot run on this host → `## Finish: blocked`, naming it as verifi
 NOT_HERE = "cannot run here: "  # scenarios.py check: the last run failed only on what this host lacks
 ASK = ("Give the finish report (finish skill): it opens with `## Finish: done` or `## Finish: blocked`, then each "
        "criterion with evidence, verification debt, and what stays uncommitted and why. Then stop.")
+
+
+def run_hint(top):
+    return (f"Run `{launcher.line(SCEN, '--repo', launcher.shown(top), 'run')}` and follow the taste-it skill "
+            "(ekit:taste-it). ")
+
+
+def scenario_verdict(top):
+    """None when the repo has no scenarios or they passed for the files as they are; else (why, debt): debt the
+    scenarios this host cannot run ([(how it is named, a regex)]), None when something else is red."""
+    if not any(os.path.isdir(os.path.join(top, d, "scenarios")) for d in (".ekit", ".ek")):
+        return None
+    rc, why = runner(top, "check")
+    if rc == 1 and why.startswith(NOT_HERE):
+        ids = [part.split(": ", 1)[0] for part in why[len(NOT_HERE):].split("; ")]
+        return (f"Scenarios cannot run on this host: {why[len(NOT_HERE):]}. Give `## Finish: blocked`, naming the "
+                f"scenarios as verification debt. {ASK}", [(f"`{i}`", named(i)) for i in ids])
+    if rc == 1:
+        return f"Scenarios not green: {why}. {run_hint(top)}{ASK}", None
+    if rc != 0:
+        return f"scenario runner error: {why.splitlines()[-1] if why else f'exit {rc}'}. {run_hint(top)}{HOST}{ASK}", None
+    return None
+
+
+def commands_verdict(top, check=None):
+    """None when every verify command of the checkout passed on the files as they are; else (why, debt) as
+    scenario_verdict's. check: what answers `task-verify.py check` for `top` (default: verifier, a process)."""
+    rc, why = (check or verifier)(top)
+    tool = f"{launcher.line(VERIFY)} --repo {launcher.shown(top)}"
+    na = [m.group(1) for m in map(NA_LINE.fullmatch, why.splitlines()) if m]
+    if rc == 1 and na and len(na) == len(why.splitlines()):  # every red one only lacks this host
+        return (f"A verify command cannot run on this host: {why}. Give `## Finish: blocked`, naming it as "
+                f"verification debt. {ASK}", [(f"`{c}`", named(c)) for c in na])
+    if rc == 4:
+        return (f"A done report needs verify commands: {why}. Declare the units' commands and the full suite for the "
+                f"whole job, each with `{tool} declare -- <command>`, run each with `run -- <command>` in place of "
+                "`declare`, then give the finish report again."), None
+    if rc != 0:
+        return (f"Verify commands not green for the current files: {why}. Run each with `{tool} run -- <command>`, "
+                "fix what it shows, then give the finish report again. It cannot pass here → `## Finish: blocked`."), None
+    return None
+
+
+def done_verdict(top, check=None):
+    """What a `## Finish: done` report on the files as they are must pass: the scenarios, then the verify commands.
+    None when both are green; else (why, debt) for the first that is not (scenario_verdict)."""
+    return scenario_verdict(top) or commands_verdict(top, check)
 
 
 def main():
@@ -266,11 +315,9 @@ def main():
         if read(base) is None:
             write(base, cur if rc == 0 else "")
         return
-    run_hint = (f"Run `{launcher.line(SCEN, '--repo', launcher.shown(top), 'run')}` and follow the taste-it skill "
-                "(ekit:taste-it). ")
     kind = report_kind(data)
     if kind == "blocked":
-        missing = unnamed(debt, last_message(data), cur if rc == 0 else "", lambda: host_debt(top, session))
+        missing = unnamed(debt, last_message(data), cur if rc == 0 else "", lambda: host_debt(top))
         if missing:  # the gate said what cannot run here: the way out names it
             return block(f"A blocked report names its verification debt: {', '.join(missing)}. Name them, then stop.")
     if rc != 0:
@@ -278,38 +325,19 @@ def main():
             return owe(debt, [])  # named: met
         owe(debt, [("the scenario runner (scenarios.py cannot run on this host)",
                     r"scenarios\.py|scenario runner|\.ekit/scenarios")])
-        return block(f"scenario runner error: {cur.splitlines()[-1] if cur else f'exit {rc}'}. {run_hint}{HOST}{ASK}")
+        return block(f"scenario runner error: {cur.splitlines()[-1] if cur else f'exit {rc}'}. {run_hint(top)}{HOST}"
+                     f"{ASK}")
     said, _, on = (read(reported) or "").rpartition(" ")  # "<kind> <tree>"; a bare tree: done (older state)
     if cur == read(base) or (cur == on and (kind != "done" or said in ("", "done"))):
         return  # a done report is checked again on a tree only a blocked report was given for
-    if kind != "blocked" and any(os.path.isdir(os.path.join(top, d, "scenarios")) for d in (".ekit", ".ek")):
-        rc, why = runner(top, "check")
-        if rc == 1 and why.startswith(NOT_HERE):
-            ids = [part.split(": ", 1)[0] for part in why[len(NOT_HERE):].split("; ")]
-            owe(debt, [(f"`{i}`", named(i)) for i in ids], cur)
-            return block(f"Scenarios cannot run on this host: {why[len(NOT_HERE):]}. Give `## Finish: blocked`, "
-                         f"naming the scenarios as verification debt. {ASK}")
-        if rc == 1:
-            return block(f"Scenarios not green: {why}. {run_hint}{ASK}")
-        if rc != 0:
-            return block(f"scenario runner error: {why.splitlines()[-1] if why else f'exit {rc}'}. {run_hint}{HOST}{ASK}")
-    if kind == "done":
-        rc, why = verifier(top, session)
-        tool = f"{launcher.line(VERIFY)} --repo {launcher.shown(top)}"
-        na = [m.group(1) for m in map(NA_LINE.fullmatch, why.splitlines()) if m]
-        if rc == 1 and na and len(na) == len(why.splitlines()):  # every red one only lacks this host
-            owe(debt, [(f"`{c}`", named(c)) for c in na], cur)
-            return block(f"A verify command cannot run on this host: {why}. Give `## Finish: blocked`, naming it as "
-                         f"verification debt. {ASK}")
-        if rc == 4:
-            return block("A done report needs verify commands, and no verify command was declared for this session. "
-                         "Declare the units' commands and the full suite for the whole job, each with "
-                         f"`{tool} --session {session} declare -- <command>`, run each with `run -- "
-                         "<command>` in place of `declare`, then give the finish report again.")
-        if rc != 0:
-            return block(f"Verify commands not green for the current files: {why}. Run each with `{tool} run -- "
-                         "<command>`, fix what it shows, then give the finish report again. It cannot pass here → "
-                         "`## Finish: blocked`.")
+    checks = ([] if kind == "blocked" else [scenario_verdict]) + ([commands_verdict] if kind == "done" else [])
+    for check in checks:  # red scenarios are named before the commands, as done_verdict does
+        verdict = check(top)
+        if verdict:
+            reason, owed = verdict
+            if owed:
+                owe(debt, owed, cur)
+            return block(reason)
     if kind:
         write(reported, f"{kind} {cur}")
         owe(debt, [])
