@@ -872,6 +872,51 @@ class Scenarios(Tmp):
                                               r"results.json \(FileNotFoundError: ")
         self.assertEqual(self.under(r.stdout, "FAIL bad: exit 1"), [f"  transcript: {gone} is missing"])
 
+    def timed_out(self, text, out="FAIL slow: timeout after 1s\nFAIL: 0/1 scenarios\n"):
+        """the step's output for one timed-out scenario whose transcript is `text`"""
+        log = os.path.join(self.tmp, "slow.log")
+        with open(log, "w") as f:
+            f.write(text)
+        self.evidence({"verdict": "FAIL", "scenarios": [{"id": "slow", "exit": None, "reason": "timeout after 1s",
+                                                         "transcript": log}]})
+        r = self.main(Fake(scenarios=(1, out, "")), "--step", "scenarios")
+        os.remove(os.path.join(self.tmp, ".git", "ekit", "results.json"))
+        os.rmdir(os.path.join(self.tmp, ".git", "ekit"))
+        return log, r
+
+    def test_the_tail_keeps_each_line_once_finds_an_indented_assert_and_cuts_only_past_300_characters(self):
+        lines = [f"l{i}" for i in range(41)]
+        cases = (  # (transcript lines, what is printed under the FAIL line after its header, the header's parenthesis)
+            # the last ASSERT FAILED line is the first of the last 40: printed once, in its place
+            (["l0", "ASSERT FAILED: x"] + lines[2:], ["ASSERT FAILED: x"] + lines[2:], "last 40 of 41 lines"),
+            # an indented one above the last 40 is still the scenario's ASSERT FAILED line
+            (["  ASSERT FAILED: x"] + lines, ["  ASSERT FAILED: x", "..."] + lines[1:],
+             "its last ASSERT FAILED line, then the last 40 of 42 lines"),
+            # exactly 300 characters is not cut; 301 is
+            (["a" * 300, "b" * 301], ["a" * 300, "b" * 300 + "..."], "last 2 of 2 lines"),
+        )
+        for text, shown, which in cases:
+            with self.subTest(which=which, first=text[0][:20]):
+                log, r = self.timed_out("\n".join(text) + "\n")
+                self.assertEqual(self.under(r.stdout, "FAIL slow: timeout after 1s"),
+                                 [f"  transcript: {log} ({which})"] + [("  | " + l).rstrip() for l in shown])
+
+    def test_a_timed_out_scenario_whose_transcript_says_unrunnable_still_gets_its_tail(self):
+        # only an `exit N` failure can be a missing tool: a timeout is the runner's FAIL, so its cause is shown
+        text = "command: bash run.sh\n--- stdout ---\n\n--- stderr ---\nASSERT FAILED: unrunnable here: foo\n" \
+               "\n--- exit: timeout ---\n"
+        log, r = self.timed_out(text)
+        self.assertEqual(self.under(r.stdout, "FAIL slow: timeout after 1s")[:1],
+                         [f"  transcript: {log} (last 7 of 7 lines)"])
+        self.assertIn("  | ASSERT FAILED: unrunnable here: foo", r.stdout)
+
+    def test_a_run_with_no_verdict_line_prints_no_tail_from_an_earlier_results_json(self):
+        # the runner writes results.json before its verdict line: without that line the file may be an earlier run's
+        log, r = self.timed_out("ASSERT FAILED: an earlier run\n", out="FAIL slow: timeout after 1s\n")
+        self.assertEqual(self.verdicts(r), ["scenarios: not run here: scenarios.py run exit 1: FAIL slow: timeout "
+                                            "after 1s" + AS_CI])
+        self.assertEqual(self.under(r.stdout, "FAIL slow: timeout after 1s"), [])
+
     def test_results_of_another_shape_print_no_tail_and_never_crash(self):
         for doc in ({"scenarios": {"bad": {}}}, {"scenarios": ["bad"]}, ["bad"], {"scenarios": [{"reason": "x"}]}):
             with self.subTest(doc=doc):
