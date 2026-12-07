@@ -157,8 +157,9 @@ class FinishHook(Case):
 
     def test_outside_a_repo_or_without_a_payload_nothing_is_gated(self):
         self.assertIsNone(self.stop(cwd=self.base))
-        rc, out, _ = self.call("--repo", self.base, "finish", "--hook", stdin="not json")
-        self.assertEqual((rc, out), (0, ""))
+        for stdin in ("not json", "[]"):
+            rc, out, _ = self.call("--repo", self.base, "finish", "--hook", stdin=stdin)
+            self.assertEqual((rc, out), (0, ""))
 
     def test_the_repo_is_the_payloads_cwd_else_the_one_given(self):
         sub = os.path.join(self.repo, "sub")

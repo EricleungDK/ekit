@@ -432,7 +432,7 @@ def finish_hook(repo):
         return 0  # the stop right after a block: the agent saw the reason once
     fg = finish_gate()
     msg = data.get("last_assistant_message")
-    if isinstance(msg, str) and msg and not (fg.FINISH.search(msg) and fg.report_kind(data) == "done"):
+    if isinstance(msg, str) and msg and fg.report_kind(data) != "done":
         return 0  # a message that is not a done report: nothing is claimed
     top = git(data.get("cwd") or repo, "rev-parse", "--show-toplevel")
     if not top:
