@@ -1,4 +1,4 @@
-"""orchestrate-agent skill text is behaviour for agents: each test pins one Done-when outcome of #35 #36 #37 #38 #45."""
+"""orchestrate-agent skill text is behaviour for agents: each test pins one Done-when outcome of #35 #36 #37 #38 #45 #169 #170."""
 import os
 import re
 import unittest
@@ -380,3 +380,78 @@ class TestR3OneUnitAtATime(unittest.TestCase):
         t = flat(read("brief-template.md"))
         self.assertIn("One unit at a time on a machine: run it only when the orchestrator says so", t)
         self.assertIn("exit 3, waited past `--wait-limit` for another run, is R3 not run, never a pass", t)
+
+
+class TestRestForms(unittest.TestCase):
+    """#169: the skill reads GitHub over REST (`gh api`): GraphQL-backed `gh issue view`, `gh pr checks` and `gh run
+    rerun` are refused in Claude Code cloud sessions, and `--paginate` can stop after the first page there."""
+
+    def test_github_reads_go_through_rest_paged_by_page_number(self):
+        s = flat(section(read("SKILL.md"), "2. Ground"))
+        self.assertIn("GitHub: REST only (`gh api 'repos/{owner}/{repo}/…'`", s)
+        self.assertIn("Page every list `per_page=100&page=<p>`, p = 1, 2, … until a page holds fewer than 100", s)
+        self.assertIn("`--paginate` can stop after page 1", s)
+
+    def test_issue_is_read_with_its_comments_over_rest_paged(self):
+        s = flat(section(read("SKILL.md"), "2. Ground"))
+        self.assertIn("`gh api 'repos/{owner}/{repo}/issues/<N>'`", s)
+        self.assertIn("`gh api 'repos/{owner}/{repo}/issues/<N>/comments?per_page=100&page=<p>'`", s)
+        self.assertNotIn("`gh issue view <N> --comments`", s)
+
+    def test_pr_checks_are_listed_over_rest_both_kinds_paged(self):
+        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        self.assertIn("`gh api 'repos/{owner}/{repo}/pulls/<n>' --jq .head.sha`", s)
+        self.assertIn("`gh api 'repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100&page=<p>'`", s)
+        self.assertIn("`gh api 'repos/{owner}/{repo}/commits/<sha>/status?per_page=100&page=<p>'`", s)
+        self.assertIn("check runs and commit statuses, both", s)
+        self.assertNotIn("`gh pr checks`", s)
+
+    def test_failed_jobs_are_rerun_over_rest(self):
+        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        self.assertIn("`gh api -X POST 'repos/{owner}/{repo}/actions/runs/<run_id>/rerun-failed-jobs'`", s)
+        self.assertNotIn("`gh run rerun --failed`", flat(read("SKILL.md")))
+
+
+class TestRelaySpendsFewerRounds(unittest.TestCase):
+    """#170: the relay sends back only must-fix findings, asks for designs on a 2nd failure, and reviews a small
+    test/doc-only fix round inline."""
+
+    MUST_FIX = "an acceptance criterion not met, a wrong result or a crash on real input, a test that would fail in CI"
+
+    def relay(self):
+        return flat(section(read("SKILL.md"), "Review relay"))
+
+    def test_relay_sends_back_only_must_fix_findings_and_the_rest_are_follow_ups(self):
+        s = self.relay()
+        self.assertIn("Must-fix findings → that same agent via SendMessage", s)
+        self.assertIn("Must-fix = " + self.MUST_FIX + "; every other finding is a follow-up line in your finish "
+                      "report, never a round", s)
+
+    def test_review_brief_marks_each_finding_must_fix_or_follow_up(self):
+        report = flat(read("review-brief-template.md")).split("Report:", 1)[1]
+        self.assertIn("must-fix (" + self.MUST_FIX + ") or follow-up", report)
+
+    def test_second_failure_asks_for_alternative_designs_before_another_round(self):
+        s = self.relay()
+        self.assertIn("4. Design check: the same finding (key: step 4) or mech `id` failing a 2nd time gets no patch "
+                      "round. Ask for alternative designs before another round: the agent lists 2-3", s)
+        self.assertIn("or the user names one when the choice is theirs", s)
+        self.assertIn("A 3rd failure still stops and escalates (step 4)", s)
+        self.assertLess(s.index("4. Design check"), s.index("A 3rd failure still stops"))
+
+    def test_fix_loop_sends_a_second_failure_to_the_design_check_before_the_three_strike_stop(self):
+        s = flat(section(read("SKILL.md"), "4. Divide and dispatch"))
+        check = "A 2nd failure of the same mech `id` or finding → the relay's design check (Review relay, 4) first."
+        self.assertIn(check, s)
+        self.assertLess(s.index(check), s.index("fails a 3rd time: stop and escalate"))
+
+    def test_brief_answers_a_second_failure_with_designs_not_a_patch(self):
+        self.assertIn("Failing a 2nd time: no patch; your report gives 2-3 alternative designs",
+                      flat(read("brief-template.md")))
+
+    def test_inline_review_has_a_checkable_bound_and_the_rest_keep_a_reviewer_subagent(self):
+        s = self.relay()
+        self.assertIn("Inline review, yours, with that brief's rules, only for a fix round whose diff from the last "
+                      "reviewed head (`git diff --numstat <reviewed head>..<head>`) touches test files (the repo's "
+                      "`--test-paths`) and docs (`*.md`) alone, 30 changed lines or fewer (added + removed)", s)
+        self.assertIn("a first review, or a round touching any other file, keeps reviewer subagents", s)
