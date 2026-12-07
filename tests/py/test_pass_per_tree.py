@@ -7,7 +7,6 @@ records one. Verify commands: a pass counts for the tree it ran on; a command de
 All in-process: scenarios.main, task-verify's main and ci-local's main (its scenarios step runs the real runner)."""
 import contextlib
 import io
-import json
 import os
 import subprocess
 import sys

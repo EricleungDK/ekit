@@ -82,6 +82,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Folded JSON in the PR comment: the JSON block is a closed `<details>` block (`JSON (full result)`) at the end; summary, table and waiver lines stay open.
 
+- One verify workflow for every agent: verify commands keyed by the checkout's branch (a detached HEAD: its worktree), no session id; `task-verify.py finish` is the finish gate's `done_verdict`; `finish --hook` and `hooks/copilot/ekit.json` (Copilot `agentStop`) give it to other agents; `install-pre-push` gates `git push` on `check`, never replacing a foreign hook; no task hooks; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)
