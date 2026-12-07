@@ -389,7 +389,9 @@ class TestRestForms(unittest.TestCase):
     def test_github_reads_go_through_rest_paged_by_page_number(self):
         s = flat(section(read("SKILL.md"), "2. Ground"))
         self.assertIn("GitHub: REST only (`gh api 'repos/{owner}/{repo}/…'`", s)
-        self.assertIn("Page every list `per_page=100&page=<p>`, p = 1, 2, … until a page holds fewer than 100", s)
+        # review of #169 round 1: check-runs and status answer an object; counting it (2 or 7 keys) stops after page 1
+        self.assertIn("Page every list `per_page=100&page=<p>`, p = 1, 2, … until a page's list (a plain list, or the "
+                      "`.check_runs` / `.statuses` array) holds fewer than 100", s)
         self.assertIn("`--paginate` can stop after page 1", s)
 
     def test_issue_is_read_with_its_comments_over_rest_paged(self):
@@ -410,6 +412,11 @@ class TestRestForms(unittest.TestCase):
         s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
         self.assertIn("`gh api -X POST 'repos/{owner}/{repo}/actions/runs/<run_id>/rerun-failed-jobs'`", s)
         self.assertNotIn("`gh run rerun --failed`", flat(read("SKILL.md")))
+
+    def test_rerun_names_where_the_run_id_comes_from(self):
+        # review of #169 round 1: `<run_id>` had no source
+        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        self.assertIn("`<run_id>` from the failing check run's `details_url` (`…/actions/runs/<run_id>/job/…`)", s)
 
 
 class TestRelaySpendsFewerRounds(unittest.TestCase):
@@ -433,11 +440,14 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
 
     def test_second_failure_asks_for_alternative_designs_before_another_round(self):
         s = self.relay()
-        self.assertIn("4. Design check: the same finding (key: step 4) or mech `id` failing a 2nd time gets no patch "
+        self.assertIn("4. Design check: the same finding (key: step 4's Fix loop) or mech `id` failing a 2nd time gets no patch "
                       "round. Ask for alternative designs before another round: the agent lists 2-3", s)
         self.assertIn("or the user names one when the choice is theirs", s)
         self.assertIn("A 3rd failure still stops and escalates (step 4)", s)
         self.assertLess(s.index("4. Design check"), s.index("A 3rd failure still stops"))
+        # review of #170 round 1: item 3 sent every must-fix finding back as a round before item 4 applied
+        item3 = s.split("3. Must-fix findings", 1)[1].split("4. Design check", 1)[0]
+        self.assertIn("A 2nd failure of the same key or mech `id`: item 4 first.", item3)
 
     def test_fix_loop_sends_a_second_failure_to_the_design_check_before_the_three_strike_stop(self):
         s = flat(section(read("SKILL.md"), "4. Divide and dispatch"))
