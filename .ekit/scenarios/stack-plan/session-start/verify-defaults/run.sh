@@ -83,6 +83,8 @@ eq "spaces: one line naming the test step" "$(grep -c 'stack `tool`.*test not de
 newrepo nocommit; put package.json '{}'; start "$R" s-nocommit
 none_declared "no commit" s-nocommit; vd_count "no commit" 1; has "no commit: why" "$VD" "none declared"
 mkdir -p "$PWD/plain"; start "$PWD/plain" s-plain; vd_count "outside git" 1; has "outside git: why" "$VD" "none declared"
-newrepo nosession; put package.json '{}'; commit base; start "$R" -
-vd_count "no session_id" 1; has "no session_id: why" "$VD" "none declared"
+# no session_id (an agent other than Claude Code): the defaults are the branch's all the same
+newrepo nosession; put package.json '{"devDependencies": {"jest": "29"}}'; commit base; start "$R" -
+has "no session_id: declared for the branch" "$VD" 'verify commands of branch `main`'
+eq "no session_id: the same commands" "$(declared)" "node_modules/.bin/jest"
 echo "stack-plan/session-start/verify-defaults ok"
