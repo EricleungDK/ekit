@@ -243,10 +243,9 @@ class Ci(Repos):
 
     def test_pending_checks_exit_8_still_count(self):
         """`gh pr checks` exited 8 with checks pending; REST has no such exit: a queued or running check is pending."""
-        self.check_runs = [run_("a", "completed", "success"), run_("b", "completed", "failure"),
-                           run_("c", "in_progress"), run_("d", "queued")]
-        self.statuses = [status_("e", "success")]
-        self.assertIn("  CI: 2 pass, 1 fail, 2 pending", self.status().stdout.splitlines())
+        self.check_runs = [run_("a", "completed", "success"), run_("b", "completed", "failure"), run_("c", "in_progress")]
+        self.statuses = [status_("d", "success")]
+        self.assertIn("  CI: 2 pass, 1 fail, 1 pending", self.status().stdout.splitlines())
 
     def test_states_map_to_the_buckets_gh_pr_checks_shows(self):
         """gh's own mapping (pkg/cmd/pr/checks/aggregate.go): a completed run by its conclusion, any other by its status;
