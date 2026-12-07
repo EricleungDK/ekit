@@ -327,6 +327,20 @@ class Branches(VerifyCase):
         self.assertEqual(self.declare("true", repo=fresh),
                          (0, "task-verify: `true` is a verify command of branch `start`\n"))
 
+    def test_a_head_on_a_ref_outside_refs_heads_is_keyed_by_the_whole_ref(self):
+        git(self.repo, "tag", "t")
+        git(self.repo, "symbolic-ref", "HEAD", "refs/tags/t")
+        self.assertEqual(self.declare("true"), (0, "task-verify: `true` is a verify command of branch `refs/tags/t`\n"))
+        self.assertEqual(self.check(), (1, "`true`: no run recorded\n"))
+
+    def test_a_covers_file_whose_entry_is_not_a_map_reads_as_no_covers(self):
+        path = os.path.join(self.repo, ".git", "ekit", "covers.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            json.dump({"branch:master": ["true"]}, f)
+        self.declare("true")
+        self.assertEqual(self.check(), (1, "`true`: no run recorded\n"))
+
     def test_commands_sit_beside_the_runs(self):
         self.declare("true")
         self.assertTrue(os.path.isfile(os.path.join(self.repo, ".git", "ekit", "declared.json")))

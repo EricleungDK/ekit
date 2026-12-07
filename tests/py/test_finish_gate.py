@@ -353,6 +353,15 @@ class TestScenarios(GateCase):
                                         "(scenarios.py cannot run on this host). Name them, then stop.")
         self.assertIsNone(self.stop(BLOCKED + "\nVerification debt: the scenario runner cannot run here"))
 
+    def test_a_runner_error_owes_its_debt_whatever_its_exit_code(self):
+        """exit 1 is an error too: what the runner printed is no tree, so the owed debt is the one the blocked report names"""
+        self.scenarios()
+        self.start()
+        self.runner.tree = (1, "OSError: no bash")
+        self.stop(DONE)
+        self.assertEqual(self.stop(BLOCKED)["reason"], "[ekit] A blocked report names its verification debt: the "
+                         "scenario runner (scenarios.py cannot run on this host). Name them, then stop.")
+
     def test_the_runner_debt_is_named_only_in_the_debt_block(self):
         self.scenarios()
         self.start()
@@ -520,6 +529,12 @@ class TestVerifyCommands(GateCase):
         self.verifier.result = (0, "")
         self.assertIsNone(self.stop(DONE))
         self.assertIsNone(self.stop("later"))  # a reported done tree stays allowed
+
+    def test_on_the_same_files_the_owed_debt_stands_without_asking_the_verifier_again(self):
+        self.owe_pytest()
+        self.verifier.result, calls = (0, ""), len(self.verifier.calls)  # the tree is still T1
+        self.assertIn("`pytest -q`", self.stop(BLOCKED)["reason"])
+        self.assertEqual(len(self.verifier.calls), calls)
 
     def test_a_change_of_files_re_derives_the_debt_it_does_not_drop_it(self):
         self.owe_pytest()

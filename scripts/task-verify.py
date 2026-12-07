@@ -334,9 +334,9 @@ def cmd_declare(top, words):
     return 0
 
 
-def covering(top, cmd, key=None):
-    """The commands declared as covering `cmd` (`covers`) on the checkout `key` (default: `top`'s), in that order."""
-    mine = load(os.path.join(store(top), "covers.json"), dict).get(key or checkout(top), {})
+def covering(top, cmd, key):
+    """The commands declared as covering `cmd` (`covers`) on the checkout `key`, in that order."""
+    mine = load(os.path.join(store(top), "covers.json"), dict).get(key, {})
     return mine.get(cmd, []) if isinstance(mine, dict) else []
 
 

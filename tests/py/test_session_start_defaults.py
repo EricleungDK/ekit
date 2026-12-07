@@ -266,8 +266,9 @@ class Defaults(unittest.TestCase):
         ctx = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
         branch = subprocess.run(["git", "-C", self.repo, "branch", "--show-current"], capture_output=True,
                                 text=True).stdout.strip()
-        self.assertIn(f"[ekit] Verify defaults (#61): verify commands of branch `{branch}`, from the stacks at HEAD",
-                      ctx)
+        self.assertIn(f"[ekit] Verify defaults (#61): verify commands of branch `{branch}`, from the stacks at HEAD; "
+                      "run each as shown before calling the work done (`finish` checks them). Declare more per task as "
+                      "before; on another branch, declare them there.\n", ctx)
         self.assertEqual(self.declared(), ["python3 -m pytest"])
 
     def test_a_partial_clone_declares_nothing_and_fetches_nothing(self):
