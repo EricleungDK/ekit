@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 
 import _kit
 
@@ -25,6 +26,16 @@ def write(repo, rel, text="x\n"):
         f.write(text)
 
 
+def run_(name, status, conclusion=None):
+    """A check run as REST's commits/<sha>/check-runs lists it."""
+    return {"name": name, "status": status, "conclusion": conclusion}
+
+
+def status_(context, state):
+    """A commit status as REST's commits/<sha>/status lists it (the latest per context)."""
+    return {"context": context, "state": state}
+
+
 class Repos(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -41,11 +52,12 @@ class Repos(unittest.TestCase):
         git(self.wt, "commit", "-q", "-m", "base")
         git(self.wt, "push", "-q", "origin", "main")
         git(self.wt, "checkout", "-q", "-b", "agent/x")
-        self.checks = [{"name": "a", "state": "SUCCESS", "bucket": "pass"},
-                       {"name": "b", "state": "FAILURE", "bucket": "fail"},
-                       {"name": "c", "state": "PENDING", "bucket": "pending"},
-                       {"name": "d", "state": "SUCCESS", "bucket": "pass"}]
+        # GitHub as REST shows it (#169): the branch's PRs, then the PR head's check runs and commit statuses.
+        self.pulls = [{"number": 9, "state": "open", "head": {"sha": "abc123", "ref": "agent/x"}}]
+        self.check_runs = [run_("a", "completed", "success"), run_("b", "completed", "failure")]
+        self.statuses = [status_("c", "pending"), status_("d", "success")]
         self.gh_rc, self.gh_err = 0, ""
+        self.gh_fail = {}  # endpoint path suffix -> (rc, stderr)
         self.procs = []
         self.gh_calls = []
 
@@ -57,8 +69,29 @@ class Repos(unittest.TestCase):
     def fake_run(self, argv, env=None, cwd=None):
         if argv[0] == "gh":
             self.gh_calls.append((list(argv), cwd))
-            return self.gh_rc, json.dumps(self.checks) if self.gh_rc in (0, 8) else "", self.gh_err
+            return self.fake_gh_api(argv)
         return st.run_cmd(argv, env, cwd)
+
+    def fake_gh_api(self, argv):
+        """`gh api <endpoint>` against self.pulls / check_runs / statuses, paged as GitHub pages (per_page, page)."""
+        if self.gh_rc != 0:
+            return self.gh_rc, "", self.gh_err
+        self.assertEqual(argv[:2], ["gh", "api"])
+        path, _, query = argv[2].partition("?")
+        q = dict(urllib.parse.parse_qsl(query))
+        for suffix, (rc, err) in self.gh_fail.items():
+            if path.endswith(suffix):
+                return rc, "", err
+        if path == "repos/{owner}/{repo}/pulls":
+            return 0, json.dumps(self.pulls), ""
+        per, page = int(q["per_page"]), int(q["page"])
+        if path.endswith("/check-runs"):
+            items = self.check_runs[(page - 1) * per:page * per]
+            return 0, json.dumps({"total_count": len(self.check_runs), "check_runs": items}), ""
+        if path.endswith("/status"):
+            items = self.statuses[(page - 1) * per:page * per]
+            return 0, json.dumps({"state": "pending", "total_count": len(self.statuses), "statuses": items}), ""
+        self.fail(f"unexpected gh call: {argv}")
 
     def status(self, *wts):
         r = _kit.run_cli(list(wts or [self.wt]), main=lambda a: st.main(a, run=self.fake_run, procs=lambda: self.procs))
@@ -196,22 +229,97 @@ class Processes(Repos):
 
 
 class Ci(Repos):
+    PULLS = "repos/{owner}/{repo}/pulls?head={owner}:agent/x&state=all&per_page=100"
+
     def test_ci_counts_by_bucket(self):
+        """Check runs and commit statuses merged, as `gh pr checks` lists both (#169), read by the PR's head commit."""
         out = self.status().stdout.splitlines()
         self.assertIn("  CI: 2 pass, 1 fail, 1 pending", out)
-        self.assertEqual(self.gh_calls, [(["gh", "pr", "checks", "agent/x", "--json", "name,state,bucket"], self.wt)])
+        self.assertEqual(self.gh_calls, [
+            (["gh", "api", self.PULLS], self.wt),
+            (["gh", "api", "repos/{owner}/{repo}/commits/abc123/check-runs?per_page=100&page=1"], self.wt),
+            (["gh", "api", "repos/{owner}/{repo}/commits/abc123/status?per_page=100&page=1"], self.wt),
+        ])
 
     def test_pending_checks_exit_8_still_count(self):
-        self.gh_rc = 8
+        """`gh pr checks` exited 8 with checks pending; REST has no such exit: a queued or running check is pending."""
+        self.check_runs = [run_("a", "completed", "success"), run_("b", "completed", "failure"),
+                           run_("c", "in_progress"), run_("d", "queued")]
+        self.statuses = [status_("e", "success")]
+        self.assertIn("  CI: 2 pass, 1 fail, 2 pending", self.status().stdout.splitlines())
+
+    def test_states_map_to_the_buckets_gh_pr_checks_shows(self):
+        """gh's own mapping (pkg/cmd/pr/checks/aggregate.go): a completed run by its conclusion, any other by its status;
+        a commit status by its state."""
+        cases = [
+            (run_("r", "completed", "success"), "pass"),
+            (run_("r", "completed", "failure"), "fail"),
+            (run_("r", "completed", "timed_out"), "fail"),
+            (run_("r", "completed", "action_required"), "fail"),
+            (run_("r", "completed", "cancelled"), "cancel"),
+            (run_("r", "completed", "skipped"), "skipping"),
+            (run_("r", "completed", "neutral"), "skipping"),
+            (run_("r", "completed", "stale"), "pending"),
+            (run_("r", "queued"), "pending"),
+            (run_("r", "in_progress"), "pending"),
+            (run_("r", "waiting"), "pending"),
+            (status_("s", "success"), "pass"),
+            (status_("s", "failure"), "fail"),
+            (status_("s", "error"), "fail"),
+            (status_("s", "pending"), "pending"),
+        ]
+        for check, bucket in cases:
+            with self.subTest(check=check):
+                self.check_runs = [check] if "status" in check else []
+                self.statuses = [check] if "context" in check else []
+                self.gh_calls = []
+                self.assertIn(f"  CI: 1 {bucket}", self.status().stdout.splitlines())
+
+    def test_every_page_is_read(self):
+        self.check_runs = [run_(f"r{i}", "completed", "success") for i in range(230)]
+        self.statuses = [status_(f"s{i}", "failure") for i in range(100)]
+        out = self.status().stdout.splitlines()
+        self.assertIn("  CI: 230 pass, 100 fail", out)
+        pages = [c[0][2].rsplit("/", 1)[1] for c in self.gh_calls[1:]]
+        self.assertEqual(pages, ["check-runs?per_page=100&page=1", "check-runs?per_page=100&page=2",
+                                 "check-runs?per_page=100&page=3", "status?per_page=100&page=1",
+                                 "status?per_page=100&page=2"])
+
+    def test_the_open_pr_is_read_before_a_closed_one(self):
+        self.pulls = [{"number": 8, "state": "closed", "head": {"sha": "old0", "ref": "agent/x"}},
+                      {"number": 9, "state": "open", "head": {"sha": "new1", "ref": "agent/x"}}]
+        self.status()
+        self.assertIn("commits/new1/check-runs", self.gh_calls[1][0][2])
+
+    def test_a_closed_pr_still_shows_its_checks(self):
+        self.pulls = [{"number": 8, "state": "closed", "head": {"sha": "old0", "ref": "agent/x"}}]
         self.assertIn("  CI: 2 pass, 1 fail, 1 pending", self.status().stdout.splitlines())
+        self.assertIn("commits/old0/check-runs", self.gh_calls[1][0][2])
 
     def test_no_checks_yet(self):
-        self.checks = []
+        self.check_runs, self.statuses = [], []
         self.assertIn("  CI: no checks yet", self.status().stdout.splitlines())
 
     def test_no_pr(self):
-        self.gh_rc, self.gh_err = 1, 'no pull requests found for branch "agent/x"\n'
+        self.pulls = []
         self.assertIn('  CI: no PR (no pull requests found for branch "agent/x")', self.status().stdout.splitlines())
+        self.assertEqual(len(self.gh_calls), 1)
+
+    def test_pr_lookup_failure_reads_as_no_pr(self):
+        self.gh_rc, self.gh_err = 1, "HTTP 404: Not Found\n"
+        self.assertIn("  CI: no PR (HTTP 404: Not Found)", self.status().stdout.splitlines())
+
+    def test_checks_unreadable(self):
+        cases = [
+            ("/check-runs", 1, "  CI: checks unreadable (HTTP 502: Bad Gateway)", 2),
+            ("/status", 1, "  CI: checks unreadable (HTTP 502: Bad Gateway)", 3),
+            ("/check-runs", 127, "  CI: gh unavailable (HTTP 502: Bad Gateway)", 2),
+        ]
+        for suffix, rc, line, calls in cases:
+            with self.subTest(suffix=suffix, rc=rc):
+                self.gh_fail, self.gh_calls = {suffix: (rc, "HTTP 502: Bad Gateway\n")}, []
+                self.assertIn(line, self.status().stdout.splitlines())
+                self.assertEqual(len(self.gh_calls), calls)  # a failed read stops there
 
     def test_gh_missing(self):
         self.gh_rc, self.gh_err = 127, "gh: not found\n"

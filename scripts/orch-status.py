@@ -7,7 +7,9 @@ Per worktree: the branch; commits ahead of the pushed branch (its upstream, else
 of origin/main); the last commit's age and subject; dirty files; live test and mutation processes (pytest, unittest,
 mutmut, tests/run.sh, scenarios.py, mech-review.py, r3-local.py, verify-wsl, cargo test/mutants, stryker, vitest, jest)
 whose cwd is in the worktree or whose command names its path (native, C:/, Git Bash /c/ or WSL /mnt/c/ form); a
-process inside nested worktrees belongs to the deepest one given. CI check counts of the branch's PR (`gh pr checks`).
+process inside nested worktrees belongs to the deepest one given. CI check counts of the branch's PR from REST
+(`gh api`; GraphQL is refused in cloud sessions, #169): the PR head commit's check runs and commit statuses, every page,
+in `gh pr checks`' buckets.
 Processes come from /proc, else powershell on Windows, else `ps`; with none of them the line says so. git runs with
 --no-optional-locks: it never rewrites the agent's index. exit: 0; 2 when a path is not a git worktree (the others are
 still reported).
@@ -23,6 +25,11 @@ import sys
 TEST_PROC = re.compile(r"pytest|unittest|mutmut|tests/run\.sh|scenarios\.py|mech-review\.py|r3-local\.py|verify-wsl"
                        r"|cargo[ -](?:test|mutants)|stryker|vitest|jest")
 BUCKETS = ("pass", "fail", "pending", "skipping", "cancel")
+# gh pr checks' buckets (pkg/cmd/pr/checks/aggregate.go), by a check run's conclusion once completed, else its status,
+# and by a commit status's state; anything else (queued, in_progress, waiting, stale, expected, ...) is pending.
+BUCKET_OF = {"success": "pass", "skipped": "skipping", "neutral": "skipping", "error": "fail", "failure": "fail",
+             "timed_out": "fail", "action_required": "fail", "cancelled": "cancel"}
+PER_PAGE = 100
 CMD_MAX = 120
 DIRTY_MAX = 5
 DRIVE = re.compile(r"([A-Za-z]):[\\/](.*)")
@@ -154,6 +161,52 @@ def _same(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def gh_api(run, wt, endpoint):
+    """(rc, parsed JSON or None, stderr) of `gh api <endpoint>` in the worktree ({owner}/{repo} from its remote)."""
+    rc, out, err = run(["gh", "api", endpoint], cwd=wt)
+    return rc, json.loads(out) if rc == 0 else None, err.strip()
+
+
+def gh_pages(run, wt, endpoint, key):
+    """Every item of a paged REST list (`key` of each page), paged by hand: `--paginate` can stop after one page."""
+    items, page = [], 1
+    while True:
+        rc, body, err = gh_api(run, wt, f"{endpoint}?per_page={PER_PAGE}&page={page}")
+        if rc != 0:
+            return rc, None, err
+        items += body[key]
+        if len(body[key]) < PER_PAGE:
+            return 0, items, ""
+        page += 1
+
+
+def ci_line(run, wt, branch):
+    """The CI column from REST (#169: GraphQL, behind `gh pr checks`, is refused in cloud sessions): the branch's PR
+    (an open one first), then its head commit's check runs (the latest per name) and commit statuses (the latest per
+    context), counted in gh pr checks' buckets."""
+    rc, pulls, err = gh_api(run, wt, f"repos/{{owner}}/{{repo}}/pulls?head={{owner}}:{branch}&state=all&per_page=100")
+    if rc == 127:
+        return f"gh unavailable ({err})"
+    if rc != 0:
+        return f"no PR ({err})"
+    if not pulls:
+        return f'no PR (no pull requests found for branch "{branch}")'
+    pr = next((p for p in pulls if p["state"] == "open"), pulls[0])
+    commit = f"repos/{{owner}}/{{repo}}/commits/{pr['head']['sha']}"
+    rc, runs, err = gh_pages(run, wt, f"{commit}/check-runs", "check_runs")
+    if rc == 0:
+        rc, statuses, err = gh_pages(run, wt, f"{commit}/status", "statuses")
+    if rc != 0:
+        return f"gh unavailable ({err})" if rc == 127 else f"checks unreadable ({err})"
+    states = [r["conclusion"] if r["status"] == "completed" else r["status"] for r in runs]
+    states += [s["state"] for s in statuses]
+    counts = {}
+    for state in states:
+        b = BUCKET_OF.get(state, "pending")
+        counts[b] = counts.get(b, 0) + 1
+    return ", ".join(f"{counts[b]} {b}" for b in BUCKETS if b in counts) or "no checks yet"
+
+
 def report(run, procs, live, wt):
     """Lines for one worktree, and whether it is one."""
     def git(*args):
@@ -205,17 +258,7 @@ def report(run, procs, live, wt):
     if detached:
         lines.append("  CI: no PR lookup (detached HEAD)")
         return lines, True
-    rc, out, err = run(["gh", "pr", "checks", branch, "--json", "name,state,bucket"], cwd=wt)
-    if rc in (0, 8) and out.strip():  # 8: some checks pending
-        counts = {}
-        for c in json.loads(out):
-            counts[c["bucket"]] = counts.get(c["bucket"], 0) + 1
-        ci = ", ".join(f"{counts[b]} {b}" for b in BUCKETS if b in counts)
-        lines.append(f"  CI: {ci or 'no checks yet'}")
-    elif rc == 127:
-        lines.append(f"  CI: gh unavailable ({err.strip()})")
-    else:
-        lines.append(f"  CI: no PR ({err.strip()})")
+    lines.append(f"  CI: {ci_line(run, wt, branch)}")
     return lines, True
 
 
