@@ -80,7 +80,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - Inert PR comment (#158): every printed field is cut, then shown as plain text or one code span, invisible characters escaped; [CI doc](mech-review-ci.md#result).
 - Parser on every OS (#108): parsers install and run on Windows; a path starting with `-` reaches it as `./<path>`; a failing parser makes R1 and R4 `n/a` (one `CI` `env` entry); `parser-install --run` (tests/py/test_issue108_parser.py; Windows itself: tests/windows-smoke.py); [CI doc](mech-review-ci.md#parser).
 
-- Folded JSON in the PR comment: the JSON block is a closed `<details>` block (`JSON (full result)`) at the end; summary, table and waiver lines stay open.
+- Folds in the PR comment: the JSON block is a closed `<details>` block (`JSON (full result)`) at the end; `fail` rows, `Waiver ignored:` and ready-made waiver lines stay open, `confirm`, `waived` and other rows and the `Waived:` lines fold under their count; over the size limit the JSON goes before any row.
 
 - orch-status CI from REST (#169): check runs and commit statuses of the PR's head commit, every page, in `gh pr checks`' buckets; no GraphQL; [CI doc](mech-review-ci.md#reading-a-run).
 
