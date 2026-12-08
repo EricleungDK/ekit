@@ -7,7 +7,6 @@ records one. Verify commands: a pass counts for the tree it ran on; a command de
 All in-process: scenarios.main, task-verify's main and ci-local's main (its scenarios step runs the real runner)."""
 import contextlib
 import io
-import json
 import os
 import subprocess
 import sys
@@ -142,7 +141,10 @@ class CiLocalScenariosStep(Case):
         self.commit()
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = ci.main(["--repo", self.repo, "--base", "HEAD", "--step", "scenarios"])
+            # the runner on this test's own Python (R3's mutants import mutmut), the step's venv and env as they are
+            rc = ci.main(["--repo", self.repo, "--base", "HEAD", "--step", "scenarios"],
+                         run=lambda argv, cwd=None, env=None: ci.run_cmd(
+                             [sys.executable] + argv[1:] if argv[1:3] == ["-I", ci.RUNNER] else argv, cwd, env))
         self.assertEqual(rc, 0, out.getvalue())
         with mock.patch.object(scenarios, "run_one", side_effect=AssertionError("check ran a scenario")):
             code, said = self.cli("check")
@@ -152,7 +154,7 @@ class CiLocalScenariosStep(Case):
     def test_the_step_names_itself_to_the_runner(self):
         calls = []
 
-        def fake(argv, cwd=None):
+        def fake(argv, cwd=None, env=None):
             calls.append(argv)
             if argv[0] == "git":
                 return 0, "a" * 40 + "\n" if "rev-parse" in argv else "", ""
@@ -174,12 +176,12 @@ class VerifyPerTree(Case):
         return rc or 0, err.getvalue()
 
     def declare(self, cmd):
-        return self.call("--session", "s1", "declare", "--", cmd)
+        return self.call("declare", "--", cmd)
 
     def check(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = self.call("check", "s1")[0]
+            rc = self.call("check")[0]
         return rc, out.getvalue()
 
     def test_a_pass_stays_good_for_its_tree_after_runs_on_other_trees(self):
@@ -201,7 +203,7 @@ class VerifyPerTree(Case):
     def test_a_command_covered_by_another_is_green_when_the_covering_one_passed_on_these_files(self):
         self.declare("test -f app.txt")
         self.declare("true")
-        self.assertEqual(self.call("--session", "s1", "covers", "test -f app.txt", "--", "true"),
+        self.assertEqual(self.call("covers", "test -f app.txt", "--", "true"),
                          (0, "task-verify: `true` covers `test -f app.txt`: a pass of `true` on the same files "
                              "counts for both\n"))
         self.call("run", "--", "true")
@@ -216,30 +218,23 @@ class VerifyPerTree(Case):
 
     def test_a_covering_pass_on_other_files_does_not_count(self):
         self.declare("test -f app.txt")
-        self.call("--session", "s1", "covers", "test -f app.txt", "--", "true")
+        self.call("covers", "test -f app.txt", "--", "true")
         self.call("run", "--", "true")
         write(self.repo, "app.txt", "v2\n")
         self.assertEqual(self.check(), (1, "`test -f app.txt`: no run recorded\n"))
 
-    def test_a_cover_is_the_sessions_own(self):
+    def test_a_cover_is_the_branchs_own(self):
         self.declare("test -f app.txt")
-        self.call("--session", "s2", "covers", "test -f app.txt", "--", "true")
+        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-b", "other"], check=True)
+        self.call("covers", "test -f app.txt", "--", "true")
+        subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-"], check=True)
         self.call("run", "--", "true")
         self.assertEqual(self.check(), (1, "`test -f app.txt`: no run recorded\n"))
-
-    def test_a_task_completes_on_its_covering_commands_pass(self):
-        self.call("--session", "s1", "covers", "test -f app.txt", "--", "true")
-        self.call("run", "--", "true")
-        payload = {"hook_event_name": "TaskCompleted", "session_id": "s1", "cwd": self.repo, "task_id": "t1",
-                   "task_subject": "u", "task_description": "Verify: `test -f app.txt`"}
-        with mock.patch("sys.argv", ["task-verify.py", "--hook"]), \
-                mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(tv.main(), 0)
 
     def test_covers_needs_both_commands(self):
         for argv in (("covers", "--", "true"), ("covers", "x", "--"), ("covers", "x", "true")):
             with self.subTest(argv=argv):
-                self.assertEqual(self.call("--session", "s1", *argv)[0], 2)
+                self.assertEqual(self.call(*argv)[0], 2)
 
 
 class FinishSkillNamesTheBackingRun(unittest.TestCase):

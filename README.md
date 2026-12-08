@@ -162,13 +162,38 @@ then one line per missing tool with this OS's install command. Scenarios written
 
 ### Hooks and scripts outside Claude Code
 
-The hooks (preflight, failure hints, task verification, finish gate) run in Claude Code. Elsewhere, skills still work: those that need the kit's scripts use `~/.ekit`, cloned once:
+Verification is the same in every agent: one CLI, `scripts/task-verify.py` ([Verify workflow](#verify-workflow-every-agent)). The Claude Code hooks (preflight, failure hints, the orchestrate finish gate) are extras on top of it. Elsewhere the skills and scripts use `~/.ekit`, cloned once:
 
 ```bash
 git clone --depth 1 https://github.com/EricleungDK/ekit ~/.ekit
 ```
 
+Optional stop hook for **GitHub Copilot CLI**: copy [`hooks/copilot/ekit.json`](hooks/copilot/ekit.json) to `~/.copilot/hooks/` (every repo) or to a repo's `.github/hooks/`. On Copilot's `agentStop` it runs `task-verify.py finish --hook` from `~/.ekit`; when the verify commands are not green it blocks the stop once, and Copilot runs another turn with the reason as its prompt. Copilot's stop payload carries no last message, so every stop counts as a done claim; the stop right after a block passes. Codex and Cursor get no hook file: their stop hooks are not confirmed here against their docs. In those agents a "done" in chat is not blocked, but the pre-push hook and CI still block unverified work.
+
 `orchestrate-agent` and `taste-it` hand work to subagents, so they need a harness that has them (Claude Code does); the other skills are harness-neutral.
+
+## Verify workflow (every agent)
+
+One workflow for Claude Code, Codex, Copilot, Cursor, or a person at a shell. All the logic is in `task-verify.py`; every gate just calls it. `<py>` is `python3` (Windows: `py -3`), and `<kit>` is the plugin folder or `~/.ekit`:
+
+```bash
+<py> <kit>/scripts/task-verify.py declare -- 'python3 -m pytest'   # name the check, before the work
+<py> <kit>/scripts/task-verify.py run -- 'python3 -m pytest'       # run it; the result is recorded for these exact files
+<py> <kit>/scripts/task-verify.py finish                            # before saying done: exit 0, or what is still red
+```
+
+- **Declared per branch**: the commands belong to the branch you have checked out, in the repo's git dir, so every agent, shell and worktree of that branch sees the same list. You need no session id. On a detached HEAD they belong to that worktree, and a branch you create from it starts empty, so declare again there. In Claude Code, session start declares each stack's build, lint and test commands for the branch.
+- **Passes per tree**: a pass counts for the files it ran on. Editing a file makes it stale; committing does not.
+- **Gates**: `finish` before a done report; Claude Code's orchestrate Stop hook and Copilot's optional stop hook ask the same question; the pre-push hook below; CI (mech-review) on the PR.
+- From older ekit: commands declared under a session id are not read. Declare them again on the branch. `--session` is accepted and ignored.
+
+**Pre-push hook** (opt-in, per repo): from the repo, run
+
+```bash
+<py> <kit>/scripts/task-verify.py install-pre-push
+```
+
+After that, `git push` runs `task-verify.py check` first and refuses the push while a verify command of the branch is not green on the files as they are. `git push --no-verify` skips it once. Running the command again updates ekit's own hook. A `pre-push` hook ekit did not write is never replaced: the command stops and prints the one line to add to that hook.
 
 ## Quick start
 
@@ -194,7 +219,7 @@ New to ekit? [Getting started](docs/getting-started.md) walks through install, a
 | **waiver** | A `/mech-waive <id> <reason>` PR comment from a person with write access. Agents cannot waive. |
 | **scenario** | A script in `.ekit/scenarios/` that installs your deliverable and uses it like a user would. |
 | **taste** | Running the scenarios through a subagent that has not seen the code. |
-| **verify command** | The one command that runs a unit's lint and tests, or the full suite for the whole job. Agreed in the checklist, then declared for the session; it stays once declared. |
+| **verify command** | The one command that runs a unit's lint and tests, or the full suite for the whole job. Agreed in the checklist, then declared for the branch (`task-verify.py declare`); it stays once declared. |
 | **finish report** | The end-of-work table: each criterion with fresh evidence. |
 | **Needs-you block** | The exact command or decision the agent is waiting on you for. |
 | **verification debt** | Every check that could not run here, with where to run it. |
@@ -217,10 +242,9 @@ New to ekit? [Getting started](docs/getting-started.md) walks through install, a
 | `SessionStart` | Preflight warnings (missing tools, sandbox limits) + three working rules into context; prints the scenario runner path. In a repo with a stack plan, the drift check at HEAD (git only): each manifest no stack covers and each planned, retiring or vanished stack's message; nothing when clean. |
 | `UserPromptSubmit` | Prompt starts with `/ekit:orchestrate-agent` → arms the finish gate for the session. |
 | `PostToolUseFailure` | Known Bash failure signatures (sandbox, port in use, missing tool, red test) → one line with the check that settles it. |
-| `TaskCreated`, `TaskCompleted` | Sessions that have a task list (Claude Code leaves the task tools out on newer models unless `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`). A task whose description has a ``Verify: `<command>` `` line completes only after that command passed, through `task-verify.py run`, on the files as they are now. The hook runs nothing itself: the agent runs the command, under the session's permission rules. Tasks without the line are not gated. |
-| `Stop` | Orchestrate sessions only. If the files changed since the session started, the stop is blocked once per set of file contents, asking for the finish report (`## Finish: done` or `## Finish: blocked`) as the last message; in repos with `.ekit/scenarios/`, on each stop until the scenarios pass for the current files. A `## Finish: done` report is taken only when every verify command of the session passed on the current files (declared with `task-verify.py declare`, or carried by a task), the whole job's full-suite command among them; a session that declared none is not done. `## Finish: blocked` needs neither. The stop that directly follows a block is let through, so a session cannot loop on the gate, with one exception: a `## Finish: done` report given again is checked again, and blocked while a check is red. `## Finish: blocked` always gets out. Committing does not invalidate a pass. Subagents are not gated, and a stop while a subagent is still running is a wait for its report: it passes and asks nothing. |
+| `Stop` | Orchestrate sessions only. If the files changed since the session started, the stop is blocked once per set of file contents, asking for the finish report (`## Finish: done` or `## Finish: blocked`) as the last message; in repos with `.ekit/scenarios/`, on each stop until the scenarios pass for the current files. A `## Finish: done` report is taken only when `task-verify.py finish` would allow it: every verify command of the branch passed on the current files (declared with `task-verify.py declare`), the whole job's full-suite command among them; a branch with none declared is not done. `## Finish: blocked` needs neither. The stop that directly follows a block is let through, so a session cannot loop on the gate, with one exception: a `## Finish: done` report given again is checked again, and blocked while a check is red. `## Finish: blocked` always gets out. Committing does not invalidate a pass. Subagents are not gated, and a stop while a subagent is still running is a wait for its report: it passes and asks nothing. |
 
-Outside orchestrate sessions the Stop gate is silent: the skills still apply, nothing blocks.
+Outside orchestrate sessions the Stop gate is silent: the skills still apply, and `finish`, the pre-push hook and CI still gate. Tasks are not gated one by one: there is no task hook.
 
 ## mech-review CI
 
@@ -246,7 +270,7 @@ Adopt with `/ekit:ci-doctor`, or by hand: [docs/mech-review-ci.md](docs/mech-rev
 |---|---|
 | `scripts/mech-review.py` | Review engine: `r2`, `red`, `all`, `baseline`, `mutants`, `merge`, `plan`, `doctor`, `resolve`, `r0`, `drift`, `parser-install`. Contract JSON; exit 0 pass / 1 fail / 2 usage. `--help` for flags. |
 | `scripts/scenarios.py` | Scenario runner: `run [ID] [--by WHO]`, `check`, `can-fail REF`, `seeded ID`, `tree-hash`. Each scenario has one run file: `run.py` (this Python), `run.sh` (bash) or `run.ps1` (PowerShell). Files a scenario saves to `$EKIT_ARTIFACT_DIR` (screenshots) are kept beside its transcript. A `- feature: <name>` line in SCENARIO.md marks a seeded scenario: a full `run` and a fresh `check` end with `N of M features working`; `seeded ID` reads one that already passes `CHECKS NOTHING YET`. A full `run` that passes is recorded for its tree: `check` is green on any recorded full pass for the files as they are (local CI's scenarios step included) and names that run. |
-| `scripts/task-verify.py` | `declare -- CMD`: makes CMD a verify command of the session. `covers COVERED -- CMD`: a pass of CMD on the same files counts for the session's command COVERED (CMD runs a superset of it). `run -- CMD`: runs it and records the result for the current files: a pass stays good for the tree it ran on. `check SESSION`: the Stop gate's question. `--hook`: the task hook. |
+| `scripts/task-verify.py` | The verify workflow, the same in every agent. `declare -- CMD`: makes CMD a verify command of the branch. `covers COVERED -- CMD`: a pass of CMD on the same files counts for the branch's command COVERED (CMD runs a superset of it). `run -- CMD`: runs it and records the result for the current files: a pass stays good for the tree it ran on. `check`: did each verify command pass on these files (exit 0 / 1 / 4 none declared). `finish`: the finish gate's done checks (scenarios, then `check`), run before a done report; `finish --hook`: the same check as an agent's stop hook. `install-pre-push`: a git pre-push hook running `check`. |
 | `scripts/mech-comment.py` | Merges job results, applies waivers, renders and posts the PR comment. Exit 0 pass / 1 fail / 3 API error / 4 no result. |
 | `scripts/r3-local.py` | The workflow's R3 jobs locally, pinned as CI: `--base REF --stack S` plus the caller's inputs. Prints the merged R3. Exit 0 / 1 fail or unconfirmed survivor / 2 setup or usage. |
 | `scripts/mech-summary.py` | `<run-id \| PR>`: a mech-review run's artifacts in a few lines (checks, shard notes, fail entries by file). `--dir` for downloaded artifacts. |
@@ -259,7 +283,7 @@ Adopt with `/ekit:ci-doctor`, or by hand: [docs/mech-review-ci.md](docs/mech-rev
 ## Development
 
 The suites are bash (`tests/*.test.sh`) plus Python unittest (`tests/py`), so contributors also need bash and `jq`,
-and pytest 9.2.0, the version CI installs: every session declares `python3 -m pytest` as a verify command, and the
+and pytest 9.2.0, the version CI installs: session start declares `python3 -m pytest` as a verify command of the branch, and the
 Stop gate holds `done` until it passes (without pytest it reads `n/a (env): install module pytest for python3`).
 CI installs pytest into a venv; so do the rows below, since a Python from apt or brew refuses a plain `pip install`
 (externally managed). Activate the venv in the shell Claude Code starts from, so `python3` there is the venv's.

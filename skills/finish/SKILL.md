@@ -11,6 +11,7 @@ Rerun the decisive commands now (tests, typecheck, build); counts and results co
 
 - CLI/app deliverable: install it as a user would, into a throwaway location (temp venv, `npm pack` + local install, `cargo install --root <tmp>`; taste-it's drivers.md), run it there. Never global or editable. A built binary or `playwright --list` = not run.
 - `Env:` line: copy what `<py> -I <kit>/scripts/preflight.py --env` prints, run now, plainly, in the verify commands' shell; never from memory or an earlier report. `<py>`: per the `[ekit] Python:` session line (`python3`, `py -3` or `python`: first that is 3.9+); none → `python3`, else `py -3`, else `python`. `<kit>`: the `scripts/` parent per the `[ekit] Scenario runner:` line, else `~/.ekit`. A row run in another shell names it (`task-verify.py run` prints it). A command you ran outside the sandbox says so in its own row.
+- Verify commands, in every agent: before a `## Finish: done` report run `<py> -I <kit>/scripts/task-verify.py --repo <checkout> finish`. Exit 0 prints the lines for `Backed by:`; exit 1 names what to run or fix, or says the report is `## Finish: blocked`. None declared for the branch → declare them first (`declare -- <command>`, then `run -- <command>`).
 - Mech-review envelope (PR comment or CLI) → follow [mech.md](mech.md).
 - Repo with `.ekit/scenarios/` → follow [scenarios.md](scenarios.md).
 
@@ -31,7 +32,7 @@ Branch by what is left:
 - Only the user's part left (👤 row, `needs-human` entry, a merge) → **Done**, "done except" verdict.
 - Work can't go on: a criterion unmet, the next step not yours → **Blocked**.
 
-Keep the `## Finish: done` / `## Finish: blocked` line verbatim: an orchestrate session's Stop gate reads it from your last message.
+Keep the `## Finish: done` / `## Finish: blocked` line verbatim: a stop hook (Claude Code's orchestrate sessions, an agent's `finish --hook`) reads it from your last message.
 
 ### Done
 
@@ -45,7 +46,7 @@ Keep the `## Finish: done` / `## Finish: blocked` line verbatim: an orchestrate 
 Mech <head sha>: R1 <status> · R2 <status> · R3 <status> · R4 <status>
 TDD: <test> red (`<failure line>`) → green (`<cmd>` exit 0)
 <the `N of M features working` line `RUN check` printed, as printed>
-Backed by: <the lines `RUN check` and `task-verify.py check` printed for the green, as printed>
+Backed by: <the lines `RUN check` and `task-verify.py finish` printed for the green, as printed>
 Env: <the line `preflight.py --env` printed>
 Verification debt: <items, or none>
 Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
@@ -54,7 +55,7 @@ Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
 
 Scenario row evidence: `RUN run <id>` → `PASS <id>`, `<results.json / transcript path>`, `RUN check` exit 0, plus any `artifacts` paths (screenshots) from results.json.
 
-Backed by: a green may rest on a run you did not start, on these same files: a full scenario run (yours or local CI's scenarios step), a verify command's pass, or a pass of a command declared to cover it (`task-verify.py covers`). Copy the lines naming each green's run as printed, never from memory: `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`; `task-verify.py --repo <checkout> check <session>` exit 0 prints per verify command `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the ✅ row's Evidence cell too.
+Backed by: a green may rest on a run you did not start, on these same files: a full scenario run (yours or local CI's scenarios step), a verify command's pass, or a pass of a command declared to cover it (`task-verify.py covers`). Copy the lines naming each green's run as printed, never from memory: `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`; `task-verify.py --repo <checkout> finish` exit 0 prints per verify command `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the ✅ row's Evidence cell too.
 
 Features line: copy the line `RUN check` printed, as printed; never count by hand; none printed → leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working ([scenarios.md](scenarios.md) says when).
 

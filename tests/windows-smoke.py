@@ -154,12 +154,7 @@ def hooks_in_plain_powershell(tmp):
     rc, out, err = hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": "jq .a x"},
                         error="bash: jq: command not found")
     check("PostToolUseFailure: a hint", rc == 0 and "jq missing" in out, (rc, out, err))
-    task = {"task_id": "t1", "task_subject": "Unit", "task_description": "Verify: `git status`"}
-    check("TaskCreated: never blocks", hook("TaskCreated", **task)[:2] == (0, ""))
-    rc, out, err = hook("TaskCompleted", **task)
-    check("TaskCompleted: exit 2, no run recorded, naming the run to do",
-          rc == 2 and "no run recorded" in err and "task-verify.py\" run -- git status" in err,
-          (rc, out, err))
+    check("no task hook: declaring is explicit", not {"TaskCreated", "TaskCompleted"} & set(hooks), sorted(hooks))
     rc, out, err = hook("Stop", stop_hook_active=False)
     check("Stop: nothing changed → allowed", (rc, out) == (0, ""), (rc, out, err))
 
@@ -194,9 +189,8 @@ def hooks_in_git_bash(tmp):
 
     rc, out, err = hook("SessionStart", source="startup")
     check("SessionStart in Git Bash: context with the Python line", rc == 0 and "[ekit] Python: " in out, (rc, out, err))
-    task = {"task_id": "t1", "task_subject": "Unit", "task_description": "Verify: `git status`"}
-    rc, out, err = hook("TaskCompleted", **task)
-    check("TaskCompleted in Git Bash: exit 2, no run recorded", rc == 2 and "no run recorded" in err, (rc, out, err))
+    rc, out, err = hook("Stop", stop_hook_active=False)
+    check("Stop in Git Bash: nothing changed → allowed", (rc, out) == (0, ""), (rc, out, err))
 
 
 def printed_paths_in_both_shells(tmp):

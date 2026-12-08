@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "python3 \"$HOME/.ekit/scripts/task-verify.py\" finish --hook",
+        "powershell": "py -3 \"$HOME/.ekit/scripts/task-verify.py\" finish --hook",
+        "timeoutSec": 120
+      }
+    ]
+  }
+}
