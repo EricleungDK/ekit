@@ -164,9 +164,9 @@ class TestChangelog(unittest.TestCase):
     def test_unreleased_names_the_skill(self):
         with open(os.path.join(_kit.ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
             log = f.read()
-        unreleased = log[log.index("## Unreleased"): log.index("\n## ", log.index("## Unreleased") + 1)]
-        self.assertIn("`mistake-to-check`", unreleased)
-        self.assertIn("(#87)", unreleased)
+        after_0_5_0 = log[: log.index("\n## 0.5.0\n")]
+        self.assertIn("`mistake-to-check`", after_0_5_0)
+        self.assertIn("(#87)", after_0_5_0)
 
 
 if __name__ == "__main__":
