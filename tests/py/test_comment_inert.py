@@ -24,6 +24,8 @@ poster = _kit.load("mech-comment")
 SHA = "a" * 40
 HEADINGS = ("## mech-review",)
 FOLD = (comment.JSON_SUMMARY, "</details>")  # the renderer's own lines around the JSON block
+# the renderer's other folds: its own words and a count, never PR text (an unknown severity folds as `other`)
+FOLD_OPEN = re.compile(r"<details><summary>(\d+ (confirm|waived|other) entr(y|ies)|\d+ waived: who and why)</summary>")
 TABLE_HEADERS = ("| id | severity | file:line | problem | forbidden |",
                  "| id | stack | severity | file:line | problem | forbidden |",
                  "| stack | adapter | project dir | result |")
@@ -81,11 +83,23 @@ def problems(body, env):
     lines = body.split("\n")
     if lines[0] != comment.MARKER:
         found.append("the marker is not the first line")
-    for fold in FOLD:  # once each, the JSON block between them, the close the last line
-        if lines.count(fold) > 1:
-            found.append(f"{fold!r} on more than one line")
-    if "</details>" in lines and lines[-2:] != ["</details>", ""]:
+    if lines.count(comment.JSON_SUMMARY) > 1:
+        found.append(f"{comment.JSON_SUMMARY!r} on more than one line")
+    if comment.JSON_SUMMARY in lines and lines[-2:] != ["</details>", ""]:  # the JSON block closes the comment
         found.append("</details> is not the last line")
+    depth = 0  # each fold closed before the next opens: none nested, none left open, no close without an open
+    for line in lines:
+        if line == comment.JSON_SUMMARY or FOLD_OPEN.fullmatch(line):
+            depth += 1
+            if depth > 1:
+                found.append(f"a fold opens inside another: {line!r}")
+        elif line == "</details>":
+            depth -= 1
+            if depth < 0:
+                found.append("a </details> closes no fold")
+                depth = 0
+    if depth:
+        found.append("a fold is left open")
     fence, header, table = None, None, None
     for n, line in enumerate(lines):
         if fence is not None:
@@ -102,7 +116,7 @@ def problems(body, env):
         if m:
             fence, fence_kind, json_lines = m.group(1), m.group(2), []
             continue
-        if n == 0 or line in HEADINGS or line in FOLD or not line:
+        if n == 0 or line in HEADINGS or line in FOLD or FOLD_OPEN.fullmatch(line) or not line:
             table = None if not line else table
             continue
         if line in TABLE_HEADERS:

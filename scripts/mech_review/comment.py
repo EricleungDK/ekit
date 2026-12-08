@@ -15,6 +15,7 @@ CELL_MAX = 200
 WAIVER_LINES_MAX = 20  # per kind: Waived, Waiver ignored
 CUT_NOTE = "Comment cut at the size limit. Full result: `mech-review-json` artifact of this run."
 JSON_SUMMARY = "<details><summary>JSON (full result)</summary>"  # opens the folded JSON block
+FOLDED = ("confirm", "waived")  # the severities whose rows fold under their count; any other but fail folds as `other`
 
 
 LINE_MAX = 1000  # a line that is no cell: the headline, the head, a crash reason
@@ -198,6 +199,32 @@ def _timing_lines(env):
     return lines
 
 
+def _fold(summary, lines):
+    """lines folded under `summary` (the renderer's own words and counts, never PR text): a closed details block, a
+    blank line on each side of its markdown so GitHub renders the table inside."""
+    return [f"<details><summary>{summary}</summary>", "", *lines, "", "</details>"]
+
+
+def _count(n, word, plural):
+    return f"{n} {word if n == 1 else plural}"
+
+
+def _tables(entries, by_stack=False):
+    """The fail rows as an open table (what blocks the check), then the rows of every other severity folded under its
+    count: confirm, waived, then any other as `other`."""
+    def kind(e):
+        return e["severity"] if e["severity"] in FOLDED else "other"
+    lines = []
+    fails = [e for e in entries if e["severity"] == "fail"]
+    if fails:
+        lines += [_table(fails, by_stack), ""]
+    for k in FOLDED + ("other",):
+        rows = [e for e in entries if e["severity"] != "fail" and kind(e) == k]
+        if rows:
+            lines += _fold(_count(len(rows), f"{k} entry", f"{k} entries"), [_table(rows, by_stack)]) + [""]
+    return lines[:-1]
+
+
 def _table(entries, by_stack=False):
     """The entries table; with several stacks (#17) a stack column names each entry's stack."""
     rows = [
@@ -268,14 +295,27 @@ def _capped(lines, what):
     return lines[:WAIVER_LINES_MAX] + ([f"…and {more} more {what}"] if more > 0 else [])
 
 
-def _waiver_lines(env):
-    """One line per waived entry: who let it through, and why. Then one per ignored waiver (`waivers_ignored`, set
-    by mech-comment.py): who posted it and why it did not count. Each kind is capped, so the comment fits."""
-    return (_capped([f"Waived: {_text(e['id'])} by {_login((e.get('waiver') or {}).get('by', '?'))}: "
-                     f"{_text((e.get('waiver') or {}).get('reason', ''))}"
-                     for e in env["entries"] if e["severity"] == "waived"], "waived")
-            + _capped([f"Waiver ignored: {_text(r['id'])} by {_login(r['by'])}: {_text(r['why'])}"
-                       for r in env.get("waivers_ignored") or []], "ignored"))
+def _waived_lines(env):
+    """One line per waived entry: who let it through, and why; capped, so the comment fits."""
+    return _capped([f"Waived: {_text(e['id'])} by {_login((e.get('waiver') or {}).get('by', '?'))}: "
+                    f"{_text((e.get('waiver') or {}).get('reason', ''))}"
+                    for e in env["entries"] if e["severity"] == "waived"], "waived")
+
+
+def _ignored_lines(env):
+    """One line per ignored waiver (`waivers_ignored`, set by mech-comment.py): who posted it and why it did not
+    count; capped, so the comment fits."""
+    return _capped([f"Waiver ignored: {_text(r['id'])} by {_login(r['by'])}: {_text(r['why'])}"
+                    for r in env.get("waivers_ignored") or []], "ignored")
+
+
+def _waiver_block(env):
+    """The waived lines folded under their count (the entries no longer block), then the ignored ones, open: a
+    waiver that did not count keeps its entry red."""
+    waived, ignored = _waived_lines(env), _ignored_lines(env)
+    n = sum(1 for e in env["entries"] if e["severity"] == "waived")
+    folded = _fold(f"{n} waived: who and why", waived) if waived else []
+    return folded + ([""] if folded and ignored else []) + ignored
 
 
 WAIVE_HELP = (f"People with write access can waive a `fail` entry: copy its line below, replace `{PLACEHOLDER}` with the "
@@ -316,7 +356,7 @@ def _body(env, shown, json_text, omit_lines=False):
     r0 = _each_stack(env, _r0_lines)
     if r0:
         lines += r0 + [""]
-    waived = _waiver_lines(env)
+    waived = _waiver_block(env)
     if waived:
         lines += waived + [""]
     plan = _plan_lines(env)
@@ -329,7 +369,7 @@ def _body(env, shown, json_text, omit_lines=False):
     if not entries:
         lines.append("No entries.")
     else:
-        lines.append(_table(shown, by_stack=bool(env.get("stacks"))))
+        lines += _tables(shown, by_stack=bool(env.get("stacks")))
         if len(shown) < len(entries):
             lines += ["", f"_showing first {len(shown)} of {len(entries)} entries_"]
         waivable = [e for e in entries if e["severity"] == "fail" and e.get("check") in CHECK_ORDER]  # never CI
@@ -347,10 +387,11 @@ def _body(env, shown, json_text, omit_lines=False):
 
 def render(env):
     """The comment, shrunk to fit COMMENT_LIMIT step by step: first the ready-made waiver lines give way, then the
-    JSON and all but the first OVERSIZE_ROWS rows. Still too big (rows of wide cells): cut at a line, with a note.
+    JSON, then all but the first OVERSIZE_ROWS rows. Still too big (rows of wide cells): cut at a line, with a note.
     That body has no code block, so a cut cannot leave one open."""
     json_text = json.dumps(env, indent=2)
     for body in (_body(env, env["entries"], json_text), _body(env, env["entries"], json_text, omit_lines=True),
+                 _body(env, env["entries"], None, omit_lines=True),
                  _body(env, env["entries"][:OVERSIZE_ROWS], None, omit_lines=True)):
         if len(body) <= COMMENT_LIMIT:
             return body

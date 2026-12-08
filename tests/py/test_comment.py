@@ -115,7 +115,7 @@ class TestWaiverLines(unittest.TestCase):
         e = dict(entry(severity="waived"))
         if w is not None:
             e["waiver"] = w
-        return comment._waiver_lines(envelope([e]))
+        return comment._waived_lines(envelope([e]))
 
     def test_one_line_per_waived_entry_with_who_and_why(self):
         self.assertEqual(self.lines({"by": "eric", "reason": "moved to e2e"}), ["Waived: R2-deadbeef by `eric`: moved to e2e"])
@@ -128,7 +128,7 @@ class TestWaiverLines(unittest.TestCase):
         self.assertEqual(self.lines({"by": "a`b", "reason": "r"}), ["Waived: R2-deadbeef by `a'b`: r"])
 
     def test_entries_that_are_not_waived_get_no_line(self):
-        self.assertEqual(comment._waiver_lines(envelope([entry(), entry(eid="R2-11111111", severity="confirm")])), [])
+        self.assertEqual(comment._waived_lines(envelope([entry(), entry(eid="R2-11111111", severity="confirm")])), [])
 
 
 class TestIgnoredWaivers(unittest.TestCase):
@@ -148,8 +148,8 @@ class TestIgnoredWaivers(unittest.TestCase):
     def test_waived_lines_come_before_ignored_ones(self):
         env = waiver.apply(envelope([entry(), entry(eid="R2-11111111")]), {"R2-deadbeef": {"by": "eric", "reason": "moved"}})
         env["waivers_ignored"] = [{"id": "R2-11111111", "by": "ann", "why": self.WHY, "url": "u"}]
-        self.assertIn(f"\n\nWaived: R2-deadbeef by `eric`: moved\nWaiver ignored: R2-11111111 by `ann`: {self.WHY}\n\nhead",
-                      comment.render(env))
+        self.assertIn(f"\n\nWaived: R2-deadbeef by `eric`: moved\n\n</details>\n\n"
+                      f"Waiver ignored: R2-11111111 by `ann`: {self.WHY}\n\nhead", comment.render(env))
 
     def test_an_ignored_waiver_keeps_the_check_red(self):
         env = dict(envelope([entry()]), waivers_ignored=[{"id": "R2-deadbeef", "by": "eric", "why": self.WHY, "url": "u"}])
@@ -167,7 +167,7 @@ class TestLineCaps(unittest.TestCase):
 
     def test_the_first_20_waived_and_20_ignored_get_a_line_and_the_rest_a_count(self):
         body = comment.render(self.env(25, 21))
-        self.assertIn("\nWaived: R2-00000013 by `eric`: ok\n…and 5 more waived\n"
+        self.assertIn("\nWaived: R2-00000013 by `eric`: ok\n…and 5 more waived\n\n</details>\n\n"
                       f"Waiver ignored: R2-00000019 by `ann`: {self.WHY}\n", body)
         self.assertIn(f"\nWaiver ignored: R2-0000002c by `ann`: {self.WHY}\n…and 1 more ignored\n\nhead", body)
         self.assertEqual((body.count("\nWaived: "), body.count("\nWaiver ignored: ")), (20, 20))
@@ -236,7 +236,9 @@ class TestBody(unittest.TestCase):
         env = waiver.apply(envelope([entry()]), self.W)
         body = comment.render(env)
         self.assertTrue(body.startswith(f"{comment.MARKER}\n## mech-review\n\n**{env['summary']}**\n\n"
-                                        f"Waived: R2-deadbeef by `eric`: moved\n\nhead `{SHA}`\n\n| id |"), body[:400])
+                                        "<details><summary>1 waived: who and why</summary>\n\n"
+                                        f"Waived: R2-deadbeef by `eric`: moved\n\n</details>\n\nhead `{SHA}`\n\n"
+                                        "<details><summary>1 waived entry</summary>\n\n| id |"), body[:400])
 
     def test_the_waive_help_follows_the_table_after_one_blank_line(self):
         body = comment.render(envelope([entry()]))
@@ -267,6 +269,58 @@ class TestBody(unittest.TestCase):
                          "replace `<why this is OK>` with the reason, and post it as a PR comment. The check re-runs on "
                          "its own where the mech-waive workflow is set up; otherwise re-run this run's failed job "
                          "(`report`).")
+
+
+class TestFolds(unittest.TestCase):
+    """A result with many entries reads short: the fail rows stay open (they are what blocks), every other severity
+    and the waivers' who and why fold away under a count, one click from the table they belong to."""
+    W = {"R2-00000002": {"by": "eric", "reason": "moved", "url": "u"}}
+
+    def env(self):
+        return waiver.apply(envelope([entry(eid="R2-00000001", severity="confirm"), entry(eid="R2-00000002"),
+                                      entry(eid="R2-00000003"), entry(eid="R2-00000004", severity="confirm")]), self.W)
+
+    def test_fail_rows_stay_open_and_each_other_severity_folds_under_its_count(self):
+        body = comment.render(self.env())
+        head = "| id | severity | file:line | problem | forbidden |\n|---|---|---|---|---|\n"
+        self.assertIn(f"head `{SHA}`\n\n{head}| R2-00000003 | fail | tests/a.rs:7 | removed test fn b | deleting tests |\n\n"
+                      "<details><summary>2 confirm entries</summary>\n\n"
+                      f"{head}| R2-00000001 | confirm | tests/a.rs:7 | removed test fn b | deleting tests |\n"
+                      "| R2-00000004 | confirm | tests/a.rs:7 | removed test fn b | deleting tests |\n\n</details>\n\n"
+                      "<details><summary>1 waived entry</summary>\n\n"
+                      f"{head}| R2-00000002 | waived | tests/a.rs:7 | removed test fn b | deleting tests |\n\n</details>\n\n"
+                      + comment.WAIVE_HELP, body)
+
+    def test_the_waivers_who_and_why_fold_under_their_count(self):
+        body = comment.render(self.env())
+        self.assertIn("\n\n<details><summary>1 waived: who and why</summary>\n\n"
+                      "Waived: R2-00000002 by `eric`: moved\n\n</details>\n\nhead `", body)
+
+    def test_an_ignored_waiver_stays_open(self):
+        env = self.env()
+        env["waivers_ignored"] = [{"id": "R2-00000003", "by": "ann", "why": "not a person with write access", "url": "u"}]
+        body = comment.render(env)
+        self.assertIn("\n\n</details>\n\nWaiver ignored: R2-00000003 by `ann`: not a person with write access\n\n"
+                      "head `", body)
+
+    def test_with_no_fail_entry_there_is_no_open_table_only_the_folds(self):
+        env = waiver.apply(envelope([entry(eid="R2-00000001", severity="confirm"), entry(eid="R2-00000002")]), self.W)
+        body = comment.render(env)
+        self.assertIn(f"head `{SHA}`\n\n<details><summary>1 confirm entry</summary>\n\n| id |", body)
+
+    def test_a_severity_the_renderer_does_not_know_folds_as_other(self):
+        body = comment.render(envelope([entry(), entry(eid="R2-00000009", severity="<b>x</b>")]))
+        self.assertIn("\n<details><summary>1 other entry</summary>\n", body)
+
+    def test_a_json_too_big_to_fit_leaves_every_row_in_before_rows_are_cut(self):
+        many = [entry(eid=f"R2-{i:08x}", severity="confirm") for i in range(comment.OVERSIZE_ROWS + 10)]
+        env = envelope(many)
+        full = comment.render(env)
+        with mock.patch.object(comment, "COMMENT_LIMIT", full.index(comment.JSON_SUMMARY) + 200):  # the JSON does not fit
+            body = comment.render(env)
+        self.assertIn("JSON omitted (comment size limit)", body)
+        self.assertEqual(body.count("| confirm |"), comment.OVERSIZE_ROWS + 10)
+        self.assertNotIn("_showing first", body)
 
 
 class TestReadyMadeWaivers(unittest.TestCase):
