@@ -39,6 +39,13 @@ class TestStacksComment(unittest.TestCase):
         self.assertIn(f"| {e['id']} | web | fail | web/a.test.ts:4 | removed test b | deleting tests |", comment.render(env))
         self.assertIn(f"/mech-waive {e['id']} <why this is OK>", comment.render(env))
 
+    def test_a_folded_table_has_the_stack_column_too(self):
+        env = merge.combine_stacks([(API, stack_env()), (WEB, stack_env([dict(FAIL, severity="confirm")]))])
+        [e] = env["entries"]
+        self.assertIn("<details><summary>1 confirm entry</summary>\n\n| id | stack | severity | file:line | problem | forbidden |\n"
+                      f"|---|---|---|---|---|---|\n| {e['id']} | web | confirm | web/a.test.ts:4 | removed test b | deleting tests |",
+                      comment.render(env))
+
     def test_a_stacks_own_lines_are_named_by_stack(self):
         b = body((API, stack_env(R0={"status": "pass", "note": "3 proved"})),
                  (WEB, stack_env(R1={"status": "n/a", "note": "no node"})))

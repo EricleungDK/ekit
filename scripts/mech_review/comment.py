@@ -209,15 +209,13 @@ def _count(n, word, plural):
     return f"{n} {word if n == 1 else plural}"
 
 
-def _tables(entries, by_stack=False):
+def _tables(entries, by_stack):
     """The fail rows as an open table (what blocks the check), then the rows of every other severity folded under its
     count: confirm, waived, then any other as `other`."""
     def kind(e):
         return e["severity"] if e["severity"] in FOLDED else "other"
-    lines = []
     fails = [e for e in entries if e["severity"] == "fail"]
-    if fails:
-        lines += [_table(fails, by_stack), ""]
+    lines = [_table(fails, by_stack), ""] if fails else []
     for k in FOLDED + ("other",):
         rows = [e for e in entries if e["severity"] != "fail" and kind(e) == k]
         if rows:

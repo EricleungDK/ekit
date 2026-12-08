@@ -313,13 +313,13 @@ class TestFolds(unittest.TestCase):
         self.assertIn("\n<details><summary>1 other entry</summary>\n", body)
 
     def test_a_json_too_big_to_fit_leaves_every_row_in_before_rows_are_cut(self):
-        many = [entry(eid=f"R2-{i:08x}", severity="confirm") for i in range(comment.OVERSIZE_ROWS + 10)]
+        many = [entry(eid=f"R2-{i:08x}") for i in range(comment.OVERSIZE_ROWS + 10)]
         env = envelope(many)
         full = comment.render(env)
-        with mock.patch.object(comment, "COMMENT_LIMIT", full.index(comment.JSON_SUMMARY) + 200):  # the JSON does not fit
+        with mock.patch.object(comment, "COMMENT_LIMIT", full.index(comment.WAIVE_HELP) + len(comment.WAIVE_HELP) + 300):  # no JSON, no lines
             body = comment.render(env)
-        self.assertIn("JSON omitted (comment size limit)", body)
-        self.assertEqual(body.count("| confirm |"), comment.OVERSIZE_ROWS + 10)
+        self.assertIn(comment.WAIVE_HELP + "\n\n" + comment.WAIVE_OMITTED + "\n\nJSON omitted (comment size limit)", body)
+        self.assertEqual(body.count("| fail |"), comment.OVERSIZE_ROWS + 10)
         self.assertNotIn("_showing first", body)
 
 
