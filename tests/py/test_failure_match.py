@@ -79,6 +79,12 @@ class TestClassify(unittest.TestCase):
             msg = fm.classify("npm run dev", "listen EADDRINUSE: address already in use 127.0.0.1:4321")
         self.assertIn("port 4321 in use", msg)
 
+    def test_port_in_use_names_the_owner_of_the_port_it_read(self):
+        with mock.patch.object(fm, "listeners", lambda port: ("777", "vite")):
+            msg = fm.classify("npm run dev", "listen EADDRINUSE: address already in use 127.0.0.1:4321")
+        self.assertEqual(msg, "[ekit] stale: port 4321 held by pid 777 (vite). If it's a dev server you started, "
+                              "kill that exact PID only; otherwise use another port.")
+
     def test_plain_test_failure_points_at_triage(self):
         self.assertIn("failure-triage", fm.classify("uv run pytest -q", "FAILED tests/test_x.py::test_a"))
 
