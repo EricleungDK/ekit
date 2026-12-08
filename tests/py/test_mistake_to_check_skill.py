@@ -161,7 +161,7 @@ class TestFinishReport(unittest.TestCase):
 
 
 class TestChangelog(unittest.TestCase):
-    def test_a_release_after_0_5_0_names_the_skill(self):
+    def test_unreleased_names_the_skill(self):
         with open(os.path.join(_kit.ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
             log = f.read()
         after_0_5_0 = log[: log.index("\n## 0.5.0\n")]
