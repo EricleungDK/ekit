@@ -141,7 +141,10 @@ class CiLocalScenariosStep(Case):
         self.commit()
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = ci.main(["--repo", self.repo, "--base", "HEAD", "--step", "scenarios"])
+            # the runner on this test's own Python (R3's mutants import mutmut), the step's venv and env as they are
+            rc = ci.main(["--repo", self.repo, "--base", "HEAD", "--step", "scenarios"],
+                         run=lambda argv, cwd=None, env=None: ci.run_cmd(
+                             [sys.executable] + argv[1:] if argv[1:3] == ["-I", ci.RUNNER] else argv, cwd, env))
         self.assertEqual(rc, 0, out.getvalue())
         with mock.patch.object(scenarios, "run_one", side_effect=AssertionError("check ran a scenario")):
             code, said = self.cli("check")
@@ -151,7 +154,7 @@ class CiLocalScenariosStep(Case):
     def test_the_step_names_itself_to_the_runner(self):
         calls = []
 
-        def fake(argv, cwd=None):
+        def fake(argv, cwd=None, env=None):
             calls.append(argv)
             if argv[0] == "git":
                 return 0, "a" * 40 + "\n" if "rev-parse" in argv else "", ""
