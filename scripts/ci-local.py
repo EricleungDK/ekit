@@ -23,7 +23,15 @@ scenarios:
          is not run here, naming it and what is missing: the runner's NOT-RUN (no shell for its run file), or a
          scenario that exits non-zero with its own one fail message on stderr, `ASSERT FAILED: unrunnable here: <what>`
          (lib.sh: fail "unrunnable here: ..."), as its last stderr line and its only ASSERT FAILED line. A timeout or a
-         bad folder stays a FAIL. No verdict line, or PASS: 0/0, is not run here.
+         bad folder stays a FAIL. No verdict line, or PASS: 0/0, is not run here. Under each FAIL line of the runner's
+         output (#167): the end of that scenario's transcript, its last 40 lines (stdout and stderr) cut at 300
+         characters each, its last ASSERT FAILED line first when it is above them; a transcript that is missing or
+         unreadable is named so. A passing scenario, and one not run here, get nothing under their line.
+         As the job runs them (#168): the runner, and every scenario under it, run on the python3 of a throwaway
+         venv (python3 -I -m venv --without-pip: none of the developer's site-packages, so no pytest), its bin first
+         on PATH, with CI=true; the verdict line ends `(python3 without pytest, CI=true)`. No venv, or a venv python3
+         that still finds pytest (a PYTHONPATH), is not run here, naming it; no scenario runs on the developer's
+         python3.
 mech and r3 test the HEAD commit (uncommitted changes are not in them); suite and scenarios run the working tree.
 Each step ends as `<step>: passed|failed|not run here: <detail>`; a step that could not run is not a pass.
 --r3-env-dir keeps r3-local's tool and results (its --env-dir; your own dir, never one another run uses).
@@ -72,16 +80,23 @@ PASSED, FAILED, NOT_RUN = "passed", "failed", "not run here"
 UNRUNNABLE = re.compile(r"^ASSERT FAILED: unrunnable here: (.+)$")
 # the runner's verdict line, once every scenario ran; an unfiltered run may print `N of M features working` after it
 VERDICT = re.compile(r"^(PASS|FAIL|NOT-RUN): ((\d+)/(\d+) scenarios)$")
+# a failed scenario's transcript under its FAIL line (#167): its last TAIL lines, each cut to WIDTH characters
+TAIL, WIDTH = 40, 300
+# #168: the tests workflow's scenarios job runs on a python3 with no pytest, CI=true (set by Actions). The step runs the
+# runner on a fresh venv's python3 (no site-packages of the python3 that made it), its bin first on PATH, CI=true
+AS_CI = "python3 without pytest, CI=true"
+NO_PYTEST = "import importlib.util, sys; sys.exit(importlib.util.find_spec('pytest') is not None)"
 
 
 class Stop(Exception):
     pass
 
 
-def run_cmd(argv, cwd=None):
-    """(exit code, stdout, stderr) of one command; a missing executable is 127, as a shell reports it."""
+def run_cmd(argv, cwd=None, env=None):
+    """(exit code, stdout, stderr) of one command (env: its whole environment, default this process's); a missing
+    executable is 127, as a shell reports it."""
     try:
-        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+        p = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
     except OSError as e:
         return 127, "", f"{argv[0]}: {e}\n"
     return p.returncode, p.stdout, p.stderr
@@ -193,14 +208,21 @@ def _runner():
     return mod
 
 
+def _read(transcript):
+    if not isinstance(transcript, str):  # open() takes an int as a file descriptor: never one of this process's
+        raise TypeError(f"transcript {transcript!r} is not a path")
+    with open(transcript, "rb") as f:  # decoded as UTF-8 whatever the locale (bytes.decode's default)
+        return f.read().decode(errors="replace")
+
+
 def _missing_tool(transcript):
+    return _unrunnable(_read(transcript))
+
+
+def _unrunnable(text):
     """what the scenario says this machine lacks: its own fail message, the last line it wrote to stderr and its only
     `ASSERT FAILED: ` line (lib.sh's fail writes one, then exits), read as `ASSERT FAILED: unrunnable here: <what>`.
     None for any other: a tail of captured output, or a quoted failure, is no message."""
-    if not isinstance(transcript, str):  # open() takes an int as a file descriptor: never one of this process's
-        raise TypeError(f"transcript {transcript!r} is not a path")
-    with open(transcript, encoding="utf-8", errors="replace") as f:
-        text = f.read()
     err = text.partition("\n--- stderr ---\n")[2].rsplit("\n--- exit:", 1)[0]
     lines = [x.strip() for x in err.splitlines() if x.strip()]
     if not lines or [x for x in lines if x.startswith("ASSERT FAILED: ")] != lines[-1:]:
@@ -209,10 +231,82 @@ def _missing_tool(transcript):
     return m.group(1) if m else None
 
 
+def _tail(path, text):
+    """the lines printed under a failed scenario's FAIL line: the end of its transcript (#167), each line cut to WIDTH,
+    and its last `ASSERT FAILED` line first when that is above the last TAIL lines"""
+    lines = text.splitlines()
+    cut = max(len(lines) - TAIL, 0)
+    asserts = [i for i, l in enumerate(lines) if l.lstrip().startswith("ASSERT FAILED")]
+    above = asserts and asserts[-1] < cut
+    which = "its last ASSERT FAILED line, then the last" if above else "last"
+    head = [f"  transcript: {path} ({which} {len(lines) - cut} of {len(lines)} lines)"]
+    shown = ([lines[asserts[-1]], "..."] if above else []) + lines[cut:]
+    return head + [("  | " + (l if len(l) <= WIDTH else l[:WIDTH] + "...")).rstrip() for l in shown]
+
+
+def _tails(repo):
+    """{a failed scenario's FAIL line as the runner printed it: the lines to print under it}. A passing scenario and
+    one not run here get none; a transcript that is missing or unreadable is named. Never raises: rows of another
+    shape get nothing (the verdict line names them)."""
+    try:
+        sc = _runner()
+        rows = list(json.loads(_read(os.path.join(sc.outdir(repo), "results.json")))["scenarios"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    tails = {}
+    for r in rows:
+        try:
+            if not r.get("reason"):  # one not run here is keyed too, but the runner printed NOT-RUN, never FAIL
+                continue
+            line, path = f"FAIL {r['id']}: {r['reason']}", r.get("transcript")
+        except (AttributeError, KeyError):
+            continue
+        if path is None:
+            tails[line] = ["  transcript: none named in results.json"]
+            continue
+        try:
+            text = _read(path)
+        except FileNotFoundError:
+            tails[line] = [f"  transcript: {path} is missing"]
+            continue
+        except (OSError, TypeError) as e:
+            tails[line] = [f"  transcript: {path} is unreadable ({type(e).__name__}: {e})"]
+            continue
+        if r["reason"] == f"exit {r.get('exit')}" and _unrunnable(text) is not None:
+            continue  # not run here, named in the verdict line
+        tails[line] = _tail(path, text)
+    return tails
+
+
 def scenarios(run, a):
-    rc, out, err = run([sys.executable, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY])
-    _show(out, err)
+    with tempfile.TemporaryDirectory(prefix="ekit-ci-local-py-") as venv:
+        rc, _, err = run([sys.executable, "-I", "-m", "venv", "--without-pip", venv])
+        if rc != 0:
+            return NOT_RUN, f"no python3 without pytest here: python3 -m venv exit {rc}: {_last(err, 'no output')}"
+        bin_dir = os.path.join(venv, "bin")
+        py = os.path.join(bin_dir, "python3")
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""), CI="true")
+        rc, _, err = run([py, "-c", NO_PYTEST], env=env)  # a PYTHONPATH could still bring pytest in
+        if rc == 1:
+            return NOT_RUN, "no python3 without pytest here: the venv's python3 finds pytest (PYTHONPATH?)"
+        if rc != 0:
+            return NOT_RUN, f"no python3 without pytest here: the venv's python3 exit {rc}: {_last(err, 'no output')}"
+        verdict, detail, *why = _scenarios(run, a, py, env)
+    return (verdict, f"{detail} ({AS_CI})", *why)
+
+
+def _scenarios(run, a, py, env):
+    rc, out, err = run([py, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY], env=env)
     verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
+    # results.json is written before the verdict line: with no verdict it may be an earlier run's
+    tails = _tails(a.repo) if verdict else {}
+    if out.strip():
+        for line in out.rstrip().splitlines():
+            print(line)
+            for t in tails.get(line, ()):
+                print(t)
+    if err.strip():
+        print(err.rstrip(), file=sys.stderr)
     if not verdict:  # no scenarios, or the runner stopped before its verdict
         return NOT_RUN, f"scenarios.py run exit {rc}: {_last(err, _last(out, 'no result'))}"
     word, counted, passed, total = verdict.groups()

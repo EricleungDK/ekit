@@ -117,7 +117,7 @@ class Printed(unittest.TestCase):
 class HooksJson(unittest.TestCase):
     def test_every_hook_starts_python_through_the_launcher(self):
         cmds = hook_commands()
-        self.assertEqual(len(cmds), 6)
+        self.assertEqual([e for e, _ in cmds], ["SessionStart", "UserPromptSubmit", "PostToolUseFailure", "Stop"])
         for event, cmd in cmds:
             m = re.search(r'"\$env:CLAUDE_PLUGIN_ROOT/scripts/([\w-]+\.py)"((?: --[\w-]+)*)', cmd)
             self.assertIsNotNone(m, cmd)

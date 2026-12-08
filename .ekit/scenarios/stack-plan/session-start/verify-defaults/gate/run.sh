@@ -18,9 +18,9 @@ start "$R" g1
 DEFS=$'cd app && grep -q ok src.kt\ncd app && test -f build.gradle.kts\ncd app && test -s src.kt'
 eq "defaults declared" "$(declared g1)" "$DEFS"
 hookev UserPromptSubmit g1 "" "/ekit:orchestrate-agent fix the app" >/dev/null || fail "arm hook failed"
-# the agent's own per-task command, declared as before; a resumed session keeps it beside the defaults
+# the agent's own per-task command, declared on the branch (no session id); a resumed session keeps it beside the defaults
 OWN="python3 -c pass"
-(cd "$R" && CLAUDE_CODE_SESSION_ID=g1 python3 -I "$TV" declare -- "$OWN" >/dev/null 2>&1) || fail "declare own command"
+(cd "$R" && python3 -I "$TV" declare -- "$OWN" >/dev/null 2>&1) || fail "declare own command"
 SRC=resume start "$R" g1
 eq "own command stays alongside the defaults" "$(declared g1)" "$(printf '%s\n' "$DEFS" "$OWN" | sort)"
 hasnt "resume: no install" "$CTX" "INSTALLED"
