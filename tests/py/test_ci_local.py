@@ -789,7 +789,7 @@ class Scenarios(Tmp):
         block = self.under(r.stdout, "FAIL bad: exit 1")
         self.assertEqual(block[0], f"  transcript: {self.transcripts()['bad']} (last 10 of 10 lines)")
         self.assertEqual(block[1:3], ["  | command: bash run.sh",
-                                      f"  | scenario: {os.path.join(self.tmp, '.ekit', 'scenarios', 'bad')}"])
+                                      f"  | scenario: {os.path.join(os.path.realpath(self.tmp), '.ekit', 'scenarios', 'bad')}"])
         self.assertRegex(block[3], r"^  \| cwd: \S+")
         self.assertEqual(block[4:], ["  | --- stdout ---", "  | doing x", "  |", "  | --- stderr ---",
                                      "  | ASSERT FAILED: plan lines: expected [a] got [b]", "  |",
