@@ -5,4 +5,4 @@
 - steps:
   1. Parent's install. The hooks' `python3` is 3.9: the clone's SessionStart command run under `uv run --offline --no-project --python 3.9` (uv's installed 3.9), else a `python3.9`/`python3.10` on PATH put first as `python3`; none is unrunnable here, not a pass.
   2. Three repos: a plan of two current stacks (`web` adapter file with build and lint, `api` python); no plan with a root jest package.json; no plan with `.ekit/adapters/tool.toml` naming build and test.
-- expected: hook exit 0, no traceback; exactly one `[ekit] Verify defaults` line, `none declared`, naming 3.11 and the python's version, no `task-verify.py --repo` run line; `task-verify.py check` says no verify command was declared for the session. All three repos.
+- expected: hook exit 0, no traceback; exactly one `[ekit] Verify defaults` line, `none declared`, naming 3.11 and the python's version, no `task-verify.py --repo` run line; `task-verify.py check` says no verify command was declared for the branch. All three repos.

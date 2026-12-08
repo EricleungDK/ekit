@@ -15,11 +15,12 @@ start() { local d=$1 s=$2 p; shift 2
   hasnt "hook traceback" "$(cat "$HERR")" "Traceback"; eq "hook exit" "$HRC" 0
   CTX=$(jq -er .hookSpecificOutput.additionalContext <<<"$RAW") || fail "no additionalContext: $RAW"
   VD=$(grep '^\[ekit\] Verify defaults' <<<"$CTX"); }
-# declared <session>: the commands the session's store holds, read back with task-verify (before any run), sorted
-declared() { (cd "$R" && python3 -I "$TV" --repo "$R" check "$1" 2>&1) | sed -n 's/^`\(.*\)`: no run recorded$/\1/p' | sort; }
-# none_declared <label> <session>: task-verify finds no command declared for the session
-none_declared() { local o; o=$(cd "$R" && python3 -I "$TV" --repo "$R" check "$2" 2>&1)
-  has "$1: nothing declared" "$o" "no verify command was declared for this session"; }
+# declared [session, unused]: the commands the store holds for the checkout's branch, read back with task-verify
+# (before any run), sorted
+declared() { (cd "$R" && python3 -I "$TV" --repo "$R" check 2>&1) | sed -n 's/^`\(.*\)`: no run recorded$/\1/p' | sort; }
+# none_declared <label> [session, unused]: task-verify finds no command declared for the checkout's branch
+none_declared() { local o; o=$(cd "$R" && python3 -I "$TV" --repo "$R" check 2>&1)
+  has "$1: nothing declared" "$o" "no verify command was declared for branch"; }
 # shown <cmd>: the run line the context gives for a declared command (the last backticked part of its line)
 shown() { grep -F "[ekit] Verify defaults: \`$1\` (" <<<"$VD" | sed -E 's/.*\): `(.*)`$/\1/'; }
 # adapter files a user writes. web_adapter <file>: ekit's ts.toml renamed `web`, with a build and a lint command

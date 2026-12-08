@@ -25,10 +25,10 @@ commit_all() { git -C "$SAMPLE" add -A; git -C "$SAMPLE" commit -qm "${1:-c}"; }
 # the installed hook command for an event, read from the sample's settings.json
 hook_cmd() { jq -er --arg e "$1" '.hooks[$e][0].hooks[0].command' "$SAMPLE/.claude/settings.json" || fail "no $1 hook installed"; }
 # run installed hook: hook <event> <session> [stop_hook_active] [last assistant message] [more payload fields, a JSON object]
-# what the Finish gate asks before a done report: declare a verify command for the session, then run it green
-# on the current files: verify <session> [command]
+# what the Finish gate asks before a done report: declare a verify command for the checkout's branch (no session id),
+# then run it green on the current files: verify <session, unused> [command]
 verify() { local tv="$EKIT_REPO/scripts/task-verify.py" c="${2:-python3 app.py}"
-  (cd "$SAMPLE" && CLAUDE_CODE_SESSION_ID="$1" python3 -I "$tv" declare -- "$c" >/dev/null 2>&1) || fail "verify declare failed: $c"
+  (cd "$SAMPLE" && python3 -I "$tv" declare -- "$c" >/dev/null 2>&1) || fail "verify declare failed: $c"
   (cd "$SAMPLE" && python3 -I "$tv" run -- "$c" >/dev/null 2>&1) || fail "verify run failed: $c"; }
 REPORT=$'## Finish: done\n| Criterion | Status | Evidence |'
 # what Claude Code puts on a Stop payload while a subagent of the session still runs
