@@ -82,6 +82,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Folded JSON in the PR comment: the JSON block is a closed `<details>` block (`JSON (full result)`) at the end; summary, table and waiver lines stay open.
 
+- orch-status CI from REST (#169): check runs and commit statuses of the PR's head commit, every page, in `gh pr checks`' buckets; no GraphQL; [CI doc](mech-review-ci.md#reading-a-run).
+
 ## Contents
 
 1. [Good test](#1-good-test)
