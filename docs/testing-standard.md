@@ -83,9 +83,11 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - Folded JSON in the PR comment: the JSON block is a closed `<details>` block (`JSON (full result)`) at the end; summary, table and waiver lines stay open.
 
 - orch-status CI from REST (#169): check runs and commit statuses of the PR's head commit, every page, in `gh pr checks`' buckets; no GraphQL; [CI doc](mech-review-ci.md#reading-a-run).
+
 - Failed scenario's transcript in ci-local (#167): under each `FAIL` line, the last 40 lines of its transcript, its last `ASSERT FAILED` line kept; a missing or unreadable transcript is named; verdict line and exit unchanged.
 
 - ci-local's scenarios as CI runs them (#168): on a throwaway venv's `python3` (no pytest) first on `PATH`, `CI=true`, said in the verdict line; no such `python3` here is `not run here`.
+
 - One verify workflow for every agent: verify commands keyed by the checkout's branch (a detached HEAD: its worktree), no session id; `task-verify.py finish` is the finish gate's `done_verdict`; `finish --hook` and `hooks/copilot/ekit.json` (Copilot `agentStop`) give it to other agents; `install-pre-push` gates `git push` on `check`, never replacing a foreign hook; no task hooks; [CI doc](mech-review-ci.md#developer-machine).
 
 ## Contents
