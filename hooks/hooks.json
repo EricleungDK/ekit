@@ -31,26 +31,6 @@
         ]
       }
     ],
-    "TaskCreated": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "set \\' ; for p in python3 \"py -3\" python; do $p -c \"import sys; sys.exit(sys.version_info < (3, 9))\" 2>/dev/null && EKIT_PY=\"$p\" exec $p -I \"$(cygpath -m \"$CLAUDE_PLUGIN_ROOT\" 2>/dev/null || printf %s \"$CLAUDE_PLUGIN_ROOT\")/scripts/task-verify.py\" --hook; done; echo \"[ekit] no Python 3.9+ found: tried python3, py -3, python. Install Python 3.9 or newer (python.org), then start a new session\" >&2; exit 1 # \\' ; foreach ($p in 'python3', 'py -3', 'python') { $w = -split $p; if (Get-Command $w[0] -CommandType Application -ErrorAction Ignore) { & $w[0] $w[1..9] -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>$null; if ($LASTEXITCODE -eq 0) { $env:EKIT_PY = $p; & $w[0] $w[1..9] -I \"$env:CLAUDE_PLUGIN_ROOT/scripts/task-verify.py\" --hook; exit $LASTEXITCODE } } }; [Console]::Error.WriteLine('[ekit] no Python 3.9+ found: tried python3, py -3, python. Install Python 3.9 or newer (python.org), then start a new session'); exit 1"
-          }
-        ]
-      }
-    ],
-    "TaskCompleted": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "set \\' ; for p in python3 \"py -3\" python; do $p -c \"import sys; sys.exit(sys.version_info < (3, 9))\" 2>/dev/null && EKIT_PY=\"$p\" exec $p -I \"$(cygpath -m \"$CLAUDE_PLUGIN_ROOT\" 2>/dev/null || printf %s \"$CLAUDE_PLUGIN_ROOT\")/scripts/task-verify.py\" --hook; done; echo \"[ekit] no Python 3.9+ found: tried python3, py -3, python. Install Python 3.9 or newer (python.org), then start a new session\" >&2; exit 1 # \\' ; foreach ($p in 'python3', 'py -3', 'python') { $w = -split $p; if (Get-Command $w[0] -CommandType Application -ErrorAction Ignore) { & $w[0] $w[1..9] -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>$null; if ($LASTEXITCODE -eq 0) { $env:EKIT_PY = $p; & $w[0] $w[1..9] -I \"$env:CLAUDE_PLUGIN_ROOT/scripts/task-verify.py\" --hook; exit $LASTEXITCODE } } }; [Console]::Error.WriteLine('[ekit] no Python 3.9+ found: tried python3, py -3, python. Install Python 3.9 or newer (python.org), then start a new session'); exit 1"
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [

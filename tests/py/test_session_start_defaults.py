@@ -1,5 +1,5 @@
-"""#61: at session start, the stacks at HEAD (resolved as CI resolves them) give the session's default verify commands,
-declared in task-verify's store for the hook's session_id, and named in the context."""
+"""#61: at session start, the stacks at HEAD (resolved as CI resolves them) give the default verify commands, declared in
+task-verify's store for the checkout's branch, and named in the context."""
 import contextlib
 import io
 import json
@@ -36,8 +36,8 @@ class Defaults(unittest.TestCase):
     commit = base.StackPlan.commit
 
     def declared(self):
-        """the session's verify commands as task-verify holds them (what `check s1` and the Stop gate read)"""
-        return tv.commands(self.repo, "s1")
+        """the checkout's verify commands as task-verify holds them (what `check`, `finish` and the Stop gate read)"""
+        return tv.commands(self.repo)
 
     def lines(self, ctx):
         return [line for line in ctx.splitlines() if line.startswith("[ekit] Verify defaults")]
@@ -214,15 +214,15 @@ class Defaults(unittest.TestCase):
         self.assertEqual(words[:2], ["py", "-3"])  # the python the hook found
         self.assertEqual(words[2:6], [os.path.join(_kit.SCRIPTS, "task-verify.py"), "--repo", self.repo, "run"])
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(tv.cmd_check(self.repo, "s1"), 1)  # declared, not run yet
+            self.assertEqual(tv.cmd_check(self.repo), 1)  # declared, not run yet
             self.assertEqual(tv.cmd_run(self.repo, words[7:]), 0)
-            self.assertEqual(tv.cmd_check(self.repo, "s1"), 0)
+            self.assertEqual(tv.cmd_check(self.repo), 0)
 
     def test_a_second_session_start_and_the_agents_own_commands_stay_alongside(self):
         self.commit({"pyproject.toml": "[project]\n"})
         self.context()
         with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(tv.cmd_declare(self.repo, ["make", "e2e"], "s1"), 0)
+            self.assertEqual(tv.cmd_declare(self.repo, ["make", "e2e"]), 0)
         self.context()
         self.assertEqual(self.declared(), ["make e2e", "python3 -m pytest"])
 
@@ -250,18 +250,26 @@ class Defaults(unittest.TestCase):
                 self.assertIn(why, lines[0])
                 self.assertEqual(self.declared(), [])
 
-    def test_no_repo_no_commit_and_no_session_id_each_say_why_in_one_line(self):
+    def test_no_repo_and_no_commit_each_say_why_in_one_line(self):
         lines = self.lines(self.context())
         self.assertEqual(lines, ["[ekit] Verify defaults: none declared: the repo has no commit yet."])
+        self.repo = os.path.dirname(self.repo)
+        self.assertEqual(self.lines(self.context()),
+                         [f"[ekit] Verify defaults: none declared: {self.repo} is in no git repo."])
+
+    def test_no_session_id_is_needed_the_branch_holds_them(self):
+        """an agent other than Claude Code gives no session_id: the commands are the branch's all the same"""
         self.commit({"pyproject.toml": "[project]\n"})
         out = io.StringIO()
         with mock.patch("sys.stdin", io.StringIO(json.dumps({"cwd": self.repo}))), contextlib.redirect_stdout(out):
             ss.main()
         ctx = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
-        self.assertEqual(self.lines(ctx), ["[ekit] Verify defaults: none declared: the hook got no session_id."])
-        self.repo = os.path.dirname(self.repo)
-        self.assertEqual(self.lines(self.context()),
-                         [f"[ekit] Verify defaults: none declared: {self.repo} is in no git repo."])
+        branch = subprocess.run(["git", "-C", self.repo, "branch", "--show-current"], capture_output=True,
+                                text=True).stdout.strip()
+        self.assertIn(f"[ekit] Verify defaults (#61): verify commands of branch `{branch}`, from the stacks at HEAD; "
+                      "run each as shown before calling the work done (`finish` checks them). Declare more per task as "
+                      "before; on another branch, declare them there.\n", ctx)
+        self.assertEqual(self.declared(), ["python3 -m pytest"])
 
     def test_a_partial_clone_declares_nothing_and_fetches_nothing(self):
         self.commit({"pyproject.toml": "[project]\n"})

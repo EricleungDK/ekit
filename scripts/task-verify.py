@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Task verification: work is checked with verify commands that were named before it was called done.
 
-A verify command belongs to a session. It gets there in one of two ways:
-- `task-verify.py [--repo DIR] [--session ID] declare -- CMD...`, run by the agent. The session is --session's ID,
-  else $CLAUDE_CODE_SESSION_ID, which Claude Code sets for Bash commands. This works in every session; the commands
-  ekit prints pass --session, which reads the same in bash and PowerShell.
-- a task whose description carries a line ``Verify: `<command>` ``, in a harness with a task list (the hook below).
-A command stays once it is there: no call takes one away, and a task keeps the command it was first seen with.
+One workflow for every agent (Claude Code, Codex, Copilot, Cursor, a person): declare, run, finish. Every enforcement
+point (a git pre-push hook, an agent's stop hook) calls this CLI; none holds logic of its own.
+
+A verify command belongs to a checkout: the branch it has checked out, kept in the repo's common git dir, so every
+worktree of that branch and every agent and shell sees the same commands. A detached HEAD has no branch: its
+commands belong to that worktree (its top folder) until a branch is checked out there, and do not follow to the
+branch. `task-verify.py [--repo DIR] declare -- CMD...` makes CMD one. A command stays once it is there: no call takes
+one away. Commands declared under a session id (ekit 0.5 and older: `--session ID`, $CLAUDE_CODE_SESSION_ID, a task's
+``Verify:`` line) are left in the store as they are and never read: declare them again on the branch. `--session ID`
+is still accepted, and ignored.
 
 `task-verify.py [--repo DIR] run -- CMD...` runs CMD in the repo root and records its exit code with the tree hash.
-The agent runs it, through the Bash tool, so the command passes the session's permission rules and sandbox.
+The agent runs it through its own shell tool, so the command passes the agent's permission rules and sandbox.
 
 A command line means what its shell makes of it (bash, zsh, PowerShell): the first `declare` or `run` of a command
 keeps the shell it was given in (shells.current()), and every later `run` of it uses that shell, whichever shell
@@ -21,19 +25,25 @@ so it finds what the run finds: for `<python> -m <module>` that python whether i
 module pytest for python3 (that Python finds no pytest; ...)`), for any other command the shell whether it finds
 the word (`install jq (bash finds no jq)`). A runner that is there and fails is a failed run, whatever it printed; the run's output is not read.
 
-`task-verify.py --hook` (stdin: hook payload) is the TaskCreated and TaskCompleted hook. It runs nothing but git:
-- TaskCreated: the task's Verify command becomes a command of the session.
-- TaskCompleted: allowed when a recorded run of the task's command exited 0 and the tree it ran on is unchanged;
-  otherwise exit 2, and the reason goes to the agent on stderr. A task without a Verify line is never gated.
+`task-verify.py [--repo DIR] covers COVERED -- CMD...` declares that CMD runs a superset of the checkout's command
+COVERED (the whole suite after a unit's tests): a pass of CMD on the same files then counts for COVERED too. Declared,
+never inferred: with no declaration both run. It stays once there, as a verify command does.
 
-`task-verify.py [--repo DIR] [--session ID] covers COVERED -- CMD...` declares that CMD runs a superset of the
-session's command COVERED (the whole suite after a unit's tests): a pass of CMD on the same files then counts for
-COVERED too. Declared, never inferred: with no declaration both run. It stays once there, as a verify command does.
+`task-verify.py [--repo DIR] check` asks: did every verify command of the checkout pass on the files as they are now?
+Exit 0 when so, with one line per command naming the run that backs it (its own pass, or the covering command's); 1
+with one line per command that did not; 4 when the checkout has no verify command. The pre-push hook asks this. An
+argument after `check` (the session id older callers pass) is ignored.
 
-`task-verify.py [--repo DIR] check SESSION` is the Stop gate's question at a `## Finish: done` report: did every
-verify command of the session pass on the files as they are now? Exit 0 when so, with one line per command naming
-the run that backs it (its own pass, or the covering command's); 1 with one line per command that did not; 4 when the
-session has no verify command.
+`task-verify.py [--repo DIR] finish` is what an agent runs before it reports the work done: the checks the finish gate
+runs for a `## Finish: done` report (finish-gate.done_verdict: the scenarios of a repo with .ekit/scenarios/, then
+`check`). Exit 0 with the check's lines when done may be reported; 1 with what to do instead. `finish --hook` is the
+same check as an agent's stop hook (stdin: the hook payload): a stop whose last message is not a `## Finish: done`
+report passes, as does the stop right after a block (stop_hook_active); a payload with no last message counts as a
+done claim. A refusal is `{"decision": "block", "reason": ...}` on stdout, the form Claude Code and Copilot read.
+
+`task-verify.py [--repo DIR] install-pre-push` installs a git pre-push hook that runs `check` (opt-in; installing again
+updates it). A pre-push hook that ekit did not write is never replaced: the install stops and names the line to add
+to that hook instead.
 
 Commands and runs sit in the repo's common git dir (<git dir>/ekit/, or $EKIT_STATE/verify/<repo key>/): the hook
 process and a sandboxed Bash command agree on that place, and a linked worktree shares it with the main checkout.
@@ -43,10 +53,11 @@ One record per tree (#141): a run replaces the command's earlier run on the same
 the tree it ran on. A pass counts while the files as they are hash to that tree, or while the worktree it ran in
 (each run names it) still does. The tree hash is the scenario runner's: a commit alone changes nothing.
 
-A teammate's turn end fires TaskCompleted too (agent teams). There the block is given once per tree and reason:
-a block on every try would hold the turn open for good.
 """
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import os
 import re
@@ -61,25 +72,6 @@ sys.path.insert(0, HERE)  # -I drops the script dir from sys.path
 import launcher  # noqa: E402 - the sys.path line above has to run first
 import scenarios  # noqa: E402 - imported after the sys.path line above, like the one before it
 import shells  # noqa: E402 - imported after the sys.path line above, like the one before it
-
-STATE = os.environ.get("EKIT_STATE") or os.environ.get("EK_STATE") or os.path.join(
-    os.environ.get("CLAUDE_PLUGIN_DATA") or os.path.expanduser("~/.cache/ekit"), "state"
-)
-LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\**verify:\**[ \t]*(\S.*?)[ \t]*$", re.I | re.M)
-QUOTED = re.compile(r"`([^`]*)`")  # the whole value in one pair of backticks
-
-
-def declared(description):
-    """The command of the first `Verify:` line, whitespace collapsed; None when the text has no such line."""
-    m = LINE.search(str(description))
-    if not m:
-        return None
-    cmd = m.group(1)
-    quoted = QUOTED.fullmatch(cmd)
-    if quoted:
-        cmd = quoted.group(1)
-    return " ".join(cmd.split()) or None
-
 
 def git(repo, *args):
     """stdout of a git query; empty when git fails (not a repo)."""
@@ -156,20 +148,36 @@ def keep_shell(top, cmd, sh):
         save(path, known)
 
 
-def keep(top, session, key, cmd):
-    """The session's command under `key`: the one already there, else `cmd`, which is then kept (None is not)."""
+def checkout(top):
+    """The key the verify commands of the checkout at `top` are kept under: `branch:<name>` for the branch it has
+    checked out (an unborn one too), else `worktree:<its top folder>` (a detached HEAD). The store's older keys are
+    session ids, which never start so: they are never read."""
+    ref = git(top, "symbolic-ref", "-q", "HEAD")
+    if ref:
+        return "branch:" + (ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref)
+    return "worktree:" + os.path.realpath(top)
+
+
+def where(key):
+    """The checkout `key` names, as the messages say it."""
+    kind, _, name = key.partition(":")
+    return f"branch `{name}`" if kind == "branch" else f"the detached HEAD in {launcher.shown(name)}"
+
+
+def keep(top, key, cmd):
+    """Keep `cmd` as a verify command of the checkout `key` (checkout()); one already there stays."""
     path = os.path.join(store(top), "declared.json")
-    sessions = load(path, dict)
-    mine = sessions.setdefault(session, {})
-    if key not in mine and cmd:
-        mine[key] = cmd
-        save(path, sessions)
-    return mine.get(key)
+    held = load(path, dict)
+    mine = held.setdefault(key, {})
+    if f"cmd:{cmd}" not in mine:
+        mine[f"cmd:{cmd}"] = cmd
+        save(path, held)
 
 
-def commands(top, session):
-    """The session's verify commands, each once."""
-    return sorted(set(load(os.path.join(store(top), "declared.json"), dict).get(session, {}).values()))
+def commands(top, key=None):
+    """The verify commands of the checkout `key` (default: the one at `top`), each once."""
+    mine = load(os.path.join(store(top), "declared.json"), dict).get(key or checkout(top), {})
+    return sorted(set(mine.values())) if isinstance(mine, dict) else []
 
 
 def spelled(words):
@@ -318,54 +326,30 @@ def cmd_run(top, words):
     return rc
 
 
-def cmd_declare(top, words, session=None):
-    """session: --session's value, else $CLAUDE_CODE_SESSION_ID."""
-    session = session or os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if not session:
-        print("task-verify: CLAUDE_CODE_SESSION_ID is not set: run this as a Claude Code Bash command, or set it to "
-              "the session id", file=sys.stderr)
-        return 2
-    cmd = spelled(words)
-    keep(top, session, f"cmd:{cmd}", cmd)
+def cmd_declare(top, words):
+    cmd, key = spelled(words), checkout(top)
+    keep(top, key, cmd)
     keep_shell(top, cmd, shells.current())
-    print(f"task-verify: `{cmd}` is a verify command of this session", file=sys.stderr)
+    print(f"task-verify: `{cmd}` is a verify command of {where(key)}", file=sys.stderr)
     return 0
 
 
-def read(path):
-    try:
-        with open(path) as f:
-            return f.read()
-    except OSError:
-        return None
+def covering(top, cmd, key):
+    """The commands declared as covering `cmd` (`covers`) on the checkout `key`, in that order."""
+    mine = load(os.path.join(store(top), "covers.json"), dict).get(key, {})
+    return mine.get(cmd, []) if isinstance(mine, dict) else []
 
 
-def write(path, text):
-    os.makedirs(STATE, exist_ok=True)
-    with open(path, "w") as f:
-        f.write(text)
-
-
-def covering(top, session, cmd):
-    """The commands the session declared as covering `cmd` (`covers`), in the order declared."""
-    return load(os.path.join(store(top), "covers.json"), dict).get(session, {}).get(cmd, [])
-
-
-def cmd_covers(top, covered, words, session=None):
+def cmd_covers(top, covered, words):
     """`covers COVERED -- CMD`: a pass of CMD counts for COVERED on the same files (CMD runs a superset of it, as the
-    whole suite does of a unit's tests). Declared, never inferred; the session's own, kept like a verify command."""
-    session = session or os.environ.get("CLAUDE_CODE_SESSION_ID")
-    if not session:
-        print("task-verify: CLAUDE_CODE_SESSION_ID is not set: run this as a Claude Code Bash command, or set it to "
-              "the session id", file=sys.stderr)
-        return 2
+    whole suite does of a unit's tests). Declared, never inferred; the checkout's own, kept like a verify command."""
     covered, cmd = spelled([covered]), spelled(words)
     path = os.path.join(store(top), "covers.json")
-    sessions = load(path, dict)
-    mine = sessions.setdefault(session, {}).setdefault(covered, [])
+    held = load(path, dict)
+    mine = held.setdefault(checkout(top), {}).setdefault(covered, [])
     if cmd not in mine:
         mine.append(cmd)
-        save(path, sessions)
+        save(path, held)
     print(f"task-verify: `{cmd}` covers `{covered}`: a pass of `{cmd}` on the same files counts for both",
           file=sys.stderr)
     return 0
@@ -399,92 +383,166 @@ def why_not(top, cmd, covers=(), now=None):
     return "the files changed since the passing run", None
 
 
-def cmd_check(top, session):
+def cmd_check(top):
     """Exit 1 with a line per command that is not green; 0 with a line per command naming the run that backs it."""
-    cmds = commands(top, session)
+    key = checkout(top)
+    cmds = commands(top, key)
     if not cmds:
-        print("no verify command was declared for this session")
+        print(f"no verify command was declared for {where(key)}")
         return 4
     now = tree(top)
-    said = [(cmd, why_not(top, cmd, covering(top, session, cmd), now)) for cmd in cmds]
+    said = [(cmd, why_not(top, cmd, covering(top, cmd, key), now)) for cmd in cmds]
     red = [f"`{cmd}`: {why}" for cmd, (why, _) in said if why]
     print("\n".join(red or [f"`{cmd}`: {how}" for cmd, (_, how) in said]))
     return 1 if red else 0
 
 
-def hook():
-    data = json.load(sys.stdin)
-    session, task = data.get("session_id"), data.get("task_id")
-    top = git(data.get("cwd") or os.getcwd(), "rev-parse", "--show-toplevel")
+def finish_gate():
+    """finish-gate.py as a module: the checks `finish` runs are its done_verdict, the Stop gate's own."""
+    spec = importlib.util.spec_from_file_location("ekit_finish_gate", os.path.join(HERE, "finish-gate.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def checked(top):
+    """(exit code, stdout) of `check` for `top`, in this process: what the finish gate asks a process for."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = cmd_check(top)
+    return rc, out.getvalue().strip()
+
+
+def cmd_finish(top):
+    """Exit 0 with the check's lines when a done report may be given for the files as they are; 1 with why not."""
+    verdict = finish_gate().done_verdict(top, checked)
+    print(f"task-verify: not done: {verdict[0]}" if verdict else checked(top)[1])
+    return 1 if verdict else 0
+
+
+def finish_hook(repo):
+    """`finish --hook`: an agent's stop hook (stdin: its payload; Claude Code's and Copilot's field names). A refusal
+    is a block decision on stdout; every other stop passes silently. Translates fields only: the check is finish's."""
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    if data.get("stop_hook_active") or data.get("stopHookActive"):
+        return 0  # the stop right after a block: the agent saw the reason once
+    fg = finish_gate()
+    msg = data.get("last_assistant_message")
+    if isinstance(msg, str) and msg and fg.report_kind(data) != "done":
+        return 0  # a message that is not a done report: nothing is claimed
+    top = git(data.get("cwd") or repo, "rev-parse", "--show-toplevel")
     if not top:
         return 0
-    cmd = keep(top, session, f"task:{task}", declared(data.get("task_description")))
-    if not cmd or data.get("hook_event_name") == "TaskCreated":
-        return 0
-    why = why_not(top, cmd, covering(top, session, cmd))[0]
-    if why is None:
-        return 0
-    if data.get("teammate_name"):
-        name = hashlib.sha1(f"{session} {task}".encode()).hexdigest()
-        seen, mark = os.path.join(STATE, f"{name}.taskblock"), f"{tree(top)} {why}"
-        if read(seen) == mark:
-            return 0
-        write(seen, mark)
-    print(f"[ekit] Task \"{data.get('task_subject')}\" is not verified for the current files: {why}. "
-          f"Run `{launcher.line(os.path.abspath(__file__))} run -- {cmd}` in the checkout that holds the work, fix what it "
-          "shows, and mark the task completed once it exits 0. The command is the one the task was created with: "
-          "a different one is the user's call. It cannot pass here → leave the task open and report it blocked "
-          "(finish skill).", file=sys.stderr)
-    return 2
+    verdict = fg.done_verdict(os.path.normpath(top), checked)
+    if verdict:
+        print(json.dumps({"decision": "block", "reason": f"[ekit] {verdict[0]}"}))
+    return 0
 
 
-USAGE = ("usage: task-verify.py [--repo DIR] [--session ID] declare -- CMD... | covers COVERED -- CMD... | "
-         "run -- CMD... | check SESSION | task-verify.py --hook")
+HOOK_MARK = "# ekit pre-push hook, written by task-verify.py install-pre-push"
+
+
+def pre_push_script(py, tool):
+    """The pre-push hook: `check` for the checkout being pushed from; a missing task-verify.py is a refusal too."""
+    q = shlex.quote
+    return f"""#!/bin/sh
+{HOOK_MARK}: a push waits until every verify command of
+# the checkout passed on the files as they are. Push anyway, once: git push --no-verify. Installing again rewrites it.
+py={q(py)}
+tv={q(tool)}
+if [ ! -f "$tv" ]; then
+  echo "[ekit] pre-push: $tv is gone (ekit moved or updated): run install-pre-push again, or git push --no-verify" >&2
+  exit 1
+fi
+"$py" "$tv" --repo . check >&2 && exit 0
+echo "[ekit] pre-push: not pushed: the check above is not green for these files. Declare and run the verify" \
+  "commands ($py $tv declare -- <command>, then run -- <command>), or push anyway: git push --no-verify" >&2
+exit 1
+"""
+
+
+def cmd_install_pre_push(top):
+    """Write the pre-push hook into the repo's hooks dir (core.hooksPath when set). Exit 0 when it is there (written
+    or rewritten); 1, changing nothing, when a hook ekit did not write is there."""
+    hooks = os.path.join(top, git(top, "rev-parse", "--git-path", "hooks"))
+    path = os.path.join(hooks, "pre-push")
+    tool = os.path.abspath(__file__).replace(os.sep, "/")
+    py = sys.executable.replace(os.sep, "/")
+    try:
+        with open(path) as f:
+            mine = HOOK_MARK in f.read()
+    except OSError:
+        mine = None  # no hook yet
+    if mine is False:
+        print(f"task-verify: {launcher.shown(path)} is a pre-push hook ekit did not write: nothing changed. To add "
+              f"ekit's check to it, add the line `{shlex.quote(py)} {shlex.quote(tool)} --repo . check || exit 1` "
+              "before its end.", file=sys.stderr)
+        return 1
+    os.makedirs(hooks, exist_ok=True)
+    with open(path, "w", newline="\n") as f:
+        f.write(pre_push_script(py, tool))
+    os.chmod(path, 0o755)
+    print(f"task-verify: {'rewrote' if mine else 'installed'} {launcher.shown(path)}: a push runs `check` first",
+          file=sys.stderr)
+    return 0
+
+
+USAGE = ("usage: task-verify.py [--repo DIR] declare -- CMD... | covers COVERED -- CMD... | run -- CMD... | check | "
+         "finish [--hook] | install-pre-push")
+VERBS = ("declare", "run", "covers")
 
 
 def main():
     a = sys.argv[1:]
     if a == ["--hook"]:
-        return hook()
-    repo, session = os.getcwd(), None
+        return 0  # the TaskCreated/TaskCompleted hook of ekit 0.5: an older hooks.json may still run it
+    repo, old = os.getcwd(), False
     try:
-        while a[0] in ("--repo", "--session"):  # either order; --session: the session id in a shell without
-            if a[0] == "--repo":                # `VAR=x cmd` (PowerShell)
+        while a[0] in ("--repo", "--session"):  # either order
+            if a[0] == "--repo":
                 repo = os.path.abspath(a[1])
             elif not a[1]:
                 raise IndexError
             else:
-                session = a[1]
+                old = True
             a = a[2:]
-        check = a[0] == "check" and len(a) == 2
+        bare = a[0] in ("check", "finish", "install-pre-push")
+        if bare and not (len(a) == 1 or a[0] == "check" and len(a) == 2 or a[0] == "finish" and a[1:] == ["--hook"]):
+            raise IndexError  # check takes one word more (an older caller's session id, ignored), finish --hook
         covered = None
         if a[0] == "covers":  # `covers COVERED -- CMD...`: the same checks as declare's, past the covered command
             covered = a[1]
             if not covered.split():
                 raise IndexError
             a = ["covers"] + a[2:]
-        if not check and (a[0] not in ("declare", "run", "covers") or a[1] != "--" or not any(w.strip() for w in a[2:])):
+        if not bare and (a[0] not in VERBS or a[1] != "--" or not any(w.strip() for w in a[2:])):
             raise IndexError
     except IndexError:  # a word is missing, or is not the one the usage line names
         print(USAGE, file=sys.stderr)
         return 2
+    if old:
+        print("task-verify: --session is ignored: verify commands belong to the checkout's branch", file=sys.stderr)
+    if a == ["finish", "--hook"]:
+        return finish_hook(repo)
     top = git(repo, "rev-parse", "--show-toplevel")
     if not top:
         print(f"task-verify: not a git repo: {repo}", file=sys.stderr)
         return 2
-    if check:
-        return cmd_check(top, a[1])
+    if bare:
+        return {"check": cmd_check, "finish": cmd_finish, "install-pre-push": cmd_install_pre_push}[a[0]](top)
     try:
         if a[0] == "covers":
-            return cmd_covers(top, covered, a[2:], session)
-        return cmd_declare(top, a[2:], session) if a[0] == "declare" else cmd_run(top, a[2:])
+            return cmd_covers(top, covered, a[2:])
+        return cmd_declare(top, a[2:]) if a[0] == "declare" else cmd_run(top, a[2:])
     except OSError as e:
-        # the session id goes along for declare and covers: a shell outside the session (the user's own) lacks it
-        sid = f"--session {session or os.environ.get('CLAUDE_CODE_SESSION_ID')} " if a[0] != "run" else ""
         verb = f"covers {shlex.quote(spelled([covered]))}" if covered else a[0]
         print(f"task-verify: nothing recorded, cannot write {e.filename}: {e.strerror}. A sandbox keeps the git dir "
               f"read-only: run it outside the sandbox, as `{launcher.line(os.path.abspath(__file__))} --repo "
-              f"{launcher.shown(top)} {sid}{verb} -- {shlex.quote(spelled(a[2:]))}`.", file=sys.stderr)
+              f"{launcher.shown(top)} {verb} -- {shlex.quote(spelled(a[2:]))}`.", file=sys.stderr)
         return 3
 
 
