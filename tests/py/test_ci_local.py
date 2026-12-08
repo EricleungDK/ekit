@@ -873,10 +873,10 @@ class Scenarios(Tmp):
         self.assertEqual(self.under(r.stdout, "FAIL bad: exit 1"), [f"  transcript: {gone} is missing"])
 
     def timed_out(self, text, out="FAIL slow: timeout after 1s\nFAIL: 0/1 scenarios\n"):
-        """the step's output for one timed-out scenario whose transcript is `text`"""
+        """the step's output for one timed-out scenario whose transcript is `text` (str, or bytes as written)"""
         log = os.path.join(self.tmp, "slow.log")
-        with open(log, "w") as f:
-            f.write(text)
+        with open(log, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
         self.evidence({"verdict": "FAIL", "scenarios": [{"id": "slow", "exit": None, "reason": "timeout after 1s",
                                                          "transcript": log}]})
         r = self.main(Fake(scenarios=(1, out, "")), "--step", "scenarios")
@@ -916,6 +916,47 @@ class Scenarios(Tmp):
         self.assertEqual(self.verdicts(r), ["scenarios: not run here: scenarios.py run exit 1: FAIL slow: timeout "
                                             "after 1s" + AS_CI])
         self.assertEqual(self.under(r.stdout, "FAIL slow: timeout after 1s"), [])
+
+    def test_a_transcript_that_is_not_utf8_is_shown_with_replacement_characters(self):
+        log, r = self.timed_out(b"out \xff here\n")
+        self.assertEqual(self.under(r.stdout, "FAIL slow: timeout after 1s"), [
+            f"  transcript: {log} (last 1 of 1 lines)", "  | out \ufffd here"])
+
+    def test_a_row_that_gets_no_tail_or_only_a_note_does_not_stop_the_rows_after_it(self):
+        later = os.path.join(self.tmp, "later.log")
+        with open(later, "w") as f:
+            f.write("ASSERT FAILED: later\n")
+        unrunnable = os.path.join(self.tmp, "unrunnable.log")
+        with open(unrunnable, "w") as f:
+            f.write("--- stdout ---\n\n--- stderr ---\nASSERT FAILED: unrunnable here: foo\n\n--- exit: 1 ---\n")
+        os.makedirs(os.path.join(self.tmp, "a-dir.log"))
+        first = (  # (the first row, the runner's line for it or None)
+            ({"id": "a", "exit": 0}, "PASS a"),
+            ({"exit": 1, "reason": "exit 1"}, None),
+            ({"id": "a", "exit": None, "reason": "timeout after 1s"}, "FAIL a: timeout after 1s"),
+            ({"id": "a", "exit": None, "reason": "timeout after 1s", "transcript": os.path.join(self.tmp, "gone")},
+             "FAIL a: timeout after 1s"),
+            ({"id": "a", "exit": None, "reason": "timeout after 1s", "transcript": os.path.join(self.tmp, "a-dir.log")},
+             "FAIL a: timeout after 1s"),
+            ({"id": "a", "exit": 1, "reason": "exit 1", "transcript": unrunnable}, "FAIL a: exit 1"),
+        )
+        for row, said in first:
+            with self.subTest(row=row):
+                self.evidence({"verdict": "FAIL", "scenarios": [row, {"id": "z", "exit": None, "transcript": later,
+                                                                      "reason": "timeout after 1s"}]})
+                out = (f"{said}\n" if said else "") + "FAIL z: timeout after 1s\nFAIL: 0/2 scenarios\n"
+                r = self.main(Fake(scenarios=(1, out, "")), "--step", "scenarios")
+                os.remove(os.path.join(self.tmp, ".git", "ekit", "results.json"))
+                os.rmdir(os.path.join(self.tmp, ".git", "ekit"))
+                self.assertEqual(self.under(r.stdout, "FAIL z: timeout after 1s"), [
+                    f"  transcript: {later} (last 1 of 1 lines)", "  | ASSERT FAILED: later"])
+
+    def test_the_runners_own_output_is_shown_as_it_printed_it_its_stderr_on_stderr(self):
+        r = self.main(Fake(scenarios=(0, "\n  note\nPASS a\nPASS: 1/1 scenarios\n\n", "  warn\n\n")),
+                      "--step", "scenarios")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("== scenarios\n\n  note\nPASS a\nPASS: 1/1 scenarios\nscenarios: passed: 1/1 scenarios", r.stdout)
+        self.assertEqual(r.stderr, "  warn\n")
 
     def test_results_of_another_shape_print_no_tail_and_never_crash(self):
         for doc in ({"scenarios": {"bad": {}}}, {"scenarios": ["bad"]}, ["bad"], {"scenarios": [{"reason": "x"}]}):
