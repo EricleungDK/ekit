@@ -211,8 +211,8 @@ def _runner():
 def _read(transcript):
     if not isinstance(transcript, str):  # open() takes an int as a file descriptor: never one of this process's
         raise TypeError(f"transcript {transcript!r} is not a path")
-    with open(transcript, encoding="utf-8", errors="replace") as f:
-        return f.read()
+    with open(transcript, "rb") as f:  # decoded as UTF-8 whatever the locale (bytes.decode's default)
+        return f.read().decode(errors="replace")
 
 
 def _missing_tool(transcript):
@@ -250,14 +250,13 @@ def _tails(repo):
     shape get nothing (the verdict line names them)."""
     try:
         sc = _runner()
-        with open(os.path.join(sc.outdir(repo), "results.json"), encoding="utf-8") as f:
-            rows = list(json.load(f)["scenarios"])
+        rows = list(json.loads(_read(os.path.join(sc.outdir(repo), "results.json")))["scenarios"])
     except (OSError, ValueError, KeyError, TypeError):
         return {}
     tails = {}
     for r in rows:
         try:
-            if not r.get("reason") or sc.not_here(r):
+            if not r.get("reason"):  # one not run here is keyed too, but the runner printed NOT-RUN, never FAIL
                 continue
             line, path = f"FAIL {r['id']}: {r['reason']}", r.get("transcript")
         except (AttributeError, KeyError):
