@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Added
+
+- **Evals: compare a skill on two commits** (#179, kit dev only): `python3 evals/compare.py --base <ref> --case '<glob>'` runs the same eval cases on the base's skills, hooks and scripts and on the checkout's (uncommitted changes included), both with the head's `evals/` and the same `evals/run.sh` flags (`--ablation none`: the with-plugin arm alone; `--keep-temp`), and prints one Markdown table: per case and grader, passes out of runs on each side, a ▼/▲ mark where they differ, then cost and minutes per side. Each run's `trace.jsonl` is copied to `<out>/<side>/traces/` beside the results, which stay until removed; `--table <out>` prints a saved comparison again. The starting baseline of all 33 cases on `main` is in `evals/baseline/`, one table per skill, and `evals/README.md` says what a difference between two runs of 2 means.
+
 ## 0.6.0
 
 ### Added
