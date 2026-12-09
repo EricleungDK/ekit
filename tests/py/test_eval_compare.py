@@ -207,16 +207,28 @@ class FullRun(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.out, "head")))
         self.assertEqual(r.stdout, "")
 
-    def test_a_harness_exit_with_a_result_prints_the_table_and_fails_and_a_lost_trace_is_named(self):
+    def rewrite_run(self, tail, partial=False):
         with open(os.path.join(self.kit, "evals/run.sh")) as f:
             fake = f.read()
-        with open(os.path.join(self.kit, "evals/run.sh"), "w") as f:  # a cost ceiling hit: exit 2, the trace gone
-            f.write(fake.rstrip("\n") + '\nrm -rf "$tmp"; exit 2\n')
+        if partial:
+            fake = fake.replace('"partial": False', '"partial": True')
+        with open(os.path.join(self.kit, "evals/run.sh"), "w") as f:
+            f.write(fake.rstrip("\n") + "\n" + tail + "\n")
+
+    def test_a_case_below_its_threshold_is_a_result_not_a_failed_side_and_a_lost_trace_is_named(self):
+        self.rewrite_run('rm -rf "$tmp"; exit 1')  # the harness's exit when a case scores below its threshold
         r = self.compare()
-        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("| finish-x | criteria | 1/1 | 0/1 | ▼ 1 |", r.stdout)
         self.assertIn("compare: no trace for finish-x run 1 (", r.stderr)
 
+    def test_a_side_stopped_at_the_cost_ceiling_prints_the_table_and_fails(self):
+        self.rewrite_run("exit 2", partial=True)
+        r = self.compare()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("| finish-x | criteria | 1/1 | 0/1 | ▼ 1 |", r.stdout)
+        self.assertIn("| base | $1.50 | 2.0 (partial run) |", r.stdout)
+        self.assertIn("compare: base: partial result (the harness exited 2): not every run ran", r.stderr)
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,9 +21,9 @@ then cost (agent and judges, all runs) and minutes (the harness's own duration) 
 keep a comparison until its failures are read (evals/README.md § Keep the traces).
 
 --table DIR prints the table of a comparison already run (its out dir) and runs nothing.
-exit: 0 both sides ran clean; 1 a side's harness exited non-zero (the table still prints when both sides wrote a
-result: a partial side is marked) or wrote no result (named, with its log); 2 usage, a base that is not a commit, or a
---table DIR with no comparison in it.
+exit: 0 both sides wrote a full result, whatever the cases scored (the harness itself exits 1 when a case scores under
+its threshold); 1 a side wrote a partial result (the --max-cost-usd ceiling: the table still prints, the side marked)
+or none (named, with its log); 2 usage, a base that is not a commit, or a --table DIR with no comparison in it.
 """
 import argparse
 import io
@@ -169,8 +169,11 @@ def compare(args):
             if not os.path.isfile(result):
                 print(f"compare: {side}: the harness exited {rc} with no result: see {log}", file=sys.stderr)
                 return 1
-            failed = failed or rc != 0
-            _keep_traces(_load(result), side_out)
+            agg = _load(result)
+            if agg.get("partial"):  # --max-cost-usd hit: exit 2. A case under its threshold (exit 1) is a result.
+                print(f"compare: {side}: partial result (the harness exited {rc}): not every run ran", file=sys.stderr)
+                failed = True
+            _keep_traces(agg, side_out)
     finally:
         shutil.rmtree(trees, ignore_errors=True)
     text = table(out)
