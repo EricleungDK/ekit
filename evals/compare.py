@@ -107,6 +107,8 @@ def _copy_head(repo, dest):
 def _copy_base(repo, sha, dest, head_tree):
     """the base commit's tree, its evals/ replaced by the head's: both sides run the head's cases."""
     archive = _git(repo, "archive", "--format=tar", sha, text=False)
+    if archive.returncode != 0:
+        raise RuntimeError(f"git archive {sha} failed: {archive.stderr.decode(errors='replace').strip()}")
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
         if hasattr(tarfile, "tar_filter"):
             tar.extractall(dest, filter="tar")
@@ -155,10 +157,15 @@ def compare(args):
     try:
         head_tree, base_tree = os.path.join(trees, "head"), os.path.join(trees, "base")
         _copy_head(repo, head_tree)
-        _copy_base(repo, base, base_tree, head_tree)
+        try:
+            _copy_base(repo, base, base_tree, head_tree)
+        except RuntimeError as e:
+            print(f"compare: {e}", file=sys.stderr)
+            return 1
         for side, tree in (("base", base_tree), ("head", head_tree)):
             side_out = os.path.join(out, side)
-            os.makedirs(side_out, exist_ok=True)
+            shutil.rmtree(side_out, ignore_errors=True)  # a reused --out: no earlier result or trace is read as this run's
+            os.makedirs(side_out)
             log = os.path.join(side_out, "harness.log")
             print(f"compare: {side}: evals/run.sh --case {args.case} (log: {log})", file=sys.stderr)
             with open(log, "w") as f:

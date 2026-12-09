@@ -134,6 +134,8 @@ def git(repo, *args):
     subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
 
 
+@unittest.skipIf(os.name == "nt", "the fake evals/run.sh is a bash script, as the real one is: the evals run on "
+                                    "Linux or macOS, and in WSL on Windows (evals/README.md)")
 class FullRun(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -154,6 +156,8 @@ class FullRun(unittest.TestCase):
             f.write("rule v2\n")
         git(self.kit, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "head")
         os.makedirs(os.path.join(self.kit, "evals", "results", "old"))  # git-ignored: no side's kit holds it
+        with open(os.path.join(self.kit, "evals", "results", "old", "aggregate-result.json"), "w") as f:
+            f.write("{}")
         self.cache = os.path.join(self.tmp, "cache")
         self.out = os.path.join(self.tmp, "out")
 
@@ -176,10 +180,10 @@ class FullRun(unittest.TestCase):
         self.assertEqual((base["skill"], base["case"]), ("rule v1\n", "head case\n"))
         self.assertEqual((head["skill"], head["case"]), ("rule v2\nuncommitted\n", "head case\n"))
         self.assertFalse(base["results_in_kit"] or head["results_in_kit"])
-        for side, seen in (("base", base), ("head", head)):
-            self.assertEqual(seen["argv"], ["--case", "finish-*", "--ablation", "none", "--trust-plugin", "--no-publish",
-                                            "--keep-temp", "--output-dir", os.path.join(self.out, side),
-                                            "--runs", "2", "-j", "3", "--max-cost-usd", "40"])
+        flags = ["--case", "finish-*", "--ablation", "none", "--trust-plugin", "--no-publish", "--keep-temp",
+                 "--output-dir", "<side>", "--runs", "2", "-j", "3", "--max-cost-usd", "40"]
+        self.assertEqual([os.path.join(self.out, "base") if a == "<side>" else a for a in flags], base["argv"])
+        self.assertEqual([os.path.join(self.out, "head") if a == "<side>" else a for a in flags], head["argv"])
         with open(os.path.join(self.out, "base", "traces", "finish-x", "run-1.jsonl")) as f:
             self.assertEqual(f.read(), "trace of rule v1\n")
         with open(os.path.join(self.out, "head", "traces", "finish-x", "run-1.jsonl")) as f:
@@ -187,7 +191,7 @@ class FullRun(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.cache, "ekit-eval", "trees")), [])  # the kit copies are gone
         self.assertIn("| finish-x | criteria | 1/1 | 0/1 | ▼ 1 |\n", r.stdout)
         self.assertIn("with uncommitted changes.", r.stdout)
-        with open(os.path.join(self.out, "table.md")) as f:
+        with open(os.path.join(self.out, "table.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), r.stdout)
 
     def test_a_base_that_is_no_commit_runs_nothing(self):
@@ -196,16 +200,36 @@ class FullRun(unittest.TestCase):
         self.assertIn("no-such-ref is not a commit", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.out, "base")))
 
+    def test_a_base_tree_git_cannot_read_is_named_and_runs_nothing(self):
+        blob = subprocess.run(["git", "-C", self.kit, "rev-parse", "base:skills/finish/SKILL.md"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        os.remove(os.path.join(self.kit, ".git", "objects", blob[:2], blob[2:]))  # only the base commit holds it
+        r = self.compare()
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("compare: git archive ", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "base")))
+        self.assertEqual(os.listdir(os.path.join(self.cache, "ekit-eval", "trees")), [])
+
     def test_a_side_the_harness_left_without_a_result_fails_and_names_its_log(self):
         with open(os.path.join(self.kit, "evals/run.sh"), "w") as f:
             f.write("echo 'harness refused: bwrap missing'; exit 3\n")
         r = self.compare()
         self.assertEqual(r.returncode, 1)
-        self.assertIn(f"base: the harness exited 3 with no result: see {self.out}/base/harness.log", r.stderr)
+        self.assertIn(f"base: the harness exited 3 with no result: see {os.path.join(self.out, 'base', 'harness.log')}",
+                      r.stderr)
         with open(os.path.join(self.out, "base", "harness.log")) as f:
             self.assertEqual(f.read(), "harness refused: bwrap missing\n")
         self.assertFalse(os.path.exists(os.path.join(self.out, "head")))
         self.assertEqual(r.stdout, "")
+
+    def test_a_reused_out_dir_never_passes_off_an_earlier_result_as_this_run(self):
+        self.assertEqual(self.compare().returncode, 0)
+        with open(os.path.join(self.kit, "evals/run.sh"), "w") as f:
+            f.write("exit 3\n")
+        r = self.compare()
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("base: the harness exited 3 with no result", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "base", "traces")))
 
     def rewrite_run(self, tail, partial=False):
         with open(os.path.join(self.kit, "evals/run.sh")) as f:
