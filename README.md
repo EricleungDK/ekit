@@ -312,7 +312,10 @@ Skill evals (kit dev only):
 
 ```bash
 evals/run.sh                     # all cases; options go to `claude plugin eval`, e.g. --case 'triage-*' -j 4
+python3 evals/compare.py --base origin/main --case 'finish-*' -j 4   # the same cases on the base's kit and this one: one table
 ```
+
+A change to a skill reports its `evals/compare.py` table against its own base; the starting baseline and what a difference between 2 runs means are in [evals/README.md](evals/README.md#compare-two-commits).
 
 On Linux the eval sandbox needs `bubblewrap` + `socat` and no symlinks inside `~/.docker`, and it denies writes under `/tmp`, where the harness makes each run's repo: `evals/run.sh` points `TMPDIR` at `~/.cache/ekit-eval/tmp` unless yours is outside `/tmp` already. The sandbox turns git hooks off (seen on Linux; macOS not checked), so on every OS `evals/run.sh` puts `evals/git-shim.sh` first on `PATH` as `git`: it runs a case's verdict script after each ref move. On macOS `evals/run.sh` puts the real `git` first on `PATH`: the `/usr/bin/git` shim cannot run inside the sandbox. On both, the sandbox blocks writes under `.git/worktrees`, where the scenario runner and mech-review's trial make their scratch worktrees: graders for those cases check the commands run and what the agent says about them, not a runner PASS. `.git/ekit` stays writable, so verify commands are declared and recorded as in a real session.
 

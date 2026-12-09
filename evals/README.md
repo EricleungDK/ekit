@@ -17,8 +17,38 @@ This page is what no config tells you about the harness as the kit uses it. Find
 - **Judges.** A judge returns only PASS or FAIL, so one criterion with five clauses fails on any one of them: split a grader by what a FAIL should name. A `focus: trace` judge sees the first 12 and the last 12 events of the trace (stream events count; the middle is elided), so it rarely sees a tool call. Grade a claim about the run with a `tool_used` pattern, a regex over a verdict line the scaffold writes, or a judge on text it sees whole (the final message). `git-dir-judge` and `wrote-nothing` are the trace judges left, each worded to its excerpt. `aggregate-result.json` keeps each judge's votes, not its reasons: to learn why one failed, put its criterion and the grader's `evidence` (the final message) to the judge model yourself.
 - **Trust.** An unattended run needs the plugin trusted: pass `--trust-plugin`, or the first run stops at a trust prompt.
 - **No Maven network.** The sandbox cannot fetch Maven dependencies, so R0's runtime half never runs in an eval: a Java case judges the runtime half from the PR body's "not run here" and its reason.
-- **Cost and duration.** What a full run costs and how long it takes is not measured: #134 recorded only its total, roughly $85 across all its eval runs. Two cases are measured (#142, twelve live commands, each with the no-plugin arm, `runs: 2`, `-j 4`): `ci-doctor-repair-budget` $0.83 to $3.31 and 1 to 2 minutes a command, `ci-doctor-setup-planned` $3.88 to $5.83 and 5 to 8 minutes. Nineteen more of `ci-doctor-setup-planned` with the with-plugin arm alone (`--ablation none`, `runs: 2`, `-j 4`) cost $3.35 to $5.54 and 4 to 12 minutes a command, $79.71 in all; the skill text changed between the two sets, so what the no-plugin arm adds is not measured. Two commands the harness refused before any agent turn (`bubblewrap` and `socat` missing) cost $0.79 each. A judge per claim in place of one judge for the list about tripled the budget case's cost. Each case's `prompt.md` caps one run (`timeout_seconds`, `max_turns`) and sets how many runs it gets (`runs`); `--max-cost-usd <usd>` stops a run at a ceiling and reports partial results.
+- **Cost and duration.** All 33 cases on `main` with the with-plugin arm alone, each case's own `runs: 2`, `-j 4`, cost $41.67 and $44.90 in two passes, agent and judges (the harness's own total counts the agent alone), and about 20 minutes of harness time a pass, most of it ci-doctor's (per skill: [evals/baseline/](baseline/)). With the no-plugin arm too, #142 measured two cases: `ci-doctor-repair-budget` $0.83 to $3.31 and `ci-doctor-setup-planned` $3.88 to $5.83 a command (`runs: 2`, `-j 4`); what that arm adds to a whole pass is not measured. Two commands the harness refused before any agent turn (`bubblewrap` and `socat` missing) cost $0.79 each. A judge per claim in place of one judge for the list about tripled the budget case's cost. Each case's `prompt.md` caps one run (`timeout_seconds`, `max_turns`) and sets how many runs it gets (`runs`); `--max-cost-usd <usd>` stops a run at a ceiling and reports partial results.
 
 ## Keep the traces
 
 Results go to `evals/results/<timestamp>/` (git-ignored); `--keep-temp` also keeps each run's scaffold. #134 kept none, so its two failing cases could be diagnosed only from their text (#142). The trace a result points at (`tracePath`) lives in the run's scaffold dir, not in `evals/results/`, and goes with it: keep the `--keep-temp` scaffolds too, or copy each `trace.jsonl` beside the results before you remove them. Keep a run's results until its failures are read.
+
+## Compare two commits
+
+A change to a skill, hook or script reports what it did to the evals against its own base, with one command:
+
+```bash
+python3 evals/compare.py --base origin/main --case 'finish-*' -j 4
+```
+
+It copies the base commit's kit and this checkout's (uncommitted changes included), gives both the head's `evals/`, so a case the change adds or edits runs on the base too, and runs `evals/run.sh` on each with the same flags: the with-plugin arm alone (`--ablation none`), `--keep-temp`, and `--runs`, `-j`, `--max-cost-usd` as given (the ceiling is per side). It prints one table: per case and grader, passes out of runs on each side, ▼ where the head passes fewer, ▲ where it passes more, then cost and minutes per side. Everything lands in `evals/results/compare-<stamp>/`, each run's `trace.jsonl` copied to `<side>/traces/<case>/run-<n>.jsonl`; nothing there is removed, so keep it until the failures are read. `--table <dir>` prints a saved comparison again. The header of `evals/compare.py` has the rest. A table carries a drop: deleting the finish skill's Needs-you rule (`needs-human`: `Decide:` for `Run:`) from a scratch copy took `finish-mech-checks` from 3/3 to 0/3.
+
+### The baseline, and what 2 runs can tell
+
+[evals/baseline/](baseline/) holds the starting baseline, one file per skill: all 33 cases on `main` at `fa232a5`, run as a comparison of `main` with itself, so each table is the baseline run twice.
+
+| Skill | Cases | First pass | Second pass |
+|---|---|---|---|
+| ci-doctor (with `stack-plan-js-to-ts`) | 10 | $20.59, 13.5 min | $22.45, 11.3 min |
+| failure-triage | 5 | $4.17, 1.4 min | $5.09, 1.6 min |
+| finish | 5 | $1.97, 1.0 min | $1.82, 0.9 min |
+| mistake-to-check | 2 | $5.78, 1.2 min | $5.63, 1.2 min |
+| orchestrate-agent | 5 | $4.23, 1.5 min | $3.90, 1.6 min |
+| taste-it | 6 | $4.92, 1.9 min | $6.02, 1.7 min |
+
+**Two runs per case do not separate a real change from run-to-run noise by themselves.** The two passes ran the same commit. Of their 204 case-and-grader rows, 176 matched, 26 differed by one run, and 2 differed by both runs: `finish-blocked`'s `criteria` went 0/2 to 2/2, and `taste-act-bug-report`'s `ran` went 2/2 to 0/2. Counted by whole case (every grader passing), 13 of the 33 cases differed by one run and 1 by two. So read a comparison this way:
+
+- A ▼ 1 is noise until shown otherwise. It came up on one row in eight with nothing changed.
+- A ▼ 2 is a lead, not a verdict: it came up on 2 rows in 204 with nothing changed. Rerun that case alone with more runs, on both sides (`--case <case> --runs 6`), before you call it the change's doing.
+- A grader at 1/2 in its baseline can show no drop of 2 at 2 runs. Its row needs more runs to show anything.
+- The rows that held 2/2 on both passes are where a drop is easiest to see. The deleted Needs-you rule moved one of them from 3/3 to 0/3.
