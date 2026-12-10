@@ -536,7 +536,7 @@ class RoundsHold(unittest.TestCase):
                       "anything else", s)
 
     def test_finish_counts_no_round_for_an_adapter_fix_entry(self):
-        self.assertIn("an `adapter-fix` entry counts no fix round", flat(read("finish")))
+        self.assertIn("an `adapter-fix` entry counts no fix round", flat(read("finish")).lower())
 
 
 class FailingEvalCases(unittest.TestCase):

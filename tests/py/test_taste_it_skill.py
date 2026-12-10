@@ -130,7 +130,7 @@ class TestFinishFeaturesLine(unittest.TestCase):
         for text in (flat(done_branch()), flat(read("finish", "scenarios.md"))):
             self.assertIn("`N of M features working`", text)
             self.assertIn("`RUN check`", text)
-            self.assertIn("never count by hand", text)
+            self.assertIn("never count by hand", text.lower())
             self.assertIn("leave the line out", text)
 
     def test_a_feature_not_working_is_not_done_for_a_task_that_claims_it_built(self):

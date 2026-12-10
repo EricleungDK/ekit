@@ -17,10 +17,8 @@ PASS home-page
 PASS: 1/1 scenarios
 $ RUN check
 [exit 0]
-$ jq '.scenarios[0].artifacts' .git/ekit/results.json
-[
-  "/work/app/.git/ekit/9c41e7a0b2/home-page/home.png"
-]
+$ jq -r '.scenarios[0].artifacts[]' .git/ekit/results.json | sed "s|^$PWD/||"
+.git/ekit/9c41e7a0b2/home-page/home.png
 ```
 
 Nothing you can reach can judge whether the heading feels warm and welcoming.

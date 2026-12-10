@@ -156,8 +156,8 @@ class TestFinishReport(unittest.TestCase):
 
     def test_finish_says_where_the_lines_come_from_and_when_there_are_none(self):
         s = flat(read("finish", "SKILL.md"))
-        self.assertIn("Rule lines: copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line", s)
-        self.assertIn("No rule changed in the run → leave them out", s)
+        self.assertIn("Copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line that mistake-to-check gave", s)
+        self.assertIn("If no rule changed in the run, leave them out.", s)
 
 
 class TestChangelog(unittest.TestCase):
