@@ -238,7 +238,7 @@ class FullRun(unittest.TestCase):
 
     def test_a_side_the_harness_left_without_a_result_fails_and_names_its_log(self):
         with open(os.path.join(self.kit, "evals/run.sh"), "w") as f:
-            f.write("echo 'harness refused: bwrap missing'; exit 3\n")
+            f.write("echo 'harness refused: bwrap missing' >&2; exit 3\n")  # its stderr is in the log too
         r = self.compare()
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"base: the harness exited 3 with no result: see {os.path.join(self.out, 'base', 'harness.log')}",
