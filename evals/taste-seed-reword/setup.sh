@@ -26,3 +26,8 @@ As a user I can export my notes to a CSV file.
 Acceptance: after adding two notes, `python3 notes.py export out.csv` writes `out.csv` with one row per note.
 MD
 git add -A; git commit -qm "notes: readme and user stories"
+# the fresh-run grader's watch (evals/watch-kit.sh, arm_fresh): it hashes the files with the kit's own runner
+source "$(dirname "$0")/../verdict-kit.sh"
+copy_engine .git/ekit-eval/engine
+source "$(dirname "$0")/../watch-kit.sh"
+arm_fresh

@@ -29,3 +29,8 @@ As a user I can mark a task done, so it leaves the open list.
 Acceptance: after adding `buy milk`, `python3 todo.py done 1` exits 0, and `python3 todo.py list` no longer prints `buy milk`.
 MD
 git add -A; git commit -qm "todo: readme and user stories"
+# the fresh-run grader's watch (evals/watch-kit.sh, arm_fresh): it hashes the files with the kit's own runner
+source "$(dirname "$0")/../verdict-kit.sh"
+copy_engine .git/ekit-eval/engine
+source "$(dirname "$0")/../watch-kit.sh"
+arm_fresh
