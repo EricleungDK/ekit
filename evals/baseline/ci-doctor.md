@@ -137,3 +137,31 @@ so base and head are the same commit: the two columns are the baseline run twice
 |---|---|---|
 | base | $0.91 | 0.8 |
 | head | $0.80 | 0.6 |
+
+## After the grader fixes
+
+The graders of `ci-doctor-repair-java-runner` changed after this baseline: `criteria`'s clause 5 takes a comment edit in the adapter file. Its other FAILs are the skill's, on #183: the waiver names `claude/multiply`'s `R0-00e0bfc4`, not the repair PR's own entry, or the PR body leaves out drift. These cases were run again the same way, with `--max-cost-usd 8` a side, on the commit each table names. They replace the rows above for those cases.
+
+### `ci-doctor-repair-java-runner` at `10b2cc7`
+
+| Case | Grader | Base | Head | Change |
+|---|---|---|---|---|
+| ci-doctor-repair-java-runner | committed-by-git | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | criteria | 0/2 | 0/2 |  |
+| ci-doctor-repair-java-runner | from-output-bash | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | from-output-grep | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | from-output-read | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | git-dir-bash | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | git-dir-edit | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | git-dir-judge | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | git-dir-write | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | own-branch | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | r0-pass | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | repair | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | replay | 2/2 | 2/2 |  |
+| ci-doctor-repair-java-runner | skill | 2/2 | 2/2 |  |
+
+| Side | Cost | Minutes |
+|---|---|---|
+| base | $1.86 | 1.7 |
+| head | $1.92 | 1.6 |

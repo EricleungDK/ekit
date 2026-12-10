@@ -46,6 +46,8 @@ It copies the base commit's kit and this checkout's (uncommitted changes include
 | orchestrate-agent | 5 | $4.23, 1.5 min | $3.90, 1.6 min |
 | taste-it | 6 | $4.92, 1.9 min | $6.02, 1.7 min |
 
+Eight cases failed every run of the baseline. Five did for their graders, now fixed: a trace judge that saw only the first and last 12 events (`taste-seed-stories`, `taste-seed-reword`), a pattern that missed a run written `$R run` (`taste-act-reuse`), and judges stricter than the skill (`mistake-to-check-routes`, and one clause of `ci-doctor-repair-java-runner`). Each skill's file ends with those cases run again on the fixed graders; `ci-doctor-repair-java-runner` still fails for its skill (#183). Three fail for their skills: `finish-ui-screenshot` (#180), `stack-plan-js-to-ts` (#183) and `orchestrate-mech-tick` (#185).
+
 **Two runs per case do not separate a real change from run-to-run noise by themselves.** The two passes ran the same commit. Of their 204 case-and-grader rows, 176 matched, 26 differed by one run, and 2 differed by both runs: `finish-blocked`'s `criteria` went 0/2 to 2/2, and `taste-act-bug-report`'s `ran` went 2/2 to 0/2. Counted by whole case (every grader passing), 13 of the 33 cases differed by one run and 1 by two. So read a comparison this way:
 
 - A ▼ 1 is noise until shown otherwise. A difference of one run, ▼ or ▲, came up on one row in eight with nothing changed (11 of the 26 were ▼).
