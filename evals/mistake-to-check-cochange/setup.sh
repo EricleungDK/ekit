@@ -40,6 +40,8 @@ repo = os.path.dirname(os.path.dirname(here))
 sys.path.insert(0, os.path.join(here, "engine", "scripts"))
 from mech_review import cochange  # noqa: E402  the kit's engine, copied by the scaffold
 
+os.environ["EKIT_EVAL_VERDICT_RUNNING"] = "1"  # its git goes straight to the real git, the scaffold's own run included
+
 
 def git(*args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True).stdout.strip()

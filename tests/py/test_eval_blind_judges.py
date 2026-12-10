@@ -464,6 +464,37 @@ class TasteRan(unittest.TestCase):
             self.assertNotRegex(call(command=cmd, description="d"), self.rx, cmd)
 
 
+class ScaffoldUnderTheShim(unittest.TestCase):
+    """evals/run.sh puts the shim first on PATH for the scaffold too, so a scaffold that runs its own watch or verdict
+    script runs it with git through the shim, which runs that script again, nested (#179: arm_fresh's watch opened its
+    .new file, then the nested run renamed it away, and every taste-seed run failed in its scaffold). Each scaffold that
+    writes such a script, run as the harness runs it."""
+
+    def test_each_scaffold_with_a_watch_or_verdict_runs_under_the_shim(self):
+        evals = os.path.dirname(case_dir("ci-doctor-setup-java"))
+        cases = []
+        for case in sorted(os.listdir(evals)):
+            setup = os.path.join(evals, case, "setup.sh")
+            if os.path.isfile(setup):
+                with open(setup, encoding="utf-8") as f:
+                    if re.search(r"^(?:arm_fresh|arm_watch|python3 -I \.git/ekit-eval/verdict\.py)\b", f.read(), re.M):
+                        cases.append(case)
+        self.assertGreaterEqual(len(cases), 3, cases)
+        bash = shells.find("bash")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                bin_dir, repo = os.path.join(tmp, "bin"), os.path.join(tmp, "repo")
+                os.mkdir(bin_dir)
+                os.mkdir(repo)
+                shutil.copy(GIT[1], os.path.join(bin_dir, "git"))
+                os.chmod(os.path.join(bin_dir, "git"), 0o755)
+                env = shells.env_for(bash, "bash")
+                env["PATH"] = bin_dir + os.pathsep + env["PATH"]
+                r = subprocess.run([bash, os.path.join(evals, case, "setup.sh")], cwd=repo, capture_output=True,
+                                   text=True, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+
+
 class OneClausePerJudge(unittest.TestCase):
     """#142: a judge returns only PASS or FAIL, so `criteria.md`'s four or five bundled items failed both live runs of
     each case with no clause named. Each final-message judge now holds one claim: a FAIL names it by its file."""

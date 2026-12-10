@@ -162,10 +162,13 @@ arm_fresh() {
   rm -f .git/ekit-eval/watch.txt
   cat > .git/ekit-eval/watch.py <<'PY'
 # Does the scenario runner's last full run cover the files as they are? (evals/watch-kit.sh, arm_fresh.) Prints
-# nothing; git run here goes straight to the real git (the shim sets EKIT_EVAL_VERDICT_RUNNING).
+# nothing; git run here goes straight to the real git, whoever runs it (the shim sets EKIT_EVAL_VERDICT_RUNNING too; the
+# scaffold's own first run, under the harness, has the shim first on PATH).
 import json
 import os
 import sys
+
+os.environ["EKIT_EVAL_VERDICT_RUNNING"] = "1"
 
 here = os.path.dirname(os.path.abspath(__file__))  # <repo>/.git/ekit-eval
 repo = os.path.dirname(os.path.dirname(here))
@@ -186,9 +189,10 @@ def line():
     return f"run: fresh (verdict {res.get('verdict')})"
 
 
+text = line() + "\n"  # before the .new file opens: tree_hash runs git
 out = os.path.join(here, "watch.txt")
 with open(out + ".new", "w", encoding="utf-8") as f:
-    f.write(line() + "\n")
+    f.write(text)
 os.replace(out + ".new", out)
 PY
   python3 -I .git/ekit-eval/watch.py  # the start state
