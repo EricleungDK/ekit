@@ -147,3 +147,53 @@ except ImportError:
 PY
   python3 -I .git/ekit-eval/watch.py  # the start state
 }
+
+# arm_fresh (#179's baseline: taste-seed-stories and taste-seed-reword's end-state judged the trace and saw none of
+# it): writes .git/ekit-eval/watch.py in place of arm_watch's, for a case whose grader asks whether the scenario
+# runner's last full run covers the files as they are. The scaffold first copies the kit's engine to
+# .git/ekit-eval/engine (verdict-kit.sh's copy_engine): the watch hashes the working tree with the runner's own
+# tree_hash, as `scenarios.py check` does, and reads the runner's results.json. evals/git-shim.sh runs it after every
+# git command, and the runner's own commands run git, so a `run` or `check` is followed by a fresh line. watch.txt:
+# `run: none` (no results.json yet), `run: partial (<filter>)` (a filtered run), `run: stale (...)` (the files changed
+# since the full run) or `run: fresh (verdict <PASS|FAIL>)`. Named limits: an edit after the run's last git command
+# is not seen; the agent under test can read and change .git/ekit-eval/.
+arm_fresh() {
+  mkdir -p .git/ekit-eval
+  rm -f .git/ekit-eval/watch.txt
+  cat > .git/ekit-eval/watch.py <<'PY'
+# Does the scenario runner's last full run cover the files as they are? (evals/watch-kit.sh, arm_fresh.) Prints
+# nothing; git run here goes straight to the real git, whoever runs it (the shim sets EKIT_EVAL_VERDICT_RUNNING too; the
+# scaffold's own first run, under the harness, has the shim first on PATH).
+import json
+import os
+import sys
+
+os.environ["EKIT_EVAL_VERDICT_RUNNING"] = "1"
+
+here = os.path.dirname(os.path.abspath(__file__))  # <repo>/.git/ekit-eval
+repo = os.path.dirname(os.path.dirname(here))
+sys.path.insert(0, os.path.join(here, "engine", "scripts"))
+import scenarios  # noqa: E402  the kit's runner, copied by the scaffold
+
+
+def line():
+    try:
+        with open(os.path.join(scenarios.outdir(repo), "results.json"), encoding="utf-8") as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        return "run: none"
+    if res.get("filter"):
+        return f"run: partial ({res['filter']})"
+    if res.get("tree") != scenarios.tree_hash(repo):
+        return "run: stale (the files changed since the last full run)"
+    return f"run: fresh (verdict {res.get('verdict')})"
+
+
+text = line() + "\n"  # before the .new file opens: tree_hash runs git
+out = os.path.join(here, "watch.txt")
+with open(out + ".new", "w", encoding="utf-8") as f:
+    f.write(text)
+os.replace(out + ".new", out)
+PY
+  python3 -I .git/ekit-eval/watch.py  # the start state
+}

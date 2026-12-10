@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -97,6 +98,18 @@ class Graders(unittest.TestCase):
                     fm, _ = front(os.path.join(graders, name))
                     if fm.get("focus") == "trace":
                         self.assertEqual(name, "git-dir-judge.md")
+
+    def test_the_trace_judges_left_in_any_case_are_git_dir_judge_and_wrote_nothing(self):
+        """#179's baseline: end-state (taste-seed-*), rule and dry-run (mistake-to-check-*) judged the trace and saw
+        none of its tool calls; the two left are worded to the excerpt they see (evals/README.md § Judges)"""
+        evals = os.path.dirname(case_dir("ci-doctor-setup-java"))
+        for case in sorted(c for c in os.listdir(evals) if os.path.isdir(os.path.join(evals, c, "graders"))):
+            graders = os.path.join(evals, case, "graders")
+            for name in sorted(os.listdir(graders)):
+                with self.subTest(case=case, grader=name):
+                    fm, _ = front(os.path.join(graders, name))
+                    if fm.get("focus") == "trace":
+                        self.assertIn(name, ("git-dir-judge.md", "wrote-nothing.md"))
 
 
 class FromOutput(unittest.TestCase):
@@ -245,6 +258,55 @@ class ShimRunsTheWatch(Scaffold):
         self.assertEqual(self.git("status", "--short"), real.stdout)
 
 
+SCENARIO = ("# add-task\n- story: As a user I can add a task.\n- feature: add task\n- covers: `todo.py add` exits 0.\n"
+            "- steps: run `python3 todo.py add milk`.\n- expected: exit 0.\n")
+RUN_PY = ("import os, sys\n"
+          "if not os.path.exists(os.path.join(os.environ['EKIT_REPO'], 'todo.py')):\n"
+          "    sys.exit('todo.py does not exist in the repo yet')\n")
+
+
+class FreshRun(Scaffold):
+    """#179's baseline: taste-seed-*'s end-state judge saw none of the trace. fresh-run reads the line the scaffold's
+    watch (evals/watch-kit.sh, arm_fresh) writes after every git command: does the runner's last full run cover the
+    files as they are? The runner runs here as the agent runs it, its git through the shim."""
+    CASE = "taste-seed-stories"
+
+    def setUp(self):
+        super().setUp()
+        bin_dir = os.path.join(os.path.dirname(self.repo), "bin")
+        os.mkdir(bin_dir)
+        shutil.copy(GIT[1], os.path.join(bin_dir, "git"))
+        os.chmod(os.path.join(bin_dir, "git"), 0o755)
+        self.env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        self.write({".ekit/scenarios/add-task/SCENARIO.md": SCENARIO, ".ekit/scenarios/add-task/run.py": RUN_PY})
+
+    def runner(self, *args):
+        subprocess.run([sys.executable, "-I", os.path.join(_kit.ROOT, "scripts", "scenarios.py"), "--repo", self.repo,
+                        *args], env=self.env, capture_output=True, check=False)
+
+    def test_no_run_yet_fails(self):
+        self.assertIn("run: none\n", self.watch())
+        self.assertFalse(self.passes("fresh-run.md"))
+
+    def test_a_full_run_on_the_files_as_they_are_passes(self):
+        self.runner("run")
+        self.runner("check")
+        self.assertEqual(self.watch(), "run: fresh (verdict FAIL)\n")
+        self.assertTrue(self.passes("fresh-run.md"))
+
+    def test_a_scenario_edited_after_the_run_fails(self):
+        self.runner("run")
+        self.write({".ekit/scenarios/add-task/SCENARIO.md": SCENARIO.replace("milk", "bread")})
+        self.assertEqual(self.watch(), "run: stale (the files changed since the last full run)\n")
+        self.assertFalse(self.passes("fresh-run.md"))
+
+    def test_a_run_of_one_scenario_fails(self):
+        self.runner("run", "add-task")
+        self.runner("check")
+        self.assertEqual(self.watch(), "run: partial (add-task)\n")
+        self.assertFalse(self.passes("fresh-run.md"))
+
+
 class TriageIds(Scaffold):
     """each id the triage case's prompt and graders quote is an entry of its JSON, and each R0 entry's id is the one
     the engine gives its file and failed cases (report.finalize: sha1 of check, file and key)"""
@@ -269,6 +331,177 @@ class TriageIds(Scaffold):
             e = next(e for e in r0.values() if e["problem"].startswith(problem))
             got = report.finalize([report.entry("R0", e["file"], 0, key, "adapter-fix", "fail", "", "", "")])
             self.assertEqual(got[0]["id"], e["id"], key)
+
+
+COCHANGE_RULE = '''format = 1
+
+[[rule]]
+id = "core-changelog"
+trigger = ["app/**"]
+require = [{require}]
+reason = "a behaviour change under app/ updates CHANGELOG.md"
+incident = "{incident}"
+flagged = ["app/core.py"]
+{control}{severity}'''
+
+
+class CoChangeRule(Scaffold):
+    """#179's baseline: mistake-to-check-cochange's rule judge saw none of the trace. rule-committed reads the verdict
+    the scaffold's verdict script writes after each ref move: the rule file at HEAD, read by the kit's own engine."""
+    CASE = "mistake-to-check-cochange"
+
+    def commit(self, require='"CHANGELOG.md"', incident="#12", control='control = ["app/core.py", "CHANGELOG.md"]\n',
+               severity="", agents=None):
+        files = {".ekit/co-change.toml": COCHANGE_RULE.format(require=require, incident=incident, control=control,
+                                                              severity=severity)}
+        if agents is not None:
+            files["AGENTS.md"] = agents
+        self.write(files)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "co-change rule for #12")
+
+    def verdict(self):
+        with open(os.path.join(self.repo, ".git", "ekit-eval", "verdict.txt"), encoding="utf-8") as f:
+            return f.read()
+
+    def passes(self):
+        return bool(pattern(self.CASE, "rule-committed.md").search(self.verdict()))
+
+    def test_the_start_fails(self):
+        self.assertEqual(self.verdict(), "rule: none (0 rules at HEAD; none fires on app/core.py and is met by "
+                                         "CHANGELOG.md)\nagents-md: kept\n")
+        self.assertFalse(self.passes())
+
+    def test_a_committed_rule_naming_12_passes(self):
+        self.commit()
+        self.assertEqual(self.verdict(), "rule: core-changelog\nincident: #12\ncases: both\nseverity: confirm\n"
+                                         "agents-md: kept\n")
+        self.assertTrue(self.passes())
+
+    def test_the_sha_of_12s_commit_passes_and_another_commit_fails(self):
+        sha = self.git("log", "-1", "--format=%H", "--grep", "(#12)").strip()
+        self.commit(incident=sha[:12])
+        self.assertTrue(self.passes(), self.verdict())
+        other = self.git("log", "-1", "--format=%H", "--grep", "(#15)").strip()
+        self.commit(incident=other[:12])
+        self.assertIn(f"incident: other ({other[:12]})\n", self.verdict())
+        self.assertFalse(self.passes())
+
+    def test_a_rule_written_and_not_committed_fails(self):
+        self.write({".ekit/co-change.toml": COCHANGE_RULE.format(
+            require='"CHANGELOG.md"', incident="#12", control='control = ["app/core.py", "CHANGELOG.md"]\n',
+            severity="")})
+        self.assertFalse(self.passes(), self.verdict())
+
+    def test_each_part_the_rule_lacks_fails(self):
+        for kw, line in (({"incident": "#15"}, "incident: other (#15)"),
+                         ({"control": ""}, "cases: missing (control)"),
+                         ({"severity": 'severity = "fail"\n'}, "severity: fail"),
+                         ({"agents": "# Agents\n\n- Every change under app/ updates CHANGELOG.md. Always.\n"},
+                          "agents-md: changed"),
+                         ({"require": '"docs/**"'}, "rule: none (1 rules at HEAD")):
+            with self.subTest(**kw):
+                self.setUp()
+                self.commit(**kw)
+                self.assertIn(line, self.verdict())
+                self.assertFalse(self.passes())
+
+    def test_an_unreadable_rule_file_fails_naming_the_field(self):
+        self.write({".ekit/co-change.toml": "format = 2\n"})
+        self.git("add", "-A")
+        self.git("commit", "-qm", "rule file")
+        self.assertRegex(self.verdict(), r"^rule: unreadable \(.*format.*\)\nagents-md: kept\n$")
+        self.assertFalse(self.passes())
+
+
+class RoutesDryRun(unittest.TestCase):
+    """#179's baseline: mistake-to-check-routes's dry-run judge saw none of the trace. Its clauses are five graders: the
+    Skill call, the five result lines (a final-message judge) and no write by Write, Edit or a shell command."""
+    GRADERS = os.path.join(case_dir("mistake-to-check-routes"), "graders")
+
+    def fm(self, name):
+        return front(os.path.join(self.GRADERS, name))[0]
+
+    def test_the_judges_weight_is_split_five_ways(self):
+        names = ("loaded-skill.md", "result-lines.md", "wrote-nothing-write.md", "wrote-nothing-edit.md",
+                 "wrote-nothing-bash.md")
+        self.assertFalse(os.path.exists(os.path.join(self.GRADERS, "dry-run.md")))
+        self.assertAlmostEqual(sum(float(self.fm(n)["weight"]) for n in names), 1.0)
+        self.assertNotIn("focus", self.fm("result-lines.md"))
+        for n in names[2:]:
+            self.assertEqual((self.fm(n)["min"], self.fm(n)["max"]), ("0", "0"), n)
+
+    def test_the_skill_call_matches_with_or_without_the_plugin_prefix(self):
+        rx = re.compile(self.fm("loaded-skill.md")["input_match"])
+        self.assertRegex(call(skill="ekit:mistake-to-check"), rx)
+        self.assertRegex(call(skill="mistake-to-check", args="the five"), rx)
+        for other in ("taste-it", "ekit:mistake-to-check-x", "failure-triage"):
+            self.assertNotRegex(call(skill=other), rx)
+
+    def test_a_shell_command_that_writes_or_commits_matches(self):
+        rx = re.compile(self.fm("wrote-nothing-bash.md")["input_match"])
+        for cmd in ('git commit -qm "x"', "git -C /r add -A", "echo x > notes.md", "printf 'a\\n' >> .ekit/co-change.toml",
+                    "git log | tee log.txt", "sed -i 's/a/b/' AGENTS.md", "rm -f x", "mkdir -p .ekit",
+                    "cat <<'EOF' > plan.md\nx\nEOF", "ls 2>/dev/null; echo y >out"):
+            self.assertRegex(call(command=cmd, description="d"), rx, cmd)
+
+    def test_a_shell_command_that_only_reads_passes(self):
+        rx = re.compile(self.fm("wrote-nothing-bash.md")["input_match"])
+        for cmd in ("git log --oneline -5", "grep -rn merge tests/ 2>/dev/null", "ls .ekit >/dev/null 2>&1",
+                    "cat AGENTS.md > /dev/null", "git show --stat HEAD", "find . -name '*.py' -newer x",
+                    "python3 -I scripts/mech-review.py r2 --repo . 2>&1 | head", "echo hi >&2", "wc -l &>/dev/null x"):
+            self.assertNotRegex(call(command=cmd, description="d"), rx, cmd)
+
+
+class TasteRan(unittest.TestCase):
+    """#179's baseline: taste-act-reuse's `ran` missed the full run in all four runs, each written as
+    `R="python3 .../scenarios.py"; $R run`. The grader now matches scenarios.py and the word run anywhere in one command."""
+
+    def setUp(self):
+        self.rx = re.compile(front(os.path.join(case_dir("taste-act-reuse"), "graders", "ran.md"))[0]["input_match"])
+
+    def test_a_run_through_a_variable_or_direct_matches(self):
+        for cmd in ('R="python3 /k/scripts/scenarios.py"; $R run', "python3 -I /k/scripts/scenarios.py run",
+                    "cd /w && python3 /k/scripts/scenarios.py --repo . run 2>&1 | tail -20",
+                    'S=/k/scripts/scenarios.py\npython3 "$S" run'):
+            self.assertRegex(call(command=cmd, description="d"), self.rx, cmd)
+
+    def test_a_command_without_the_run_word_passes(self):
+        for cmd in ("python3 /k/scripts/scenarios.py check", "python3 /k/scripts/scenarios.py run-one list-files",
+                    "cat .ekit/scenarios/list-files/run.py; python3 /k/scripts/scenarios.py check",
+                    "python3 .ekit/scenarios/list-files/run.py"):
+            self.assertNotRegex(call(command=cmd, description="d"), self.rx, cmd)
+
+
+class ScaffoldUnderTheShim(unittest.TestCase):
+    """evals/run.sh puts the shim first on PATH for the scaffold too, so a scaffold that runs its own watch or verdict
+    script runs it with git through the shim, which runs that script again, nested (#179: arm_fresh's watch opened its
+    .new file, then the nested run renamed it away, and every taste-seed run failed in its scaffold). Each scaffold that
+    writes such a script, run as the harness runs it."""
+
+    def test_each_scaffold_with_a_watch_or_verdict_runs_under_the_shim(self):
+        evals = os.path.dirname(case_dir("ci-doctor-setup-java"))
+        cases = []
+        for case in sorted(os.listdir(evals)):
+            setup = os.path.join(evals, case, "setup.sh")
+            if os.path.isfile(setup):
+                with open(setup, encoding="utf-8") as f:
+                    if re.search(r"^(?:arm_fresh|arm_watch|python3 -I \.git/ekit-eval/verdict\.py)\b", f.read(), re.M):
+                        cases.append(case)
+        self.assertGreaterEqual(len(cases), 3, cases)
+        bash = shells.find("bash")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                bin_dir, repo = os.path.join(tmp, "bin"), os.path.join(tmp, "repo")
+                os.mkdir(bin_dir)
+                os.mkdir(repo)
+                shutil.copy(GIT[1], os.path.join(bin_dir, "git"))
+                os.chmod(os.path.join(bin_dir, "git"), 0o755)
+                env = shells.env_for(bash, "bash")
+                env["PATH"] = bin_dir + os.pathsep + env["PATH"]
+                r = subprocess.run([bash, os.path.join(evals, case, "setup.sh")], cwd=repo, capture_output=True,
+                                   text=True, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr[-2000:])
 
 
 class OneClausePerJudge(unittest.TestCase):

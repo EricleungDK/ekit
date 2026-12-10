@@ -1,6 +1,9 @@
 ---
 type: tool_used
 tool: Bash
-input_match: 'scenarios\.py[^"]*\brun\b'
+# a call whose command names scenarios.py and the word run, anywhere in it: `R="python3 .../scenarios.py"; $R run`
+# counts (#179's baseline: the old `scenarios\.py[^"]*\brun\b` missed it in all four runs, each of which ran the full
+# run). A path such as .ekit/scenarios/<id>/run.py is no `run` word (tests/py/test_eval_blind_judges.py)
+input_match: '(?:^|"command":\s*")(?=(?:(?!",")[^\n])*scenarios\.py)(?=(?:(?!",")[^\n])*(?:\\[nt]|[^\w\\-])run(?![\w.-]))'
 arm: both
 ---
