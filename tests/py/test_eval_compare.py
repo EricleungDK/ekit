@@ -51,14 +51,16 @@ def write_dir(base, head, meta=None):
 class Table(unittest.TestCase):
     def test_counts_passes_per_case_and_grader_and_marks_a_drop(self):
         base = aggregate({
-            "finish-blocked": [run("r1", [("criteria", True)], 0.5, 0.25), run("r2", [("criteria", True)], 0.25, 0)],
+            "finish-blocked": [run("r1", [("criteria", True)], 0.5, 0.25), run("r2", [("criteria", True)], 0.25, 0),
+                               run("r3", [("criteria", False)], 0, 0)],
             "finish-ui": [run("r1", [("report", True), ("shot", False)], 1, 0),
-                          run("r2", [("report", True), ("shot", True)], 1, 0)],
+                          run("r2", [("report", True), ("shot", False)], 1, 0)],
         }, 150)
         head = aggregate({
-            "finish-blocked": [run("r1", [("criteria", False)], 0.5, 0), run("r2", [("criteria", True)], 0.5, 0)],
+            "finish-blocked": [run("r1", [("criteria", False)], 0.5, 0), run("r2", [("criteria", True)], 0.5, 0),
+                               run("r3", [("criteria", False)], 0, 0)],
             "finish-ui": [run("r1", [("report", True), ("shot", True)], 1, 0),
-                          run("r2", [("report", True), ("shot", True)], 1, 0.5)],
+                          run("r2", [("report", True), ("shot", False)], 1, 0.5)],
         }, 90)
         out = write_dir(base, head)
         r = _kit.run_cli(["--table", out], load().main)
@@ -68,9 +70,9 @@ class Table(unittest.TestCase):
             "\n"
             "| Case | Grader | Base | Head | Change |\n"
             "|---|---|---|---|---|\n"
-            "| finish-blocked | criteria | 2/2 | 1/2 | ▼ 1 |\n"
+            "| finish-blocked | criteria | 2/3 | 1/3 | ▼ 1 |\n"
             "| finish-ui | report | 2/2 | 2/2 |  |\n"
-            "| finish-ui | shot | 1/2 | 2/2 | ▲ 1 |\n"
+            "| finish-ui | shot | 0/2 | 1/2 | ▲ 1 |\n"
             "\n"
             "| Side | Cost | Minutes |\n"
             "|---|---|---|\n"
@@ -80,8 +82,11 @@ class Table(unittest.TestCase):
     def test_an_errored_run_counts_as_a_run_that_did_not_pass_and_a_missing_case_shows_a_dash(self):
         errored = dict(run("r2", []), error="timeout after 300s")  # the harness wrote no grader result for it
         base = aggregate({"finish-a": [run("r1", [("criteria", True)]), run("r2", [("criteria", True)])],
-                          "finish-b": [run("r1", [("criteria", True)])]}, 60)
-        head = aggregate({"finish-a": [run("r1", [("criteria", True)]), errored]}, 60, partial=True)
+                          "finish-b": [run("r1", [("criteria", True)])],
+                          "finish-c": [run("r1", [("criteria", True)]), run("r2", [("criteria", True)])]}, 60)
+        head = aggregate({"finish-a": [run("r1", [("criteria", True)]), errored],
+                          "finish-c": [errored, errored]}, 60, partial=True)
+        head["cases"][1]["graders"] = [{"name": "criteria"}]  # the case declares it though no run reports it
         out = write_dir(base, head, {"base": "1111111aaaa", "head": "2222222bbbb", "head_dirty": True,
                                      "case": "finish-*"})
         r = _kit.run_cli(["--table", out], load().main)
@@ -93,16 +98,22 @@ class Table(unittest.TestCase):
             "|---|---|---|---|---|\n"
             "| finish-a | criteria | 2/2 | 1/2 (1 error) | ▼ 1 |\n"
             "| finish-b | criteria | 1/1 | — |  |\n"
+            "| finish-c | criteria | 2/2 | 0/2 (2 errors) | ▼ 2 |\n"
             "\n"
             "| Side | Cost | Minutes |\n"
             "|---|---|---|\n"
-            "| base | $1.80 | 1.0 |\n"
-            "| head | $1.20 | 1.0 (partial run) |\n"))
+            "| base | $3.00 | 1.0 |\n"
+            "| head | $2.40 | 1.0 (partial run) |\n"))
 
     def test_a_dir_with_no_comparison_is_a_usage_error(self):
         r = _kit.run_cli(["--table", tempfile.mkdtemp()], load().main)
         self.assertEqual((r.returncode, r.stdout), (2, ""))
         self.assertIn("holds no comparison", r.stderr)
+
+    def test_a_base_with_no_case_glob_is_a_usage_error(self):
+        r = _kit.run_cli(["--base", "main", "--repo", tempfile.mkdtemp()], load().main)
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("--base and --case are required", r.stderr)
 
 
 FAKE_RUN = r'''#!/bin/bash
@@ -193,6 +204,15 @@ class FullRun(unittest.TestCase):
         self.assertIn("with uncommitted changes.", r.stdout)
         with open(os.path.join(self.out, "table.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), r.stdout)
+
+    def test_a_base_from_before_evals_existed_runs_the_head_cases_on_its_kit(self):
+        git(self.kit, "checkout", "-q", "-b", "old", "base")
+        git(self.kit, "rm", "-q", "-r", "evals")
+        git(self.kit, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "before evals")
+        git(self.kit, "checkout", "-q", "main")
+        r = self.compare("--base", "old")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.seen("base")["skill"], self.seen("base")["case"]), ("rule v1\n", "head case\n"))
 
     def test_a_base_that_is_no_commit_runs_nothing(self):
         r = self.compare("--base", "no-such-ref")

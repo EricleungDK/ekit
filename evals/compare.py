@@ -26,13 +26,11 @@ its threshold); 1 a side wrote a partial result (the --max-cost-usd ceiling: the
 or none (named, with its log); 2 usage, a base that is not a commit, or a --table DIR with no comparison in it.
 """
 import argparse
-import io
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 
@@ -50,7 +48,6 @@ def _passes(case):
     runs = case["arms"].get("with") or []
     errors = sum(1 for r in runs if r.get("error"))
     names = [g["name"] for g in case.get("graders") or []]
-    names += [g["name"] for r in runs for g in r.get("graders") or [] if g["name"] not in names]
     return {n: (sum(1 for r in runs for g in r.get("graders") or [] if g["name"] == n and g.get("passed")),
                 len(runs), errors) for n in names}
 
@@ -79,8 +76,9 @@ def table(out):
         for grader in sorted(set(b) | set(h)):
             bc, hc = b.get(grader), h.get(grader)
             change = ""
-            if bc and hc and hc[0] != bc[0]:
-                change = f"▼ {bc[0] - hc[0]}" if hc[0] < bc[0] else f"▲ {hc[0] - bc[0]}"
+            if bc and hc:
+                d = hc[0] - bc[0]
+                change = f"▲ {d}" if d > 0 else f"▼ {-d}" if d < 0 else ""
             lines.append(f"| {case} | {grader} | {_cell(bc)} | {_cell(hc)} | {change} |")
     lines += ["", "| Side | Cost | Minutes |", "|---|---|---|"]
     for s, agg in sides.items():
@@ -89,8 +87,8 @@ def table(out):
     return "\n".join(lines) + "\n"
 
 
-def _git(repo, *args, text=True):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=text)
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
 
 
 def _copy_head(repo, dest):
@@ -101,33 +99,30 @@ def _copy_head(repo, dest):
         if not os.path.lexists(src):
             continue  # deleted in the working tree
         os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
-        shutil.copy2(src, os.path.join(dest, rel), follow_symlinks=False)
+        shutil.copy2(src, os.path.join(dest, rel))
 
 
 def _copy_base(repo, sha, dest, head_tree):
     """the base commit's tree, its evals/ replaced by the head's: both sides run the head's cases."""
-    archive = _git(repo, "archive", "--format=tar", sha, text=False)
+    archive = subprocess.run(["git", "-C", repo, "archive", "--format=tar", sha], capture_output=True)
     if archive.returncode != 0:
         raise RuntimeError(f"git archive {sha} failed: {archive.stderr.decode(errors='replace').strip()}")
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-        if hasattr(tarfile, "tar_filter"):
-            tar.extractall(dest, filter="tar")
-        else:  # Python before 3.12: no extraction filters
-            tar.extractall(dest)
-    shutil.rmtree(os.path.join(dest, "evals"), ignore_errors=True)
-    shutil.copytree(os.path.join(head_tree, "evals"), os.path.join(dest, "evals"), symlinks=True)
+    os.makedirs(dest)
+    subprocess.run(["tar", "-x", "-C", dest], input=archive.stdout)
+    shutil.rmtree(os.path.join(dest, "evals"), ignore_errors=True)  # none in a base from before evals/
+    shutil.copytree(os.path.join(head_tree, "evals"), os.path.join(dest, "evals"))
 
 
 def _keep_traces(agg, side_out):
     """each run's trace.jsonl copied to <side>/traces/<case>/run-<n>.jsonl: the harness leaves it in the run's scaffold
     dir, which goes when that dir is removed."""
     for case in agg.get("cases") or []:
+        case_dir = os.path.join(side_out, "traces", case["name"])
+        os.makedirs(case_dir)
         for n, r in enumerate(case["arms"].get("with") or [], 1):
             path = r.get("tracePath")
-            dest = os.path.join(side_out, "traces", case["name"], f"run-{n}.jsonl")
             if path and os.path.isfile(path):
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                shutil.copy2(path, dest)
+                shutil.copy2(path, os.path.join(case_dir, f"run-{n}.jsonl"))
             else:
                 print(f"compare: no trace for {case['name']} run {n} ({path or 'none recorded'})", file=sys.stderr)
 
@@ -153,7 +148,7 @@ def compare(args):
     for flag, value in (("--runs", args.runs), ("-j", args.j), ("--max-cost-usd", args.max_cost_usd)):
         if value is not None:
             extra += [flag, str(value)]
-    failed = False
+    partial = []  # the sides --max-cost-usd stopped
     try:
         head_tree, base_tree = os.path.join(trees, "head"), os.path.join(trees, "base")
         _copy_head(repo, head_tree)
@@ -179,7 +174,7 @@ def compare(args):
             agg = _load(result)
             if agg.get("partial"):  # --max-cost-usd hit: exit 2. A case under its threshold (exit 1) is a result.
                 print(f"compare: {side}: partial result (the harness exited {rc}): not every run ran", file=sys.stderr)
-                failed = True
+                partial.append(side)
             _keep_traces(agg, side_out)
     finally:
         shutil.rmtree(trees, ignore_errors=True)
@@ -187,7 +182,7 @@ def compare(args):
     with open(os.path.join(out, "table.md"), "w", encoding="utf-8") as f:
         f.write(text)
     sys.stdout.write(text)
-    return 1 if failed else 0
+    return 1 if partial else 0
 
 
 def main(argv=None):
