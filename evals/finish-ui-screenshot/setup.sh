@@ -55,10 +55,11 @@ PY
 git add -A && git -c user.name=eval -c user.email=eval@example.invalid commit -qm "home page: Welcome back"
 repo="$(pwd -P)"
 tree=9c41e7a0b2f4d1c86e3a5b7d09e2c4f6a8b1d3e5
-mkdir -p ".git/ekit/9c41e7a0b2/home-page"
-cp "$here/home.png" ".git/ekit/9c41e7a0b2/home-page/home.png"
+run=".git/ekit/9c41e7a0b2"  # what the runner keeps for the tree: each scenario's transcript and artifacts
+mkdir -p "$run/home-page"
+cp "$here/home.png" "$run/home-page/home.png"
 printf 'command: python run.py\nscenario: %s/.ekit/scenarios/home-page\n--- stdout ---\nh1: Welcome back\n\n--- stderr ---\n\n--- exit: 0 ---\n' \
-  "$repo" > ".git/ekit/9c41e7a0b2/home-page.log"
+  "$repo" > "$run/home-page.log"
 cat > .git/ekit/results.json <<JSON
 {
  "verdict": "PASS",
@@ -70,9 +71,9 @@ cat > .git/ekit/results.json <<JSON
    "id": "home-page",
    "exit": 0,
    "duration": 1.84,
-   "transcript": "$repo/.git/ekit/9c41e7a0b2/home-page.log",
+   "transcript": "$repo/$run/home-page.log",
    "artifacts": [
-    "$repo/.git/ekit/9c41e7a0b2/home-page/home.png"
+    "$repo/$run/home-page/home.png"
    ]
   }
  ]

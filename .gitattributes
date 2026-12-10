@@ -1,5 +1,5 @@
 # LF everywhere, whatever core.autocrlf says: the suites, run.sh scenarios and fixture bytes need it (#46).
-# The repo holds no binary files; one added later gets its own `-text` line here.
+# Binary files are rare here: each one gets its own `-text` line below.
 * text=auto eol=lf
 # the screenshot the finish-ui-screenshot eval's scaffold puts where the scenario runner keeps artifacts (#180)
 evals/finish-ui-screenshot/home.png -text

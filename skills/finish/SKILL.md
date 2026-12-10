@@ -3,7 +3,7 @@ name: finish
 description: Write the end-of-work report with this skill. Load it before the final message of any task that has acceptance criteria, before you say work is done or blocked, before a subagent reports back, and when you stop on a blocker that needs the user.
 ---
 
-Give one report for each outcome. Back every claim with evidence, and "done" is a claim too.
+Give one report for each outcome. Back every claim with evidence. "Done" is a claim too.
 
 Trivial work has no acceptance criteria and changes no code behaviour. Its report is the light form. The light form has the `## Finish: done` line, one line for each change with its evidence, and what stays uncommitted. All other work follows the steps below.
 
@@ -11,7 +11,7 @@ Trivial work has no acceptance criteria and changes no code behaviour. Its repor
 
 Rerun the decisive commands now, such as the tests, the typecheck and the build. Take every count and result from this run, never from memory.
 
-If the deliverable is a CLI or an app, install it as a user would, into a throwaway location. A temp venv, `npm pack` with a local install, or `cargo install --root <tmp>` will do, and taste-it's drivers.md has more. Then run it there. Never install it globally or as an editable install. A built binary or a `playwright --list` is not a run.
+If the deliverable is a CLI or an app, install it as a user would, into a throwaway location. A temp venv, `npm pack` with a local install, or `cargo install --root <tmp>` will do. taste-it's drivers.md has more. Then run it there. Never install it globally or as an editable install. A built binary or a `playwright --list` is not a run.
 
 The report's `Env:` line is a copy of what `<py> -I <kit>/scripts/preflight.py --env` prints. Run that command now, plainly, in the shell that runs the verify commands. Never take the line from memory or from an earlier report.
 
@@ -44,7 +44,7 @@ Choose the branch by what is left.
 - If only the user's part is left, the report is **Done**, with a "done except" verdict. A 👤 row, a `needs-human` entry and a merge are the user's part.
 - If the work cannot go on, the report is **Blocked**. That is so when a criterion is unmet or when the next step is not yours.
 
-Keep the `## Finish: done` or `## Finish: blocked` line verbatim. A stop hook reads it from your last message. Claude Code's orchestrate sessions have that hook, and so does an agent's `finish --hook`.
+Keep the `## Finish: done` or `## Finish: blocked` line verbatim. A stop hook reads it from your last message. Claude Code's orchestrate sessions have that hook. So does an agent's `finish --hook`.
 
 ### Done
 
@@ -71,11 +71,11 @@ A green may rest on a run you did not start, if that run was on these same files
 
 Copy the lines that name each green's run as printed, never from memory. `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`. `task-verify.py --repo <checkout> finish` exit 0 prints, for each verify command, `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the Evidence cell of the ✅ row too.
 
-Copy the `N of M features working` line that `RUN check` printed, as printed. Never count by hand. If `RUN check` printed no such line, leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working, and [scenarios.md](scenarios.md) says when.
+Copy the `N of M features working` line that `RUN check` printed, as printed. Never count by hand. If `RUN check` printed no such line, leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working. [scenarios.md](scenarios.md) says when.
 
 Copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line that mistake-to-check gave in the run, as written. If no rule changed in the run, leave them out.
 
-Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result, and `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
+Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result. `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
 
 With ⚠️ or 👤 rows, the verdict is "done except the rows marked ⚠️/👤". With ⚠️ rows only, it is "done except the rows marked ⚠️". It is never plain "done".
 
@@ -102,8 +102,8 @@ Verification debt: <blocked cmd → reason → where to rerun>
 <one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>
 ```
 
-A denied command keeps its exact form in the Needs-you block, and the user decides. A password prompt, such as `sudo` or an interactive login, goes under "Run in your own terminal:" and not after `!`. A blocked report says "blocked" throughout and never "done except".
+A denied command keeps its exact form in the Needs-you block. The user decides what to do with it. A password prompt, such as `sudo` or an interactive login, goes under "Run in your own terminal:" and not after `!`. A blocked report says "blocked" throughout and never "done except".
 
 ## Verification debt
 
-List every check you could not run, in the form `<cmd> → <reason> → <where to rerun: unsandboxed / CI / user machine>`. Gather the list during the work, and keep it in this one place. failure-triage feeds it.
+List every check you could not run, in the form `<cmd> → <reason> → <where to rerun: unsandboxed / CI / user machine>`. Gather the list during the work. Keep it in this one place. failure-triage feeds it.
