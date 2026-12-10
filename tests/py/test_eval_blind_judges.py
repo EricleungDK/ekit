@@ -90,6 +90,15 @@ class Graders(unittest.TestCase):
             weights += float(fm["weight"])
         self.assertEqual(weights, 1.0)  # the judge's weight, split
 
+    def test_a_trace_judge_left_in_a_case_is_the_git_dir_judge_alone(self):
+        for case in {c for c, _ in FOUR} | {"ci-doctor-repair-java-runner"}:
+            graders = os.path.join(case_dir(case), "graders")
+            for name in sorted(os.listdir(graders)):
+                with self.subTest(case=case, grader=name):
+                    fm, _ = front(os.path.join(graders, name))
+                    if fm.get("focus") == "trace":
+                        self.assertEqual(name, "git-dir-judge.md")
+
     def test_the_trace_judges_left_in_any_case_are_git_dir_judge_and_wrote_nothing(self):
         """#179's baseline: end-state (taste-seed-*), rule and dry-run (mistake-to-check-*) judged the trace and saw
         none of its tool calls; the two left are worded to the excerpt they see (evals/README.md § Judges)"""
