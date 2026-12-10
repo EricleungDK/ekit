@@ -214,6 +214,12 @@ class FullRun(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.seen("base")["skill"], self.seen("base")["case"]), ("rule v1\n", "head case\n"))
 
+    def test_a_file_deleted_in_the_working_tree_is_left_out_of_the_head_kit_and_the_rest_is_copied(self):
+        os.remove(os.path.join(self.kit, ".gitignore"))  # tracked, and listed before every other file
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.seen("head")["skill"], "rule v2\n")
+
     def test_a_base_that_is_no_commit_runs_nothing(self):
         r = self.compare("--base", "no-such-ref")
         self.assertEqual(r.returncode, 2)

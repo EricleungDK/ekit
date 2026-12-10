@@ -139,7 +139,7 @@ def compare(args):
     meta = {"base": base, "head": _git(repo, "rev-parse", "HEAD").stdout.strip(),
             "head_dirty": bool(_git(repo, "status", "--porcelain").stdout.strip()), "case": args.case}
     with open(os.path.join(out, "compare.json"), "w") as f:
-        json.dump(meta, f, indent=1)
+        json.dump(meta, f)
     cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     trees_root = os.path.join(cache, "ekit-eval", "trees")
     os.makedirs(trees_root, exist_ok=True)
@@ -177,7 +177,7 @@ def compare(args):
                 partial.append(side)
             _keep_traces(agg, side_out)
     finally:
-        shutil.rmtree(trees, ignore_errors=True)
+        shutil.rmtree(trees)
     text = table(out)
     with open(os.path.join(out, "table.md"), "w", encoding="utf-8") as f:
         f.write(text)
