@@ -1,38 +1,50 @@
 ---
 name: finish
-description: End-of-work report, done or blocked. Use before saying work is done, before a subagent reports back, and when stopping on a blocker that needs the user.
+description: Write the end-of-work report with this skill. Load it before the final message of any task that has acceptance criteria, before you say work is done or blocked, before a subagent reports back, and when you stop on a blocker that needs the user.
 ---
 
-One report per outcome, **evidence** per claim, "done" included. Trivial work (no acceptance criteria, no code behaviour changed): light form, the `## Finish: done` line, one line per change with its evidence, what stays uncommitted. Else the steps below.
+Give one report for each outcome. Back every claim with evidence. "Done" is a claim too.
+
+Trivial work has no acceptance criteria and changes no code behaviour. Its report is the light form. The light form has the `## Finish: done` line, one line for each change with its evidence, and what stays uncommitted. All other work follows the steps below.
 
 ## 1. Re-verify
 
-Rerun the decisive commands now (tests, typecheck, build); counts and results come from this run, never memory.
+Rerun the decisive commands now, such as the tests, the typecheck and the build. Take every count and result from this run, never from memory. When `RUN check` exits 0 with a `fresh PASS` line, a full run has already passed on these files. Do not rerun the scenarios then. That line is their fresh result.
 
-- CLI/app deliverable: install it as a user would, into a throwaway location (temp venv, `npm pack` + local install, `cargo install --root <tmp>`; taste-it's drivers.md), run it there. Never global or editable. A built binary or `playwright --list` = not run.
-- `Env:` line: copy what `<py> -I <kit>/scripts/preflight.py --env` prints, run now, plainly, in the verify commands' shell; never from memory or an earlier report. `<py>`: per the `[ekit] Python:` session line (`python3`, `py -3` or `python`: first that is 3.9+); none → `python3`, else `py -3`, else `python`. `<kit>`: the `scripts/` parent per the `[ekit] Scenario runner:` line, else `~/.ekit`. A row run in another shell names it (`task-verify.py run` prints it). A command you ran outside the sandbox says so in its own row.
-- Verify commands, in every agent: before a `## Finish: done` report run `<py> -I <kit>/scripts/task-verify.py --repo <checkout> finish`. Exit 0 prints the lines for `Backed by:`; exit 1 names what to run or fix, or says the report is `## Finish: blocked`. None declared for the branch → declare them first (`declare -- <command>`, then `run -- <command>`).
-- Mech-review envelope (PR comment or CLI) → follow [mech.md](mech.md).
-- Repo with `.ekit/scenarios/` → follow [scenarios.md](scenarios.md).
+If the deliverable is a CLI or an app, install it as a user would, into a throwaway location. A temp venv, `npm pack` with a local install, or `cargo install --root <tmp>` will do. taste-it's drivers.md has more. Then run it there. Never install it globally or as an editable install. A built binary or a `playwright --list` is not a run.
 
-Done when: every criterion has a fresh result or a reason it can't run here.
+The report's `Env:` line is a copy of what `<py> -I <kit>/scripts/preflight.py --env` prints. Run that command now, plainly, in the shell that runs the verify commands. Never take the line from memory or from an earlier report.
+
+- `<py>` is the Python that the `[ekit] Python:` session line names. That is `python3`, `py -3` or `python`, whichever comes first at version 3.9 or later. With no such line, use `python3`, else `py -3`, else `python`.
+- `<kit>` is the parent of the `scripts/` folder that the `[ekit] Scenario runner:` line names. With no such line, it is `~/.ekit`.
+
+A row whose command ran in another shell names that shell. `task-verify.py run` prints it. A command you ran outside the sandbox says so in its own row.
+
+Every agent runs the verify commands. Before a `## Finish: done` report, run `<py> -I <kit>/scripts/task-verify.py --repo <checkout> finish`. Exit 0 prints the lines for `Backed by:`. Exit 1 names what to run or fix, or it says the report is `## Finish: blocked`. If the branch has no verify commands declared, declare them first with `declare -- <command>` and then run them with `run -- <command>`.
+
+When a mech-review envelope is in view, as a PR comment or as CLI output, follow [mech.md](mech.md). When the repo has `.ekit/scenarios/`, follow [scenarios.md](scenarios.md).
+
+This step is done when every criterion has a fresh result or a reason why it cannot run here.
 
 ## 2. Close the loop
 
-- Issue in scope: comment the evidence; close it (`gh issue close <N> --comment ...`) if the work completes it, else update it.
-- Remove your merged or abandoned worktrees and branches.
-- Uncommitted files: commit if the flow commits, else list as intentionally uncommitted.
-- A fix round in this run for the agent's own mistake (green locally, red in CI; wrong commit; skipped step), not a task bug, new to mistake-to-check: hand it to the mistake-to-check skill before the report; its rule lines go in the report.
+When an issue is in scope, comment the evidence on it. Close it with `gh issue close <N> --comment ...` if the work completes it. Otherwise update it.
+
+Remove your worktrees and branches that are merged or abandoned.
+
+Commit the uncommitted files if the flow commits. Otherwise list them as intentionally uncommitted.
+
+A fix round in this run may have been for the agent's own mistake and not for a bug in the task. Green locally but red in CI, a wrong commit and a skipped step are such mistakes. If the mistake is new to mistake-to-check, hand it to the mistake-to-check skill before the report. Its rule lines go in the report.
 
 ## 3. Report
 
-Branch by what is left:
+Choose the branch by what is left.
 
-- Work you can still do (red command, agent-fixable mech entry, unused fix round) → do it first.
-- Only the user's part left (👤 row, `needs-human` entry, a merge) → **Done**, "done except" verdict.
-- Work can't go on: a criterion unmet, the next step not yours → **Blocked**.
+- If work you can still do is left, do it first. A red command, an agent-fixable mech entry and an unused fix round are such work.
+- If only the user's part is left, the report is **Done**, with a "done except" verdict. A 👤 row, a `needs-human` entry and a merge are the user's part.
+- If the work cannot go on, the report is **Blocked**. That is so when a criterion is unmet or when the next step is not yours.
 
-Keep the `## Finish: done` / `## Finish: blocked` line verbatim: a stop hook (Claude Code's orchestrate sessions, an agent's `finish --hook`) reads it from your last message.
+Keep the `## Finish: done` or `## Finish: blocked` line verbatim. A stop hook reads it from your last message. Claude Code's orchestrate sessions have that hook. So does an agent's `finish --hook`.
 
 ### Done
 
@@ -53,19 +65,28 @@ Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
 <one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>
 ```
 
-Scenario row evidence: `RUN run <id>` → `PASS <id>`, `<results.json / transcript path>`, `RUN check` exit 0, plus any `artifacts` paths (screenshots) from results.json.
+A scenario row's evidence is the `RUN run <id>` command with its `PASS <id>` line, the results.json or transcript path, and `RUN check` exit 0. List every `artifacts` path from results.json in that row, written out in full. A screenshot is one of them.
 
-Backed by: a green may rest on a run you did not start, on these same files: a full scenario run (yours or local CI's scenarios step), a verify command's pass, or a pass of a command declared to cover it (`task-verify.py covers`). Copy the lines naming each green's run as printed, never from memory: `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`; `task-verify.py --repo <checkout> finish` exit 0 prints per verify command `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the ✅ row's Evidence cell too.
+A green may rest on a run you did not start, if that run was on these same files. It can be a full scenario run, yours or the scenarios step of local CI. It can be a verify command's pass. It can be the pass of a command declared to cover it with `task-verify.py covers`.
 
-Features line: copy the line `RUN check` printed, as printed; never count by hand; none printed → leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working ([scenarios.md](scenarios.md) says when).
+Copy the lines that name each green's run as printed, never from memory. `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`. `task-verify.py --repo <checkout> finish` exit 0 prints, for each verify command, `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the Evidence cell of the ✅ row too.
 
-Rule lines: copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line mistake-to-check gave in the run, as written. No rule changed in the run → leave them out.
+Copy the `N of M features working` line that `RUN check` printed, as printed. Never count by hand. If `RUN check` printed no such line, leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working. [scenarios.md](scenarios.md) says when.
 
-Each 👤 row and unresolved `needs-human` mech entry gets a Needs-you block (Blocked's shape). 👤: Run/Expect = exact steps, expected result; Why = what the check protects. `needs-human`: `Decide:` for `Run:`; it means not done. With ⚠️/👤 rows the verdict is "done except the rows marked ⚠️/👤" (⚠️ only: "done except the rows marked ⚠️"), never plain "done".
+Copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line that mistake-to-check gave in the run, as written. If no rule changed in the run, leave them out.
+
+Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result. `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
+
+With ⚠️ or 👤 rows, the verdict is "done except the rows marked ⚠️/👤". With ⚠️ rows only, it is "done except the rows marked ⚠️". It is never plain "done".
 
 ### Blocked
 
-Same blocker 3×, a mech id at its 3rd fix round (failure-triage, mech.md rounds; an `adapter-fix` entry counts no fix round: ci-doctor's repair has its own budget), a denied command, a missing credential or quota → stop retrying; the goal is **blocked**, not complete.
+Stop retrying when one of these happens. The goal is then **blocked**, not complete.
+
+- The same blocker comes up 3 times.
+- A mech id reaches its 3rd fix round. failure-triage and the rounds in mech.md count the rounds. An `adapter-fix` entry counts no fix round, because ci-doctor's repair has its own budget.
+- A command is denied.
+- A credential or a quota is missing.
 
 ```
 ## Finish: blocked
@@ -81,8 +102,8 @@ Verification debt: <blocked cmd → reason → where to rerun>
 <one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>
 ```
 
-A denied command keeps its exact form in the Needs-you block; the user decides. Password prompts (`sudo`, interactive logins) go under "Run in your own terminal:", not `!`. Verdict "blocked" throughout, no "done except".
+A denied command keeps its exact form in the Needs-you block. The user decides what to do with it. A password prompt, such as `sudo` or an interactive login, goes under "Run in your own terminal:" and not after `!`. A blocked report says "blocked" throughout and never "done except".
 
 ## Verification debt
 
-Every check you could not run: `<cmd> → <reason> → <where to rerun: unsandboxed / CI / user machine>`. Gather it during the work (failure-triage feeds it) into this one list.
+List every check you could not run, in the form `<cmd> → <reason> → <where to rerun: unsandboxed / CI / user machine>`. Gather the list during the work. Keep it in this one place. failure-triage feeds it.

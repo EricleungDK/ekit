@@ -8,6 +8,7 @@ All in-process: scenarios.main, task-verify's main and ci-local's main (its scen
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -257,6 +258,17 @@ class FinishSkillNamesTheBackingRun(unittest.TestCase):
         for said in ("passed on these files", "covered by <command>, which passed on these files"):
             self.assertIn(f"`{said}`", text)
         self.assertIn("`fresh PASS: ...`", self.read("scenarios.md"))
+
+    def test_a_scenario_row_lists_every_artifact_path_in_full(self):
+        text = re.sub(r"\s+", " ", self.read("SKILL.md"))
+        self.assertIn("List every `artifacts` path from results.json in that row, written out in full. "
+                      "A screenshot is one of them.", text)
+
+    def test_re_verifying_takes_a_fresh_pass_as_the_scenarios_result_not_a_cue_to_rerun(self):
+        text = self.read("SKILL.md")
+        step = re.sub(r"\s+", " ", text[text.index("## 1. Re-verify"):text.index("## 2. Close the loop")])
+        self.assertIn("When `RUN check` exits 0 with a `fresh PASS` line, a full run has already passed on these files. "
+                      "Do not rerun the scenarios then.", step)
 
 
 if __name__ == "__main__":
