@@ -269,6 +269,7 @@ class Hookless(unittest.TestCase):
                 if copy is not None:  # as git checks it out on every OS: no newline translation (drifted reads so)
                     with open(os.path.join(root, "skills", name, "entry.md"), "w", encoding="utf-8", newline="") as f:
                         f.write(copy)
+            os.makedirs(os.path.join(root, "skills", "0-no-skill-md"))  # sorts first; the skills after it still count
             os.makedirs(os.path.join(root, "skills", "off"))  # a skill not on the entry command needs no copy
             with open(os.path.join(root, "skills", "off", "SKILL.md"), "w") as f:
                 f.write("no entry here\n")
@@ -343,6 +344,13 @@ class RuleLine(unittest.TestCase):
             self.assertEqual(self.record(line).returncode, 0)
         self.assertEqual(self.lines(), ["Rule added: a (x), from #1", "Rule promoted: b to fail, after #2 and #3",
                                         "Rule removed: c, misfired on #4"])
+
+    def test_a_read_only_store_records_nothing_and_says_run_it_outside_the_sandbox(self):
+        with mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(self.repo.top, "app.txt", "under-a-file")}):
+            r = self.record("Rule added: a (x), from #1")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("ekit: nothing recorded, cannot write", r.stderr)
+        self.assertIn(f"[ekit] Next: {ekit.SANDBOX}.", r.stderr)
 
     def test_the_lines_belong_to_the_branch(self):
         self.record("Rule added: a (x), from #1")
