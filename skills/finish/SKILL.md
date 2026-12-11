@@ -50,6 +50,7 @@ Keep the `## Finish: done` or `## Finish: blocked` line verbatim. A stop hook re
 | Criterion | Status | Evidence |
 |---|---|---|
 | <criterion> | ✅ verified | `<cmd>` → exit 0, <key output> |
+| <criterion a scenario covers> | ✅ verified | `RUN run <id>` → `PASS <id>`, `RUN check` exit 0; artifacts: <each `artifacts` path, in full> |
 | <criterion> | ⚠️ not verified | <why>; run: `<exact cmd>` |
 | <criterion> | 👤 human-only | <what the user checks>; Needs-you block below |
 Mech <head sha>: R1 <status> · R2 <status> · R3 <status> · R4 <status>
