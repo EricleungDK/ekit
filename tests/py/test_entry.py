@@ -251,130 +251,37 @@ class NextStep(unittest.TestCase):
 
 
 class ScenarioVerdicts(unittest.TestCase):
-    """#182: the runner's own output says what each verdict means and what to run next, so taste-it lists none of them.
-    Each row is a real run through the entry command on a throwaway repo."""
+    """#182: the runner says what each verdict means and what to run next in its own `next:` line (test_scenarios
+    TestNextLines); the entry command's Next line points at it, and still sends a failing scenario to failure-triage."""
 
     def setUp(self):
         self.repo = Repo(self)
 
-    def scenario(self, sid, body, doc="- story: s\n"):
-        self.repo.write(f".ekit/scenarios/{sid}/SCENARIO.md", doc)
+    def scenario(self, sid, body):
+        self.repo.write(f".ekit/scenarios/{sid}/SCENARIO.md", "- story: s\n")
         self.repo.write(f".ekit/scenarios/{sid}/run.py", body)
 
-    def scen(self, *words):
+    def runner(self, *words):
         return run("scenarios", "--repo", self.repo.top, *words)
 
-    def test_a_scenario_that_passes_on_the_baseline_proves_nothing_and_names_the_rerun(self):
+    def test_a_verdict_with_the_runners_own_next_line_is_pointed_at_it(self):
         self.scenario("lists", "print('ok')\n")
-        r = self.scen("can-fail", "HEAD")
+        r = self.runner("can-fail", "HEAD")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("CANNOT FAIL lists: passes on baseline HEAD", r.stdout)
-        self.assertIn("[ekit] Next: a CANNOT FAIL scenario passes without the change, so it proves nothing about it: "
-                      "tighten its assertion until it fails on the baseline, then run "
-                      f"`{ekit.entry()} scenarios --repo {self.repo.top} can-fail HEAD` again. One that guards only "
-                      "behaviour older than the baseline may stay as it is.", r.stderr)
-
-    def unrunnable(self):
-        """this machine has no bash: a run.sh scenario cannot run here (env)"""
-        import shells  # the module scenarios.py imports (scripts/ is on sys.path once ekit is loaded)
-        patch = mock.patch.object(shells, "find", lambda name: None)
-        patch.start()
-        self.addCleanup(patch.stop)
-        self.repo.write(".ekit/scenarios/win/SCENARIO.md", "- story: s\n- feature: win\n")
-        self.repo.write(".ekit/scenarios/win/run.sh", "exit 0\n")
-
-    DEBT = "(`<cmd> → <reason> → <where to rerun>`). It is never a pass."
-
-    def test_a_scenario_this_machine_cannot_run_proves_nothing_either_way(self):
-        self.unrunnable()
-        for words, rc, said in ((["can-fail", "HEAD"], 4, "N/A win: bash is not on this machine (env)"),
-                                (["seeded", "win"], 4, "N/A win: bash is not on this machine (env)"),
-                                (["run"], 1, "NOT-RUN win: bash is not on this machine (env)")):
-            with self.subTest(words=words):
-                r = self.scen(*words)
-                self.assertEqual(r.returncode, rc, r.stderr)
-                self.assertIn(said, r.stdout)
-                self.assertIn("[ekit] Next: a scenario that could not run on this machine proves nothing either way: "
-                              "install what its line names and run it again, or list it as verification debt "
-                              + self.DEBT, r.stderr)
-
-    def test_an_n_a_beside_a_cannot_fail_still_gets_its_step(self):
-        """exit 1 outranks exit 4: the N/A line's step follows the CANNOT FAIL one, never dropped"""
-        self.unrunnable()
-        self.scenario("lists", "print('ok')\n")
-        r = self.scen("can-fail", "HEAD")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("[ekit] Next: a CANNOT FAIL scenario passes without the change", r.stderr)
-        self.assertIn("may stay as it is. A scenario that could not run on this machine proves nothing either way: install what its line names and run it again, or list it as verification debt "
-                      + self.DEBT, r.stderr)
-
-    def test_an_n_a_beside_a_checks_nothing_yet_still_gets_its_step(self):
-        step = ekit.next_step("scenarios", ["seeded", "add"], 1, "",
-                              "CHECKS NOTHING YET add: passes on the repo as it is\nN/A add/win: bash is not on this "
-                              "machine (env)\n")
-        self.assertTrue(step.startswith("a CHECKS NOTHING YET scenario"), step)
-        self.assertTrue(step.endswith("A scenario that could not run on this machine proves nothing either way: install what its line names and run it again, or list it as verification debt "
-                                      + self.DEBT), step)
-
-    def test_a_baseline_that_cannot_be_checked_out_proves_nothing_and_no_check_by_hand_stands_in(self):
-        """#182's first comparison: `fix what the lines above name` for a read-only `.git/worktrees` (the eval sandbox)
-        sent both head runs to a check by hand and to "mark it done"."""
-        self.scenario("lists", "print('ok')\n")
-        r = self.scen("can-fail", "no-such-ref-182")
-        self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertIn("cannot create worktree at no-such-ref-182", r.stdout)
-        self.assertIn("[ekit] Next: can-fail could not check out the baseline, so nothing is proven and the criterion "
-                      "is not verified: a check by hand is no `CAN-FAIL ✓`. A wrong ref: run it again with the right "
-                      "one. A read-only git dir (a sandbox): run "
-                      f"`{ekit.entry()} scenarios --repo {self.repo.top} can-fail no-such-ref-182` outside it, or list "
-                      "it as verification debt (`<cmd> → <reason> → <where to rerun>`).", r.stderr)
-
-    def test_the_rerun_is_the_call_itself_wherever_its_repo_goes(self):
-        """scenarios.py takes --repo anywhere and ignores a word past the verb's own"""
-        self.scenario("add", "print('ok')\n", doc="- story: s\n- feature: add\n")
-        r = run("scenarios", "seeded", "--repo", self.repo.top, "add", "extra")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn(f"then run `{ekit.entry()} scenarios --repo {self.repo.top} seeded add` again.", r.stderr)
-
-    def test_a_check_after_a_run_this_machine_could_not_finish_names_the_blocked_report(self):
-        self.unrunnable()
-        self.scen("run")
-        r = self.scen("check")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("cannot run here: win: bash is not on this machine (env)", r.stdout)
-        self.assertIn("[ekit] Next: the last full run failed only on what this machine lacks: install it and run "
-                      f"`{ekit.entry()} scenarios --repo {self.repo.top} run` again, or give a blocked report "
-                      "(`## Finish: blocked`) that names each scenario as verification debt.", r.stderr)
+        self.assertEqual(r.stderr.splitlines()[-2:], [
+            "next: a CANNOT FAIL scenario passes without the change, so it proves nothing about it: tighten its "
+            "assertion until it fails on the baseline, then run `can-fail HEAD` again. One that guards only "
+            "behaviour older than the baseline may stay as it is.",
+            f"[ekit] Next: do what the runner's `next:` line above says; its commands run through this one: "
+            f"`{ekit.entry()} scenarios --repo {self.repo.top} <words>`."])
 
     def test_a_failing_scenario_still_goes_to_failure_triage(self):
         self.scenario("lists", "raise SystemExit(1)\n")
-        r = self.scen("run")
+        r = self.runner("run")
         self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("next:", r.stderr)
         self.assertIn("[ekit] Next: a scenario failed: classify it with the failure-triage skill", r.stderr)
-
-    def test_a_seeded_scenario_that_passes_checks_nothing_yet(self):
-        self.scenario("add", "print('ok')\n", doc="- story: s\n- feature: add\n")
-        r = self.scen("seeded", "add")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("CHECKS NOTHING YET add: passes on the repo as it is", r.stdout)
-        self.assertIn("[ekit] Next: a CHECKS NOTHING YET scenario passes before its feature exists, so it is not "
-                      "seeded: tighten its assertion until it fails on the repo as it is, then run "
-                      f"`{ekit.entry()} scenarios --repo {self.repo.top} seeded add` again.", r.stderr)
-
-    def test_an_error_names_the_fix_and_the_same_call_again(self):
-        self.scenario("add", "raise SystemExit(1)\n")  # no `- feature:` line
-        self.repo.write(".ekit/scenarios/two/SCENARIO.md", "- story: s\n")
-        self.repo.write(".ekit/scenarios/two/run.py", "raise SystemExit(1)\n")
-        self.repo.write(".ekit/scenarios/two/run.sh", "exit 1\n")
-        e, d = ekit.entry(), self.repo.top
-        for words, said, again in ((["seeded", "add"], "ERROR add: SCENARIO.md has no `- feature:` line", "seeded add"),
-                                   (["can-fail", "HEAD"], "ERROR two: more than one run file", "can-fail HEAD")):
-            with self.subTest(words=words):
-                r = self.scen(*words)
-                self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn(said, r.stdout)
-                self.assertIn(f"[ekit] Next: fix what the lines above name, then run "
-                              f"`{e} scenarios --repo {d} {again}` again.", r.stderr)
 
 
 class Hookless(unittest.TestCase):
@@ -466,7 +373,7 @@ class TasteItOnTheEntry(unittest.TestCase):
         self.assertIn("`[ekit] Next:`", text)
 
     def test_the_runner_verdicts_and_exit_codes_are_not_listed(self):
-        """what each verdict means and what to run next is the runner's own output (ScenarioVerdicts)"""
+        """what each verdict means and what to run next is the runner's own output (test_scenarios.TestNextLines)"""
         text = " ".join(self.text("SKILL.md").split())
         for gone in ("exit 1", "exit 2", "exit 4", "(env)", "`N/A <id>", "`ERROR <id>", "`NOT-RUN", "partial run",
                      "cannot run here", "passes at baseline", "two or more run files"):

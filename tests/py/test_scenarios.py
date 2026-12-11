@@ -1485,6 +1485,128 @@ class TestPrune(unittest.TestCase):
         scenarios.prune(self.out, "ccc")
         self.assertTrue(os.path.isfile(results))
 
+class TestNextLines(unittest.TestCase):
+    """#182: the runner's own output says what a verdict means and what to run next, on stderr (`next: ...`), so
+    taste-it lists no verdict and an agent that calls scenarios.py directly (the `[ekit] Scenario runner:` line) reads
+    it too. Its first comparison: head agents called scenarios.py, saw no entry command's Next line, and told the user
+    to mark a criterion done on a check by hand."""
+
+    DEBT = ("install what its line names and run it again, or list it as verification debt (`<cmd> → <reason> → "
+            "<where to rerun>`). It is never a pass.")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = os.path.join(os.path.realpath(self.tmp.name), "repo")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+        write(self.repo, "app.txt", "v1\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "one")
+        p = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(self.tmp.name), "state")})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def scenario(self, sid, body, feature=None, run_file="run.py"):
+        os.makedirs(os.path.join(self.repo, ".ekit", "scenarios", sid), exist_ok=True)
+        marker = f"- feature: {feature}\n" if feature else ""
+        write(self.repo, f".ekit/scenarios/{sid}/SCENARIO.md", f"- story: s\n{marker}")
+        write(self.repo, f".ekit/scenarios/{sid}/{run_file}", body)
+
+    def cli(self, *args):
+        """(exit code, stdout, stderr) of scenarios.py, in this process"""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as e:
+            scenarios.main(["--repo", self.repo, *args])
+        return int(e.exception.code or 0), out.getvalue(), err.getvalue()
+
+    def no_bash(self):
+        p = mock.patch.object(scenarios.shells, "find", lambda name: None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.scenario("win", "exit 0\n", feature="win", run_file="run.sh")
+
+    def test_a_green_call_prints_no_next_line(self):
+        self.scenario("lists", FAILS)
+        for words in (["can-fail", "HEAD"], ["run"]):
+            with self.subTest(words=words):
+                code, _, err = self.cli(*words)
+                self.assertEqual(code, 1 if words == ["run"] else 0)
+                self.assertNotIn("next:", err)
+
+    def test_a_scenario_that_passes_on_the_baseline_proves_nothing(self):
+        self.scenario("lists", PASSES)
+        self.assertEqual(self.cli("can-fail", "HEAD"), (
+            1, "CANNOT FAIL lists: passes on baseline HEAD\n",
+            "next: a CANNOT FAIL scenario passes without the change, so it proves nothing about it: tighten its "
+            "assertion until it fails on the baseline, then run `can-fail HEAD` again. One that guards only behaviour "
+            "older than the baseline may stay as it is.\n"))
+
+    def test_a_baseline_that_cannot_be_checked_out_proves_nothing_and_no_check_by_hand_stands_in(self):
+        self.scenario("lists", PASSES)
+        code, out, err = self.cli("can-fail", "no-such-ref-182")
+        self.assertEqual(code, 2)
+        self.assertTrue(out.startswith("cannot create worktree at no-such-ref-182"), out)
+        self.assertEqual(err, "next: can-fail could not check out the baseline, so nothing is proven and the criterion "
+                              "is not verified: a check by hand is no `CAN-FAIL ✓`. A wrong ref: run it again with the "
+                              "right one. A read-only git dir (a sandbox): run `can-fail no-such-ref-182` outside it, or "
+                              "list it as verification debt (`<cmd> → <reason> → <where to rerun>`).\n")
+
+    def test_a_scenario_this_machine_cannot_run_proves_nothing_either_way(self):
+        self.no_bash()
+        for words, code, line, kind in ((["can-fail", "HEAD"], 4, "N/A win: bash is not on this machine (env)", "an N/A"),
+                                        (["seeded", "win"], 4, "N/A win: bash is not on this machine (env)", "an N/A"),
+                                        (["run"], 1, "NOT-RUN win: bash is not on this machine (env)", "a NOT-RUN")):
+            with self.subTest(words=words):
+                got, out, err = self.cli(*words)
+                self.assertEqual(got, code)
+                self.assertIn(line, out)
+                self.assertEqual(err, f"next: {kind} scenario could not run on this machine, so it proves nothing "
+                                      f"either way: {self.DEBT}\n")
+
+    def test_an_n_a_beside_a_cannot_fail_or_a_checks_nothing_yet_gets_its_own_line(self):
+        """exit 1 outranks an N/A's exit 4: both lines print"""
+        self.no_bash()
+        self.scenario("win/lists", PASSES, feature="win")
+        for words, first in ((["can-fail", "HEAD"], "next: a CANNOT FAIL scenario"),
+                             (["seeded", "win"], "next: a CHECKS NOTHING YET scenario")):
+            with self.subTest(words=words):
+                code, _, err = self.cli(*words)
+                self.assertEqual(code, 1)
+                lines = err.splitlines()
+                self.assertEqual(len(lines), 2, err)
+                self.assertTrue(lines[0].startswith(first), err)
+                self.assertTrue(lines[1].startswith("next: an N/A scenario could not run on this machine"), err)
+
+    def test_a_check_after_a_run_this_machine_could_not_finish_names_the_blocked_report(self):
+        self.no_bash()
+        self.cli("run")
+        code, out, err = self.cli("check")
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("cannot run here: win: bash is not on this machine (env)"), out)
+        self.assertEqual(err, "next: the last full run failed only on what this machine lacks: install it and run "
+                              "every scenario again (`run`), or give a blocked report (`## Finish: blocked`) that "
+                              "names each scenario as verification debt.\n")
+
+    def test_a_seeded_scenario_that_passes_checks_nothing_yet(self):
+        self.scenario("add", PASSES, feature="add")
+        self.assertEqual(self.cli("seeded", "add"), (
+            1, "CHECKS NOTHING YET add: passes on the repo as it is\n",
+            "next: a CHECKS NOTHING YET scenario passes before its feature exists, so it is not seeded: tighten its "
+            "assertion until it fails on the repo as it is, then run `seeded add` again.\n"))
+
+    def test_an_error_names_the_fix_and_the_same_call_again(self):
+        self.scenario("add", FAILS)  # no `- feature:` line
+        self.scenario("two", FAILS)
+        write(self.repo, ".ekit/scenarios/two/run.sh", "exit 1\n")
+        for words, line in ((["seeded", "add"], "ERROR add: SCENARIO.md has no `- feature:` line"),
+                            (["can-fail", "HEAD"], "ERROR two: more than one run file")):
+            with self.subTest(words=words):
+                code, out, err = self.cli(*words)
+                self.assertEqual(code, 2)
+                self.assertIn(line, out)
+                self.assertEqual(err, f"next: fix what each ERROR line names, then run `{' '.join(words)}` again.\n")
+
 
 if __name__ == "__main__":
     unittest.main()

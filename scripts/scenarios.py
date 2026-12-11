@@ -41,6 +41,28 @@ MANY = "more than one run file"
 PY_UNSET = ("PYTHONOPTIMIZE", "PYTHONSAFEPATH", "PYTHONINSPECT")
 
 
+# what a verdict that is not green means and what to run next (#182): one `next:` line each, on stderr, after the
+# verdict lines on stdout (which finish-gate, ci-local and `ekit report` read), so every caller reads it, the entry
+# command's and a direct call alike, and taste-it lists no verdict
+DEBT = ("install what its line names and run it again, or list it as verification debt (`<cmd> → <reason> → <where to "
+        "rerun>`). It is never a pass.")
+
+
+def say_next(*lines):
+    sys.stdout.flush()
+    for line in lines:
+        print(f"next: {line}", file=sys.stderr)
+
+
+def unrunnable(which):
+    """which: the verdict with its article (`an N/A`, `a NOT-RUN`)"""
+    return f"{which} scenario could not run on this machine, so it proves nothing either way: {DEBT}"
+
+
+def fix_errors(call):
+    return f"fix what each ERROR line names, then run `{call}` again."
+
+
 def git(repo, *args):
     r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     return r.stdout if r.returncode == 0 else ""
@@ -442,6 +464,8 @@ def cmd_run(repo, only=None, by=None):
         print(line)
     if doc["verdict"] == "PASS" and not only:
         record_pass(repo, th, by or "scenarios.py run", len(results), line)
+    if doc["verdict"] == "NOT-RUN":
+        say_next(unrunnable("a NOT-RUN"))
     return doc["verdict"] != "PASS"
 
 
@@ -473,6 +497,10 @@ def cmd_can_fail(repo, ref=None):
         r = subprocess.run(["git", "-C", repo, "worktree", "add", "--detach", wt, ref], capture_output=True, text=True)
         if r.returncode:
             print(f"cannot create worktree at {ref}: {r.stderr.strip()}")
+            say_next("can-fail could not check out the baseline, so nothing is proven and the criterion is not "
+                     "verified: a check by hand is no `CAN-FAIL ✓`. A wrong ref: run it again with the right one. A "
+                     f"read-only git dir (a sandbox): run `can-fail {ref}` outside it, or list it as verification debt "
+                     "(`<cmd> → <reason> → <where to rerun>`).")
             return 2
         shutil.rmtree(root(wt), ignore_errors=True)
         shutil.copytree(root(repo), root(wt))
@@ -491,6 +519,12 @@ def cmd_can_fail(repo, ref=None):
             else:
                 print(f"CANNOT FAIL {sid}: passes on baseline {ref}")
                 flagged += 1
+        said = [fix_errors(f"can-fail {ref}")] if bad else []
+        if flagged:
+            said.append("a CANNOT FAIL scenario passes without the change, so it proves nothing about it: tighten its "
+                        f"assertion until it fails on the baseline, then run `can-fail {ref}` again. One that guards "
+                        "only behaviour older than the baseline may stay as it is.")
+        say_next(*said, *([unrunnable("an N/A")] if na else []))
         return 2 if bad else 1 if flagged else 4 if na else 0
     finally:
         subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt], capture_output=True)
@@ -577,6 +611,11 @@ def cmd_seeded(repo, only=None):
             else:
                 print(f"CHECKS NOTHING YET {sid}: passes on the repo as it is")
                 flagged += 1
+    said = [fix_errors(f"seeded {only}")] if bad else []
+    if flagged:
+        said.append("a CHECKS NOTHING YET scenario passes before its feature exists, so it is not seeded: tighten its "
+                    f"assertion until it fails on the repo as it is, then run `seeded {only}` again.")
+    say_next(*said, *([unrunnable("an N/A")] if na else []))
     return 2 if bad else 1 if flagged else 4 if na else 0
 
 
@@ -634,6 +673,10 @@ def cmd_check(repo):
     line = features_line(ran, valid=not res.get("reason"))
     if line and fresh():  # after the verdict line, which the Stop gate reads first
         print(line)
+    if rc and env_only and fresh():
+        say_next("the last full run failed only on what this machine lacks: install it and run every scenario again "
+                 "(`run`), or give a blocked report (`## Finish: blocked`) that names each scenario as verification "
+                 "debt.")
     return rc
 
 

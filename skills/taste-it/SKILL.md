@@ -16,7 +16,7 @@ Black-box brief: only acceptance criteria + install/launch steps as a user gets 
 
 ## 2. Scenarios
 
-Runner: every kit tool runs through one entry command, named whole on the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. Below, `ekit` stands for that command, copied from the line, and `RUN` for `ekit scenarios`. Its output says what happened; a call that is not green ends with an `[ekit] Next:` line saying what that means and what to run next: do it. A red run §6 or §7 expects (a bug's scenario before its fix, a seeded scenario before its feature) follows that section's steps, not the Next line.
+Runner: every kit tool runs through one entry command, named whole on the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. Below, `ekit` stands for that command, copied from the line, and `RUN` for `ekit scenarios`. Its output says what happened. A verdict that is not green ends with a `next:` line saying what it means and what to run next, and a call that is not green with an `[ekit] Next:` line: do what they say. A red run §6 or §7 expects (a bug's scenario before its fix, a seeded scenario before its feature) follows that section's steps, not those lines.
 
 Layout, committed in the repo:
 
@@ -104,7 +104,7 @@ New app, or features described before their code: seed user-level scenarios firs
 5. Right after writing each one: `RUN seeded <id>`.
    - `SEEDED ✓ <id>`. Read why it failed: the reason on its `SEEDED ✓` line, and its transcript. If it fails for another reason than the missing feature (syntax error, wrong path, broken fixture) it is broken: repair it, run `RUN seeded <id>` again. Seeded once it fails on the missing feature.
    - `CHECKS NOTHING YET <id>`: report it as "checks nothing yet" until a rerun is `SEEDED ✓`.
-   - Any other line: do what its `[ekit] Next:` line says.
+   - Any other line: do what its `next:` line says.
 6. Full `RUN run`, then `RUN check`. A seeding task (scenarios written, no feature built) reports with the finish skill's Done branch, by the §4 seeding bar: each proposal (written as proposed, as reworded, or rejected: not written), each written one's `RUN seeded` line, the `N of M features working` line `RUN check` printed.
 
 Seeded scenarios stay red until their feature works; `RUN run` and `RUN check` count them in `N of M features working`.
