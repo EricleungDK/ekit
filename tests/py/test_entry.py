@@ -1,0 +1,460 @@
+"""The kit's one entry command (#181): scripts/ekit.py runs every kit tool, says what to do next when one refuses or
+fails, prints the finish report's lines in one call, and is findable from a skill folder alone (hookless installs).
+
+Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import _kit
+
+ekit = _kit.load("ekit")
+
+
+def run(*argv):
+    return _kit.run_cli(argv, main=ekit.main)
+
+
+class Repo:
+    """a throwaway git repo with one commit, on branch `work`; its state in a temp EKIT_STATE"""
+
+    def __init__(self, test):
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.top = os.path.join(os.path.realpath(tmp.name), "repo")
+        os.mkdir(self.top)
+        self.git("init", "-q", "-b", "work")
+        self.write("app.txt", "v1\n")
+        self.commit("one")
+        env = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(tmp.name), "state"),
+                                           "EKIT_PY": "python3"})
+        env.start()
+        test.addCleanup(env.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.top, *args], check=True, capture_output=True, text=True).stdout
+
+    def write(self, rel, text):
+        path = os.path.join(self.top, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", msg)
+
+
+class Dispatch(unittest.TestCase):
+    """`ekit <tool> <args>` is `<tool>.py <args>`: its output and exit code, then a next step when it refuses or fails."""
+
+    def test_a_tool_runs_with_its_own_words_and_exit_code(self):
+        repo = Repo(self)
+        r = run("task-verify", "--repo", repo.top, "declare", "--", "true")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("`true` is a verify command of branch `work`", r.stderr)
+        r = run("task-verify", "--repo", repo.top, "check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("`true`: no run recorded", r.stdout)
+
+    def test_every_script_with_a_main_block_is_a_tool_and_the_hooks_and_helpers_are_not(self):
+        tools = ekit.tools()
+        for name in ("task-verify", "preflight", "scenarios", "mech-review", "verified-commit", "orch-status",
+                     "mech-summary", "r3-local", "ci-local"):
+            self.assertIn(name, tools)
+        for name in ("ekit", "session-start", "finish-gate", "failure-match", "shells", "launcher"):
+            self.assertNotIn(name, tools)
+
+    def test_an_unknown_tool_is_refused_with_the_list_of_tools(self):
+        r = run("no-such-tool")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no tool `no-such-tool`", r.stderr)
+        self.assertIn("task-verify", r.stderr)
+        self.assertIn("report", r.stderr)
+
+    def test_no_words_prints_the_usage_and_the_tools(self):
+        r = run()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage:", r.stderr)
+        self.assertIn("scenarios", r.stderr)
+
+
+class NextStep(unittest.TestCase):
+    """A tool that refuses or fails ends with one `[ekit] Next:` line on stderr; one that passes prints none."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def tv(self, *argv):
+        return run("task-verify", "--repo", self.repo.top, *argv)
+
+    def test_a_pass_prints_no_next_step(self):
+        self.tv("declare", "--", "true")
+        r = self.tv("run", "--", "true")
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("Next:", r.stderr)
+
+    def test_no_verify_command_names_declare_through_the_entry_command(self):
+        r = self.tv("check")
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("[ekit] Next: declare the branch's verify commands", r.stderr)
+        self.assertIn(f"{ekit.entry()} task-verify --repo {self.repo.top} declare -- '<command>'", r.stderr)
+
+    def test_a_red_check_names_the_run_and_the_report(self):
+        self.tv("declare", "--", "false")
+        r = self.tv("finish")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"{ekit.entry()} task-verify --repo {self.repo.top} run -- '<command>'", r.stderr)
+        self.assertIn(f"{ekit.entry()} report --repo {self.repo.top}", r.stderr)
+
+    def test_a_failed_run_goes_to_failure_triage(self):
+        self.tv("declare", "--", "false")
+        r = self.tv("run", "--", "false")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("[ekit] Next: the command failed: classify it with the failure-triage skill", r.stderr)
+
+    def test_a_run_whose_command_exits_with_a_code_task_verify_also_uses_is_still_a_failed_command(self):
+        """`run` exits with its command's code: a test exiting 2, 3 or 4 is no refusal, sandbox or missing declare"""
+        for code in (2, 3, 4):
+            with self.subTest(code=code):
+                cmd = f"exit {code}"
+                self.tv("declare", "--", cmd)
+                r = self.tv("run", "--", cmd)
+                self.assertEqual(r.returncode, code)
+                self.assertIn("[ekit] Next: the command failed: classify it with the failure-triage skill", r.stderr)
+
+    def test_a_command_this_machine_cannot_run_is_debt_or_an_install(self):
+        cmd = "python3 -m ekit_no_such_module_181"
+        self.tv("declare", "--", cmd)
+        r = self.tv("run", "--", cmd)
+        self.assertEqual(r.returncode, 5)
+        self.assertIn("[ekit] Next: this machine lacks what the line above names", r.stderr)
+
+    def test_a_read_only_store_says_run_it_outside_the_sandbox(self):
+        with mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(self.repo.top, "app.txt", "under-a-file")}):
+            r = self.tv("declare", "--", "true")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("[ekit] Next: the sandbox keeps the git dir read-only", r.stderr)
+
+    def test_a_usage_refusal_points_at_the_usage_line(self):
+        r = self.tv("frobnicate")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[ekit] Next: the words were refused", r.stderr)
+
+    def test_a_tool_with_no_specific_step_gets_the_general_one(self):
+        r = run("verified-commit", "--expect", "abc", os.path.join(self.repo.top, "no-such-result.json"), self.repo.top)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("usage:", r.stderr)
+        self.assertIn("[ekit] Next: verified-commit exited 2: the lines above say why. Run any command they name; a "
+                      "red test or check: classify it with the failure-triage skill before editing code.", r.stderr)
+
+    def test_a_usage_refusal_of_any_tool_names_its_usage_line(self):
+        r = run("verified-commit")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[ekit] Next: the words were refused: the usage line above names the ones verified-commit takes",
+                      r.stderr)
+
+    def test_each_tool_verb_and_exit_code_gets_its_own_next_step(self):
+        """the step decided from the call's words, its exit code and what the tool wrote: one row per branch"""
+        e, d = ekit.entry(), self.repo.top
+        declare = f"declare the branch's verify commands first: `{e} task-verify --repo {d} declare -- '<command>'`"
+        fix = f"make each command named above pass on the files as they are: fix what is red"
+        check_cmds = f"`{e} task-verify --repo {d} run -- '<command>'`, then `{e} report --repo {d}`."
+        failed = "the command failed: classify it with the failure-triage skill before editing code, then run it again"
+        rows = (
+            ("task-verify", ["--repo", d], 4, "", [declare]),
+            ("task-verify", ["--repo", d, "status"], 4, "", [declare]),
+            ("task-verify", ["--repo", d, "check"], 1, "", [fix, check_cmds]),
+            ("task-verify", ["--repo", d, "finish"], 1, "", [fix, check_cmds]),
+            ("task-verify", ["--session", "s1", "--repo", d, "check"], 1, "", [fix, check_cmds]),
+            ("task-verify", ["--repo", d, "--session", "s1", "finish"], 1, "", [fix, check_cmds]),
+            ("task-verify", ["check", "--", "--repo", d], 1, "", [fix, f"`{e} report --repo .`"]),
+            ("task-verify", ["--repo", d, "run", "--", "make test"], 1, "", [failed]),
+            ("task-verify", ["--repo", d, "run", "--", "make test"], 4, "", [failed]),
+            ("task-verify", ["--repo", d, "run", "--", "make"], 5, "`make` is n/a (env): ...",
+             ["this machine lacks what the line above names"]),
+            ("task-verify", ["--repo", d, "declare", "--", "make"], 3, "nothing recorded, cannot write /x: denied",
+             [ekit.SANDBOX + ", as the line above spells it."]),
+            ("task-verify", ["--repo", d, "status"], 1, "", ["task-verify exited 1: the lines above say why."]),
+            ("task-verify", ["frob"], 2, "usage: task-verify.py [--repo DIR] ...",
+             ["the words were refused: the usage line above names the ones task-verify takes."]),
+            ("scenarios", ["--repo", d, "check"], 1, "",
+             [f"run every scenario on the files as they are: `{e} scenarios --repo {d} run`, then check again."]),
+            ("scenarios", ["--repo", d, "check"], 2, "", ["scenarios exited 2: the lines above say why."]),
+            ("scenarios", ["--repo", d, "run"], 1, "",
+             ["a scenario failed: classify it with the failure-triage skill before editing code, then run them all"]),
+            ("scenarios", ["--repo", d, "run"], 2, "", ["scenarios exited 2: the lines above say why."]),
+            ("scenarios", ["--repo", d, "list"], 1, "", ["scenarios exited 1: the lines above say why."]),
+            ("preflight", ["check"], 1, "", ["preflight exited 1: the lines above say why."]),
+            ("preflight", ["run"], 1, "", ["preflight exited 1: the lines above say why."]),
+        )
+        for tool, args, rc, said, want in rows:
+            with self.subTest(tool=tool, args=args, rc=rc):
+                step = ekit.next_step(tool, args, rc, said)
+                self.assertTrue(step.startswith(want[0]), step)
+                for part in want[1:]:
+                    self.assertIn(part, step)
+
+    def test_a_tool_exits_as_python_would_and_gets_a_next_step_only_when_not_0(self):
+        """sys.exit(): no code is 0, a message is printed and is 1 (rows: what the tool's main block does)"""
+        def returns():
+            return None
+
+        def exits(code):
+            def tool():
+                raise SystemExit(code)
+            return tool
+
+        def reads_its_stderr():
+            print(f"encoding {sys.stderr.encoding!r}, a tty: {sys.stderr.isatty()}", file=sys.stderr)
+
+        rows = ((returns, 0, None), (exits(None), 0, None), (exits(0), 0, None), (exits(3), 3, None),
+                (exits("ekit_181: the store is gone"), 1, "ekit_181: the store is gone"),
+                (reads_its_stderr, 0, "encoding None, a tty: False"))
+        for body, rc, said in rows:
+            with self.subTest(body=body.__name__, rc=rc):
+                with mock.patch.object(ekit.runpy, "run_path", lambda path, run_name: body()):
+                    r = run("preflight", "--env")
+                self.assertEqual(r.returncode, rc, r.stderr)
+                self.assertEqual("[ekit] Next:" in r.stderr, rc != 0, r.stderr)
+                if said:
+                    self.assertIn(said, r.stderr)
+
+    def test_the_words_come_from_the_command_line_when_none_are_passed(self):
+        err = io.StringIO()
+        with mock.patch.object(ekit.sys, "argv", ["ekit.py", "no-such-tool-181"]), contextlib.redirect_stderr(err):
+            rc = ekit.main()
+        self.assertEqual(rc, 2)
+        self.assertIn("no tool `no-such-tool-181`", err.getvalue())
+
+    def test_a_crash_in_report_is_named_the_same_way(self):
+        with mock.patch.object(ekit, "report", side_effect=KeyError("gone")):
+            r = run("report")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("KeyError: 'gone'", r.stderr)
+        self.assertIn("[ekit] Next: report crashed: a bug in the kit", r.stderr)
+
+    def test_a_crash_is_named_as_a_kit_bug_with_its_traceback(self):
+        def boom(path, run_name):
+            raise ZeroDivisionError("boom")
+        with mock.patch.object(ekit.runpy, "run_path", boom):
+            r = run("preflight", "--env")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ZeroDivisionError: boom", r.stderr)
+        self.assertIn("[ekit] Next: preflight crashed: a bug in the kit, not in your work", r.stderr)
+        self.assertIn("https://github.com/EricleungDK/ekit/issues", r.stderr)
+
+
+class Hookless(unittest.TestCase):
+    """An install without hooks finds the entry command from the skill folder alone: each skill on the entry command
+    keeps entry.md, a copy of ekit.FALLBACK, its one source."""
+
+    def test_every_skill_that_names_the_entry_command_keeps_an_exact_copy(self):
+        self.assertEqual(ekit.drifted(_kit.ROOT), [])
+        self.assertIn("finish", ekit.on_entry(_kit.ROOT))
+
+    def test_a_drifted_or_missing_copy_is_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            # a-good sorts first: the copies after a good one are checked too
+            for name, copy in (("a-good", ekit.FALLBACK), ("drift", ekit.FALLBACK.replace("ekit.py", "ekit2.py")),
+                               ("gone", None)):
+                os.makedirs(os.path.join(root, "skills", name))
+                with open(os.path.join(root, "skills", name, "SKILL.md"), "w") as f:
+                    f.write("With no such line, [entry.md](entry.md) says what the entry command is.\n")
+                if copy is not None:  # as git checks it out on every OS: no newline translation (drifted reads so)
+                    with open(os.path.join(root, "skills", name, "entry.md"), "w", encoding="utf-8", newline="") as f:
+                        f.write(copy)
+            os.makedirs(os.path.join(root, "skills", "0-no-skill-md"))  # sorts first; the skills after it still count
+            os.makedirs(os.path.join(root, "skills", "off"))  # a skill not on the entry command needs no copy
+            with open(os.path.join(root, "skills", "off", "SKILL.md"), "w") as f:
+                f.write("no entry here\n")
+            self.assertEqual(ekit.drifted(root), [os.path.join("skills", "drift", "entry.md"),
+                                                  os.path.join("skills", "gone", "entry.md")])
+
+    def test_the_text_names_the_session_line_the_plugin_folder_and_the_home_clone_on_every_os(self):
+        text = ekit.FALLBACK
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("scripts/ekit.py", text)
+        self.assertIn('python3 -I "$HOME/.ekit/scripts/ekit.py"', text)
+        self.assertIn("git clone --depth 1 https://github.com/EricleungDK/ekit \"$HOME/.ekit\"", text)
+        self.assertIn("`py -3`", text)
+
+    @unittest.skipIf(os.name == "nt", "the POSIX spelling; Windows: tests/windows-smoke.py")
+    def test_the_home_clone_command_runs_the_entry(self):
+        """the command the text gives, with $HOME pointing at a folder whose .ekit is this checkout"""
+        with tempfile.TemporaryDirectory() as home:
+            _kit.symlink(self, _kit.ROOT, os.path.join(home, ".ekit"))
+            p = subprocess.run(["sh", "-c", 'python3 -I "$HOME/.ekit/scripts/ekit.py"'], capture_output=True,
+                               text=True, env={**os.environ, "HOME": home})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("task-verify", p.stderr)
+
+
+class FinishOnTheEntry(unittest.TestCase):
+    """The finish skill is the first on the entry command: no command to build, no lines to assemble by hand."""
+
+    def text(self):
+        with open(os.path.join(_kit.ROOT, "skills", "finish", "SKILL.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_no_placeholder_for_the_python_or_the_kit_and_no_python_fallback_rule(self):
+        text = self.text()
+        for gone in ("<py>", "<kit>", "py -3", "python3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                     "preflight.py", "task-verify.py --repo"):
+            self.assertNotIn(gone, text)
+
+    def test_it_runs_the_tools_through_the_entry_command_and_pastes_reports_lines(self):
+        text = " ".join(self.text().split())
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("[entry.md](entry.md)", text)
+        self.assertIn("`ekit report --repo <checkout>`", text)
+        self.assertIn("`ekit task-verify --repo <checkout> declare -- <command>`", text)
+
+
+class RuleLine(unittest.TestCase):
+    """`ekit rule-line` keeps mistake-to-check's rule lines for the checkout's branch, for `report` to print."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def record(self, *words):
+        return run("rule-line", "--repo", self.repo.top, *words)
+
+    def lines(self):
+        run("task-verify", "--repo", self.repo.top, "declare", "--", "true")
+        run("task-verify", "--repo", self.repo.top, "run", "--", "true")
+        return [ln for ln in run("report", "--repo", self.repo.top).stdout.splitlines() if ln.startswith("Rule ")]
+
+    def test_only_the_three_rule_lines_are_kept(self):
+        for line in ("No check: x: an instance", "Made impossible: x: y", "Rule added:", "rule added: x", ""):
+            with self.subTest(line=line):
+                r = self.record(line)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("[ekit] Next: record only a `Rule added:`", r.stderr)
+        self.assertEqual(self.lines(), [])
+
+    def test_each_line_once_in_the_order_given(self):
+        for line in ("Rule added: a (x), from #1", "Rule promoted: b to fail, after #2 and #3", "Rule added: a (x), from #1",
+                     "Rule removed: c, misfired on #4"):
+            self.assertEqual(self.record(line).returncode, 0)
+        self.assertEqual(self.lines(), ["Rule added: a (x), from #1", "Rule promoted: b to fail, after #2 and #3",
+                                        "Rule removed: c, misfired on #4"])
+
+    def test_a_read_only_store_records_nothing_and_says_run_it_outside_the_sandbox(self):
+        with mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(self.repo.top, "app.txt", "under-a-file")}):
+            r = self.record("Rule added: a (x), from #1")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("ekit: nothing recorded, cannot write", r.stderr)
+        self.assertIn(f"[ekit] Next: {ekit.SANDBOX}.", r.stderr)
+
+    def test_the_lines_belong_to_the_branch(self):
+        self.record("Rule added: a (x), from #1")
+        self.repo.git("checkout", "-q", "-b", "other")
+        self.assertEqual(self.lines(), [])
+        self.repo.git("checkout", "-q", "work")
+        self.assertEqual(self.lines(), ["Rule added: a (x), from #1"])
+
+
+class Report(unittest.TestCase):
+    """`ekit report` prints the finish report's lines in the template's order: features, Backed by, Env, rule lines."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def report(self):
+        return run("report", "--repo", self.repo.top)
+
+    def green(self, cmd="true"):
+        run("task-verify", "--repo", self.repo.top, "declare", "--", cmd)
+        self.assertEqual(run("task-verify", "--repo", self.repo.top, "run", "--", cmd).returncode, 0)
+
+    def test_a_green_checkout_gets_its_backed_by_and_env_lines(self):
+        self.green()
+        r = self.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "Backed by: `true`: passed on these files")
+        self.assertRegex(lines[1], r"^Env: (unsandboxed|sandboxed \(.+\)); shell: \S+$")
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn("Next:", r.stderr)
+
+    def test_scenarios_put_their_fresh_pass_first_and_the_features_line_before_it(self):
+        self.repo.write(".ekit/scenarios/login/SCENARIO.md", "- story: s\n- feature: login\n")
+        self.repo.write(".ekit/scenarios/login/run.py", "print('ok')\n")
+        self.repo.commit("scenario")
+        self.green()
+        self.assertEqual(run("scenarios", "--repo", self.repo.top, "run").returncode, 0)
+        r = self.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "1 of 1 features working")
+        self.assertRegex(lines[1], r"^Backed by: fresh PASS: 1 scenarios, a full run by .+ \(tree [0-9a-f]+\); "
+                                   r"`true`: passed on these files$")
+        self.assertTrue(lines[2].startswith("Env: "))
+
+    def test_a_failing_scenario_keeps_the_features_line_for_the_blocked_report(self):
+        """`scenarios check` exit 1 still prints `N of M features working`: a blocked report and a seeding task need it"""
+        self.repo.write(".ekit/scenarios/login/SCENARIO.md", "- story: s\n- feature: login\n")
+        self.repo.write(".ekit/scenarios/login/run.py", "raise SystemExit(1)\n")
+        self.repo.commit("scenario")
+        self.green()
+        self.assertEqual(run("scenarios", "--repo", self.repo.top, "run").returncode, 1)
+        r = self.report()
+        self.assertEqual(r.returncode, 1)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "0 of 1 features working")
+        self.assertTrue(lines[1].startswith("Env: "))
+        self.assertNotIn("Backed by:", r.stdout)
+
+    def test_not_done_names_why_keeps_env_and_the_next_step(self):
+        self.green("test -f app.txt")
+        os.remove(os.path.join(self.repo.top, "app.txt"))
+        r = self.report()
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Backed by:", r.stdout)
+        self.assertTrue(any(ln.startswith("Env: ") for ln in r.stdout.splitlines()))
+        self.assertIn("not done:", r.stderr)
+        self.assertIn("`test -f app.txt`", r.stderr)
+        self.assertIn(f"[ekit] Next: ", r.stderr)
+        self.assertIn(f"task-verify --repo {self.repo.top} run -- '<command>'", r.stderr)
+
+    def test_no_verify_command_is_not_done(self):
+        r = self.report()
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Backed by:", r.stdout)
+        self.assertIn("\nnot done: A done report needs verify commands: no verify command was declared for branch "
+                      "`work`", "\n" + r.stderr)
+        self.assertNotIn("task-verify: not done", r.stderr)
+        self.assertIn(f"{ekit.entry()} task-verify --repo {self.repo.top} declare -- '<command>'", r.stderr)
+
+    def test_recorded_rule_lines_come_last(self):
+        self.green()
+        self.assertEqual(run("rule-line", "--repo", self.repo.top,
+                             "Rule added: x-y (.ekit/co-change.toml), from #12").returncode, 0)
+        r = self.report()
+        self.assertEqual(r.stdout.splitlines()[-1], "Rule added: x-y (.ekit/co-change.toml), from #12")
+
+    def test_not_a_git_repo_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            for tool, words in (("report", []), ("rule-line", ["Rule added: a (x), from #1"])):
+                with self.subTest(tool=tool):
+                    r = run(tool, "--repo", d, *words)
+                    self.assertEqual(r.returncode, 2)
+                    self.assertIn("not a git repo", r.stderr)
+
+    def test_words_other_than_the_repo_are_refused(self):
+        for words in (["x", self.repo.top], ["--repo"], ["--repo", self.repo.top, "now"]):
+            with self.subTest(words=words):
+                r = run("report", *words)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("usage: ekit.py report [--repo DIR]", r.stderr)
+                self.assertEqual(r.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -62,8 +62,10 @@ flat = " ".join(skill.split())
 if flat.index("First make the mistake impossible") > flat.index("| The mistake is about |"):
     fail("routing comes before 'make it impossible'")
 finish = open(os.path.join(KIT, "skills", "finish", "SKILL.md"), encoding="utf-8").read()
-if "<one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>" not in finish:
+if "<each rule line `ekit report` printed>" not in finish:  # #181: `ekit report` prints the recorded rule lines
     fail("the finish report has no rule lines")
+if "Copy each such `Rule added:`, `Rule promoted:` or `Rule removed:` line" not in " ".join(finish.split()):
+    fail("the finish skill drops the rule lines mistake-to-check gave in chat (until it records them, #183)")
 
 # step 3: the co-change template, filled as written, in a sample repo with an incident
 diff = section(skill, "The diff: a co-change rule")

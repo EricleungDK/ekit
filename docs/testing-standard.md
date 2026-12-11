@@ -90,6 +90,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - One verify workflow for every agent: verify commands keyed by the checkout's branch (a detached HEAD: its worktree), no session id; `task-verify.py finish` is the finish gate's `done_verdict`; `finish --hook` and `hooks/copilot/ekit.json` (Copilot `agentStop`) give it to other agents; `install-pre-push` gates `git push` on `check`, never replacing a foreign hook; no task hooks; [CI doc](mech-review-ci.md#developer-machine).
 
+- One entry command (#181): `scripts/ekit.py <tool>` runs every kit tool in-process, ends a refusal, failure or crash with an `[ekit] Next:` line; `report` prints the finish report's lines; `rule-line` records a rule line per branch; `entry.md` copies `ekit.FALLBACK` (drift fails a test).
+
 ## Contents
 
 1. [Good test](#1-good-test)

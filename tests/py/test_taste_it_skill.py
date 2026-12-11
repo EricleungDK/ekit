@@ -124,12 +124,13 @@ class TestSeeding(unittest.TestCase):
 
 class TestFinishFeaturesLine(unittest.TestCase):
     def test_the_done_template_has_the_features_line(self):
-        self.assertRegex(done_branch(), r"(?m)^<the `N of M features working` line `RUN check` printed, as printed>$")
+        # #181: `ekit report` prints it (scenarios check's line, on exit 0 and 1 alike)
+        self.assertRegex(done_branch(), r"(?m)^<the `N of M features working` line `ekit report` printed, if any>$")
 
     def test_the_line_is_copied_from_check_never_counted_and_left_out_when_check_prints_none(self):
-        for text in (flat(done_branch()), flat(read("finish", "scenarios.md"))):
+        for text, source in ((flat(done_branch()), "`ekit report`"), (flat(read("finish", "scenarios.md")), "`RUN check`")):
             self.assertIn("`N of M features working`", text)
-            self.assertIn("`RUN check`", text)
+            self.assertIn(source, text)
             self.assertIn("never count by hand", text.lower())
             self.assertIn("leave the line out", text)
 
@@ -145,7 +146,7 @@ class TestFinishFeaturesLine(unittest.TestCase):
         self.assertIn("in either branch", flat(read("finish", "scenarios.md")))
         text = read("finish", "SKILL.md")
         blocked = text[text.index("### Blocked"): text.index("## Verification debt")]
-        self.assertRegex(blocked, r"(?m)^<the `N of M features working` line `RUN check` printed, as printed>$")
+        self.assertRegex(blocked, r"(?m)^<the `N of M features working` line `ekit report` printed, if any>$")
 
 
 if __name__ == "__main__":

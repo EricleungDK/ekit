@@ -156,7 +156,7 @@ The Microsoft Store's `python3` stub, when it is all there is, fails the version
 | Hook shell | `sh`, built in | nothing to do |
 | Optional tools preflight names | `sudo apt install jq ripgrep gh` / `sudo dnf install jq ripgrep gh` | `python3 -I <kit>/scripts/preflight.py` |
 
-`<kit>` is the plugin's folder, named by the `[ekit] Scenario runner:` line at session start. Preflight prints the OS,
+`<kit>` is the plugin's folder, named by the `[ekit] Scenario runner:` line at session start. The `[ekit] Entry command:` line names the one command every kit tool runs through (`<entry command> <tool> [args]`, with the Python and the kit's path filled in); a tool that refuses or fails ends with an `[ekit] Next:` line. Preflight prints the OS,
 then one line per missing tool with this OS's install command. Scenarios written as `run.py` (taste-it's default) need only that Python; a `run.sh` needs bash
 (Git Bash on Windows) and a `run.ps1` PowerShell, and reads `NOT-RUN … (env)` on a machine without it.
 

@@ -20,7 +20,9 @@ Each check prints `ok` or `FAIL`; exit 1 when any fails. Not Windows: nothing to
   and R4 n/a with one CI env entry naming `exited with status 3` (B4); a package the index lacks fails install step 2,
   which R1's note names (B5); a file named `-x.mini` reaches the parser as a path (B3); the R0 runtime half (`red
   --r0`) on a Windows target OS with a project dir below the repo root passes its census and runner controls, with a
-  runner listing `/` paths and one listing native `\\` paths (B2).
+  runner listing `/` paths and one listing native `\\` paths (B2);
+- the entry command (#181), in both parts: the line the SessionStart hook prints runs task-verify and report as
+  printed, in plain PowerShell and in Git Bash, and a refusal's next step names the entry in its own form.
 """
 import ast
 import json
@@ -523,6 +525,54 @@ def r0_runtime_on_windows(tmp):
           (rc, r0.get("note"), err[-2000:]))
 
 
+def entry_in_both_shells(tmp):
+    """#181: the entry command the SessionStart hook prints runs the kit's tools as printed, in plain PowerShell (no
+    Git Bash on PATH) and in Git Bash, from a kit path holding a ' and a space."""
+    print("entry command: the printed line runs task-verify and report in PowerShell and in Git Bash")
+    kit = os.path.join(tmp, "O'Brien entry kit")
+    shutil.copytree(SCRIPTS, os.path.join(kit, "scripts"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(os.path.join(ROOT, "hooks"), os.path.join(kit, "hooks"))
+    repo = os.path.join(tmp, "entryrepo")
+    os.mkdir(repo)
+    env = {k: v for k, v in os.environ.items() if k not in ("EKIT_PY", "EKIT_SHELL", "MSYSTEM", "SHELL")}
+    env.update(PATH=bare_path(), CLAUDE_PLUGIN_ROOT=kit, EKIT_STATE=os.path.join(tmp, "entrystate"),
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    for args in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"]):
+        subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, env=env)
+    with open(os.path.join(kit, "hooks", "hooks.json")) as f:
+        start = json.load(f)["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+    rc, out, err = ps(claude_code_fills(start, kit), env, cwd=repo, stdin=json.dumps({"session_id": "e1", "cwd": repo}))
+    try:
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    except ValueError:
+        ctx = ""
+    lines = [ln[len("[ekit] Entry command: "):] for ln in ctx.splitlines() if ln.startswith("[ekit] Entry command: ")]
+    check("SessionStart prints the entry command", rc == 0 and len(lines) == 1, (rc, out, err))
+    if not lines:
+        return
+    e, where = lines[0], launcher.shown(repo)
+    rc, out, err = ps(f"{e} task-verify --repo {where} declare -- 'git status'", env, cwd=repo)
+    check("PowerShell: the printed line declares a verify command", rc == 0 and "is a verify command" in err,
+          (e, rc, out, err))
+    rc, out, err = ps(f"{e} task-verify --repo {where} run -- 'git status'", env, cwd=repo)
+    check("PowerShell: the printed line runs it", rc == 0, (rc, out, err))
+    rc, out, err = ps(f"{e} report --repo {where}", env, cwd=repo)
+    check("PowerShell: report prints Backed by and Env, exit 0",
+          rc == 0 and "Backed by: `git status`: passed on these files" in out and "Env: " in out, (rc, out, err))
+    rc, out, err = ps(f"{e} task-verify --repo {where} check; exit $LASTEXITCODE",  # -Command: else 1 for any
+                      dict(env, EKIT_STATE=os.path.join(tmp, "empty")), cwd=repo)
+    check("PowerShell: a refusal ends with the next step in the entry's own form",
+          rc == 4 and f"{e} task-verify --repo {where} declare" in err, (rc, out, err))
+    bash = shells.find("bash")
+    if not bash:
+        check("Git Bash is installed", False, "no bash")
+        return
+    r = subprocess.run([bash, "-c", f"{e} report --repo {where}"], capture_output=True, text=True,
+                       env=dict(shells.env_for(bash, "bash"), EKIT_STATE=env["EKIT_STATE"]), cwd=repo)
+    check("Git Bash: the same printed line runs report", r.returncode == 0 and "Backed by: " in r.stdout,
+          (r.returncode, r.stdout, r.stderr))
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # → in a check's name, on a pipe read as cp1252
@@ -535,6 +585,7 @@ def main():
             parser_on_windows(tmp)
             parser_failures_on_windows(tmp)
             r0_runtime_on_windows(tmp)
+            entry_in_both_shells(tmp)  # #181: the only Windows CI job today runs this part
         print(f"windows-smoke mech: {'FAIL ' + str(len(FAILS)) if FAILS else 'ALL PASS'}")
         return 1 if FAILS else 0
     if not powershell():
@@ -553,6 +604,7 @@ def main():
         parser_on_windows(tmp)
         parser_failures_on_windows(tmp)
         r0_runtime_on_windows(tmp)
+        entry_in_both_shells(tmp)
     print(f"windows-smoke: {'FAIL ' + str(len(FAILS)) if FAILS else 'ALL PASS'}")
     return 1 if FAILS else 0
 
