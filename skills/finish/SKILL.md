@@ -13,14 +13,11 @@ Rerun the decisive commands now, such as the tests, the typecheck and the build.
 
 If the deliverable is a CLI or an app, install it as a user would, into a throwaway location. A temp venv, `npm pack` with a local install, or `cargo install --root <tmp>` will do. taste-it's drivers.md has more. Then run it there. Never install it globally or as an editable install. A built binary or a `playwright --list` is not a run.
 
-The report's `Env:` line is a copy of what `<py> -I <kit>/scripts/preflight.py --env` prints. Run that command now, plainly, in the shell that runs the verify commands. Never take the line from memory or from an earlier report.
+Every kit tool runs through one entry command. The `[ekit] Entry command:` session line names it whole. Below, `ekit` stands for that command, copied from the line. With no such line, [entry.md](entry.md) says what it is. A tool that refuses or fails ends with an `[ekit] Next:` line. Do what it says.
 
-- `<py>` is the Python that the `[ekit] Python:` session line names. That is `python3`, `py -3` or `python`, whichever comes first at version 3.9 or later. With no such line, use `python3`, else `py -3`, else `python`.
-- `<kit>` is the parent of the `scripts/` folder that the `[ekit] Scenario runner:` line names. With no such line, it is `~/.ekit`.
+Every agent runs the verify commands. If the branch has none declared, declare each with `ekit task-verify --repo <checkout> declare -- <command>`. Run each with `ekit task-verify --repo <checkout> run -- <command>`. A row whose command ran in another shell names that shell. `run` prints it. A command you ran outside the sandbox says so in its own row.
 
-A row whose command ran in another shell names that shell. `task-verify.py run` prints it. A command you ran outside the sandbox says so in its own row.
-
-Every agent runs the verify commands. Before a `## Finish: done` report, run `<py> -I <kit>/scripts/task-verify.py --repo <checkout> finish`. Exit 0 prints the lines for `Backed by:`. Exit 1 names what to run or fix, or it says the report is `## Finish: blocked`. If the branch has no verify commands declared, declare them first with `declare -- <command>` and then run them with `run -- <command>`.
+Then run `ekit report --repo <checkout>` now, plainly, in the shell that runs the verify commands. Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines. Exit 1 prints no `Backed by:` line. It names what to run or fix, or it says the report is `## Finish: blocked`.
 
 When a mech-review envelope is in view, as a PR comment or as CLI output, follow [mech.md](mech.md). When the repo has `.ekit/scenarios/`, follow [scenarios.md](scenarios.md).
 
@@ -57,23 +54,21 @@ Keep the `## Finish: done` or `## Finish: blocked` line verbatim. A stop hook re
 | <criterion> | 👤 human-only | <what the user checks>; Needs-you block below |
 Mech <head sha>: R1 <status> · R2 <status> · R3 <status> · R4 <status>
 TDD: <test> red (`<failure line>`) → green (`<cmd>` exit 0)
-<the `N of M features working` line `RUN check` printed, as printed>
-Backed by: <the lines `RUN check` and `task-verify.py finish` printed for the green, as printed>
-Env: <the line `preflight.py --env` printed>
+<the `N of M features working` line `ekit report` printed, if any>
+Backed by: <as `ekit report` printed it>
+Env: <as `ekit report` printed it>
+<each rule line `ekit report` printed>
 Verification debt: <items, or none>
 Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
-<one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>
 ```
 
 A scenario row's evidence is the `RUN run <id>` command with its `PASS <id>` line, the results.json or transcript path, and `RUN check` exit 0. List every `artifacts` path from results.json in that row, written out in full. A screenshot is one of them.
 
-A green may rest on a run you did not start, if that run was on these same files. It can be a full scenario run, yours or the scenarios step of local CI. It can be a verify command's pass. It can be the pass of a command declared to cover it with `task-verify.py covers`.
+A green may rest on a run you did not start, if that run was on these same files. It can be a full scenario run, yours or the scenarios step of local CI. It can be a verify command's pass. It can be the pass of a command declared to cover it with `ekit task-verify --repo <checkout> covers`.
 
-Copy the lines that name each green's run as printed, never from memory. `RUN check` exit 0 prints `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`. `task-verify.py --repo <checkout> finish` exit 0 prints, for each verify command, `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the Evidence cell of the ✅ row too.
+Paste the lines `ekit report` printed as one block, as printed. Never write them from memory or from an earlier report, and never count features by hand. Its `Backed by:` line names the run behind each green. The scenarios read `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`. Each verify command reads `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the Evidence cell of the ✅ row too. A seeding task (taste-it §7) is done with none of its seeded features working. [scenarios.md](scenarios.md) says when.
 
-Copy the `N of M features working` line that `RUN check` printed, as printed. Never count by hand. If `RUN check` printed no such line, leave the line out. A seeding task (taste-it §7) is done with none of its seeded features working. [scenarios.md](scenarios.md) says when.
-
-Copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line that mistake-to-check gave in the run, as written. If no rule changed in the run, leave them out.
+Until mistake-to-check records its lines with `ekit rule-line`, `ekit report` may lack one it gave in the run. Copy each such `Rule added:`, `Rule promoted:` or `Rule removed:` line below the report's lines, as written.
 
 Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result. `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
 
@@ -97,9 +92,10 @@ Needs you:
   Then: <reply "done" / paste the output here>
   Why: <what it unblocks>
 Done so far: <criteria table, as above>
-<the `N of M features working` line `RUN check` printed, as printed>
+<the `N of M features working` line `ekit report` printed, if any>
+Env: <as `ekit report` printed it>
+<each rule line `ekit report` printed>
 Verification debt: <blocked cmd → reason → where to rerun>
-<one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>
 ```
 
 A denied command keeps its exact form in the Needs-you block. The user decides what to do with it. A password prompt, such as `sudo` or an interactive login, goes under "Run in your own terminal:" and not after `!`. A blocked report says "blocked" throughout and never "done except".

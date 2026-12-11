@@ -15,7 +15,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # -I drops the script dir from sys.path
 
-import launcher  # noqa: E402 - the sys.path line above has to run first
+import ekit  # noqa: E402 - the sys.path line above has to run first
+import launcher  # noqa: E402 - imported after the sys.path line above, like the one before it
 import preflight  # noqa: E402 - imported after the sys.path line above, like the one before it
 from mech_review import adapter_file, gitio, stack_plan  # noqa: E402 - imported after the sys.path line above, like the ones before it
 
@@ -282,7 +283,11 @@ def main():
     deadline = time.monotonic() + DRIFT_SECONDS  # the drift check's and the stacks' alike: they run side by side
     py = launcher.command()
     verify = defaults(cwd, py)
-    ctx = "\n".join([RULES, f"[ekit] Python: {py}",
+    e = ekit.entry(py)
+    ctx = "\n".join([RULES, f"[ekit] Entry command: {e}",
+                     f"[ekit] `<entry command> <tool> [args]` runs a kit tool (`{e}` alone lists them); "
+                     "`<entry command> report --repo <checkout>` prints the finish report's lines.",
+                     f"[ekit] Python: {py}",
                      f"[ekit] Scenario runner: {launcher.line(os.path.join(HERE, 'scenarios.py'))}",
                      f"[ekit] Preflight (this env):\n{pf}", *drift(cwd), *verify(deadline)])
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))

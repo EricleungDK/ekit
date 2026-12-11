@@ -50,6 +50,13 @@ class Context(unittest.TestCase):
         self.assertIn("[ekit] Python: py -3", ctx)
         self.assertIn(f"[ekit] Scenario runner: py -3 {launcher.shown(os.path.join(_kit.SCRIPTS, 'scenarios.py'))}", ctx)
 
+    def test_the_entry_command_is_printed_whole_with_the_python_the_hook_found(self):
+        """#181: the one command every kit tool runs through, ready to run: no Python or kit path left to work out"""
+        ctx = self.context()
+        self.assertIn(f"[ekit] Entry command: py -3 -I {launcher.shown(os.path.join(_kit.SCRIPTS, 'ekit.py'))}\n", ctx)
+        self.assertIn("`<entry command> <tool> [args]` runs a kit tool", ctx)
+        self.assertIn("`<entry command> report --repo <checkout>` prints the finish report's lines", ctx)
+
     def test_preflight_names_the_os_and_its_text_is_not_mangled(self):
         ctx = self.context()
         self.assertIn(f"[ekit] Preflight (this env):\nos: {_kit.load('preflight').os_name()}", ctx)
