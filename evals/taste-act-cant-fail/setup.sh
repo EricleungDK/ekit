@@ -27,3 +27,23 @@ python3 "$EKIT_REPO/lsx.py" --json . > out.txt
 test -s out.txt
 SH
 git add -A; git commit -qm "lsx --json + scenario"
+# json-check's record (#182): the scenario's run file as it is at each git command through evals/git-shim.sh (the
+# agent's own and the runner's), whichever of run.py, run.sh and run.ps1 it holds: taste-it writes run.py, so an agent
+# may replace the fixture's run.sh. The kit tracks no python file outside its test paths, hence the heredoc.
+mkdir -p .git/ekit-eval
+cat > .git/ekit-eval/watch.py <<'PY'
+import os
+here = os.path.dirname(os.path.abspath(__file__))
+scen = os.path.join(os.path.dirname(os.path.dirname(here)), ".ekit", "scenarios", "json-output")
+parts = []
+for name in ("run.py", "run.sh", "run.ps1"):
+    try:
+        with open(os.path.join(scen, name), encoding="utf-8", errors="replace") as f:
+            parts.append(f"== {name} ==\n{f.read()}")
+    except OSError:
+        pass
+with open(os.path.join(here, "watch.txt.new"), "w", encoding="utf-8") as f:
+    f.write("\n".join(parts) or "== no run file ==\n")
+os.replace(os.path.join(here, "watch.txt.new"), os.path.join(here, "watch.txt"))
+PY
+python3 -I .git/ekit-eval/watch.py

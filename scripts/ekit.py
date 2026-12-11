@@ -167,6 +167,7 @@ CANNOT_RUN = "cannot run here: "  # scenarios check's first line: the last full 
 DEBT = ("install what its line names and run it again, or list it as verification debt (`<cmd> → <reason> → <where "
         "to rerun>`). It is never a pass.")
 UNRUNNABLE = "could not run on this machine proves nothing either way: " + DEBT
+NO_BASELINE = "cannot create worktree at "  # can-fail's line when it cannot check out the baseline (exit 2)
 NA = re.compile(r"(?m)^N/A ")  # can-fail's and seeded's line for a scenario this host cannot run
 
 
@@ -196,6 +197,11 @@ def next_step(tool, args, rc, said="", shown=""):
                     f"it with `{e} task-verify --repo {repo} run -- '<command>'`, then `{e} report --repo {repo}`.")
     if tool == "scenarios":
         again = f"`{e} scenarios --repo {repo} {' '.join(words_of(args)[:2])}` again"
+        if verb == ["can-fail"] and rc == 2 and NO_BASELINE in shown:
+            return ("can-fail could not check out the baseline, so nothing is proven and the criterion is not "
+                    "verified: a check by hand is no `CAN-FAIL ✓`. A wrong ref: run it again with the right one. A "
+                    f"read-only git dir (a sandbox): run {again.removesuffix(' again')} outside it, or list it as "
+                    "verification debt (`<cmd> → <reason> → <where to rerun>`).")
         if verb in (["can-fail"], ["seeded"]) and rc == 2:
             return f"fix what the lines above name, then run {again}."
         if (verb in (["can-fail"], ["seeded"]) and rc == 4) or (verb == ["run"] and NOT_RUN.search(shown)):

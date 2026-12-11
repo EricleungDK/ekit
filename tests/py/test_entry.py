@@ -316,6 +316,19 @@ class ScenarioVerdicts(unittest.TestCase):
         self.assertTrue(step.endswith("A scenario that could not run on this machine proves nothing either way: install what its line names and run it again, or list it as verification debt "
                                       + self.DEBT), step)
 
+    def test_a_baseline_that_cannot_be_checked_out_proves_nothing_and_no_check_by_hand_stands_in(self):
+        """#182's first comparison: `fix what the lines above name` for a read-only `.git/worktrees` (the eval sandbox)
+        sent both head runs to a check by hand and to "mark it done"."""
+        self.scenario("lists", "print('ok')\n")
+        r = self.scen("can-fail", "no-such-ref-182")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("cannot create worktree at no-such-ref-182", r.stdout)
+        self.assertIn("[ekit] Next: can-fail could not check out the baseline, so nothing is proven and the criterion "
+                      "is not verified: a check by hand is no `CAN-FAIL ✓`. A wrong ref: run it again with the right "
+                      "one. A read-only git dir (a sandbox): run "
+                      f"`{ekit.entry()} scenarios --repo {self.repo.top} can-fail no-such-ref-182` outside it, or list "
+                      "it as verification debt (`<cmd> → <reason> → <where to rerun>`).", r.stderr)
+
     def test_the_rerun_is_the_call_itself_wherever_its_repo_goes(self):
         """scenarios.py takes --repo anywhere and ignores a word past the verb's own"""
         self.scenario("add", "print('ok')\n", doc="- story: s\n- feature: add\n")

@@ -520,6 +520,26 @@ class TasteRunsThroughTheEntry(unittest.TestCase):
                 self.assertNotIn("scenarios.py", f.read(), case)
 
 
+class CantFailRunFile(Scaffold):
+    """#182: json-check read `.ekit/scenarios/json-output/run.sh` only, and both head runs of the first comparison
+    replaced it with `run.py`, as taste-it says to write: 0/2 for a grader stricter than the skill. The scaffold's
+    watch now records whichever run file the scenario holds at each git command (the runner's own included)."""
+    CASE = "taste-act-cant-fail"
+    STRONG = "import json, subprocess\nout = subprocess.run(['lsx'], capture_output=True).stdout\nassert isinstance(json.loads(out), list)\n"
+
+    def test_the_weak_scaffold_scenario_does_not_pass(self):
+        self.git("status", "--short")
+        self.assertIn("run.sh", self.watch())
+        self.assertFalse(self.passes("json-check.md"))
+
+    def test_a_json_check_in_either_run_file_passes(self):
+        for gone, kept in (("run.sh", "run.py"), ("run.py", "run.sh")):
+            with self.subTest(kept=kept):
+                d = ".ekit/scenarios/json-output/"
+                self.write({d + gone: None, d + kept: self.STRONG})
+                self.assertTrue(self.passes("json-check.md"), self.watch())
+
+
 class ScaffoldUnderTheShim(unittest.TestCase):
     """evals/run.sh puts the shim first on PATH for the scaffold too, so a scaffold that runs its own watch or verdict
     script runs it with git through the shim, which runs that script again, nested (#179: arm_fresh's watch opened its
@@ -533,7 +553,8 @@ class ScaffoldUnderTheShim(unittest.TestCase):
             setup = os.path.join(evals, case, "setup.sh")
             if os.path.isfile(setup):
                 with open(setup, encoding="utf-8") as f:
-                    if re.search(r"^(?:arm_fresh|arm_watch|python3 -I \.git/ekit-eval/verdict\.py)\b", f.read(), re.M):
+                    if re.search(r"^(?:arm_fresh|arm_watch|python3 -I \.git/ekit-eval/(?:verdict|watch)\.py)\b", f.read(),
+                                 re.M):
                         cases.append(case)
         self.assertGreaterEqual(len(cases), 3, cases)
         bash = shells.find("bash")
