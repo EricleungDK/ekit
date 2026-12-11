@@ -81,11 +81,11 @@ def drifted(root):
         rel = os.path.join("skills", name, COPY)
         try:
             with open(os.path.join(root, rel), encoding="utf-8", newline="") as f:
-                same = f.read() == FALLBACK
+                if f.read() == FALLBACK:
+                    continue
         except OSError:
-            same = False
-        if not same:
-            bad.append(rel)
+            pass  # a missing copy is a drifted one
+        bad.append(rel)
     return bad
 
 
@@ -100,8 +100,7 @@ def hooks():
     for groups in doc.get("hooks", {}).values():
         for g in groups:
             for h in g.get("hooks", []):
-                cmd = h.get("command", "")
-                names.update(part.split(".py")[0] for part in cmd.split("/scripts/")[1:] if ".py" in part)
+                names.update(re.findall(r"/scripts/([\w-]+)\.py", h.get("command", "")))
     return names
 
 
@@ -136,11 +135,11 @@ def repo_of(args):
 
 
 def verb_of(args):
-    """the first word past the leading `--repo DIR` / `--session ID` pairs"""
+    """[the first word past the leading `--repo DIR` / `--session ID` pairs], or [] when there is none"""
     i = 0
-    while i < len(args) and args[i] in ("--repo", "--session"):
+    while args[i:i + 1] in (["--repo"], ["--session"]):
         i += 2
-    return args[i] if i < len(args) else ""
+    return args[i:i + 1]
 
 
 TRIAGE = "classify it with the failure-triage skill before editing code"
@@ -163,7 +162,7 @@ def next_step(tool, args, rc, said=""):
     if tool == "task-verify":
         if UNWRITABLE in said:
             return f"{SANDBOX}, as the line above spells it."
-        if verb == "run":
+        if verb == ["run"]:
             if NOT_HERE in said:
                 return ("this machine lacks what the line above names: install it and run again, or list the command "
                         "as verification debt (`<cmd> → <reason> → <where to rerun>`).")
@@ -171,14 +170,14 @@ def next_step(tool, args, rc, said=""):
         if rc == 4:
             return (f"declare the branch's verify commands first: `{e} task-verify --repo {repo} declare -- "
                     f"'<command>'` once per command (its test, build and lint), then run each with `run --`.")
-        if verb in ("check", "finish"):
+        if verb in (["check"], ["finish"]):
             return (f"make each command named above pass on the files as they are: fix what is red ({TRIAGE}), run "
                     f"it with `{e} task-verify --repo {repo} run -- '<command>'`, then `{e} report --repo {repo}`.")
     if tool == "scenarios":
-        if verb == "check" and rc == 1:
+        if verb == ["check"] and rc == 1:
             return (f"run every scenario on the files as they are: `{e} scenarios --repo {repo} run`, then check again. "
                     f"A FAIL: {TRIAGE}.")
-        if verb == "run" and rc == 1:
+        if verb == ["run"] and rc == 1:
             return f"a scenario failed: {TRIAGE}, then run them all again."
     return (f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
             f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
@@ -223,10 +222,13 @@ def run_tool(tool, args):
     try:
         runpy.run_path(path, run_name="__main__")
         rc = 0
-    except SystemExit as e:
-        rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
-        if e.code is not None and not isinstance(e.code, int):
-            print(e.code, file=sys.stderr)
+    except SystemExit as e:  # sys.exit(): None is 0, a message is printed and is 1, as Python itself exits
+        rc = e.code
+        if rc is None:
+            rc = 0
+        elif not isinstance(rc, int):
+            print(rc, file=sys.stderr)
+            rc = 1
     except Exception:  # noqa: BLE001 - a crash is reported with its traceback and a next step, never swallowed
         sys.stderr = err
         return crashed(tool)
@@ -288,7 +290,7 @@ def rule_line(args):
     three lines that change a rule are kept (the finish report lists those); the same line twice is kept once."""
     repo, words = split_repo(args)
     line = " ".join(" ".join(words).split())
-    if not line.startswith(RULE_PREFIXES) or not line[len(line.split(":")[0]) + 1:].strip():
+    if not line.startswith(RULE_PREFIXES):  # spaces collapsed: a prefix with nothing after it lost its space
         print(RULE_USAGE, file=sys.stderr)
         say_next("record only a `Rule added:`, `Rule promoted:` or `Rule removed:` line, as mistake-to-check gave it; "
                  "any other result line (`No check:`, `Made impossible:`, `Environment fix:`) is not a finish report "
@@ -330,10 +332,9 @@ def report(args):
     sc = script("scenarios")
     fresh, features = [], []
     if os.path.isdir(sc.root(top)):
-        rc, out = captured(sc.cmd_check, top)
+        _, out = captured(sc.cmd_check, top)
         features = [ln for ln in out if FEATURES.fullmatch(ln)]
-        if rc == 0 and out:
-            fresh = out[:1]
+        fresh = [ln for ln in out if ln.startswith("fresh PASS")]
     rc, out = captured(tv.cmd_finish, top)
     lines = list(features)
     if rc == 0:
@@ -344,8 +345,8 @@ def report(args):
     if rc == 0:
         return 0
     sys.stdout.flush()
-    print("\n".join(ln[len("task-verify: "):] if ln.startswith("task-verify: ") else ln for ln in out),
-          file=sys.stderr)
+    for ln in out:
+        print(ln.removeprefix("task-verify: "), file=sys.stderr)
     e, shown = entry(), launcher.shown(top)
     say_next(f"fix what the line above names, then run this again. No verify command yet: `{e} task-verify --repo "
              f"{shown} declare -- '<command>'`. A red or stale one: `{e} task-verify --repo {shown} run -- "
