@@ -1588,6 +1588,20 @@ class TestNextLines(unittest.TestCase):
                               "every scenario again (`run`), or give a blocked report (`## Finish: blocked`) that "
                               "names each scenario as verification debt.\n")
 
+    def test_a_check_after_a_failing_or_stale_run_names_no_blocked_report(self):
+        """a real failure goes to failure-triage, and a run on other files proves nothing now: neither is a blocked
+        report's verification debt"""
+        self.scenario("lists", FAILS)
+        self.cli("run")
+        code, out, err = self.cli("check")
+        self.assertEqual((code, out.splitlines()[0], err), (1, "last run FAIL", ""))
+        shutil.rmtree(os.path.join(self.repo, ".ekit", "scenarios", "lists"))
+        self.no_bash()
+        self.cli("run")
+        write(self.repo, "app.txt", "v2\n")
+        code, out, err = self.cli("check")
+        self.assertEqual((code, out, err), (1, "stale: tree changed since run\n", ""))
+
     def test_a_seeded_scenario_that_passes_checks_nothing_yet(self):
         self.scenario("add", PASSES, feature="add")
         self.assertEqual(self.cli("seeded", "add"), (
