@@ -16,7 +16,7 @@ Black-box brief: only acceptance criteria + install/launch steps as a user gets 
 
 ## 2. Scenarios
 
-Runner (`RUN` below): the `[ekit] Scenario runner:` session-context line (absolute path; same in plugin and cloud installs). Absent (no hooks): `<py> ~/.ekit/scripts/scenarios.py` (`<py>`: first 3.9+ of `python3`, `py -3`, `python`); missing → first `git clone --depth 1 https://github.com/EricleungDK/ekit ~/.ekit` (`<kit>` = `~/.ekit`).
+Runner: every kit tool runs through one entry command, named whole on the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. Below, `ekit` stands for that command, copied from the line, and `RUN` for `ekit scenarios`. Its output says what happened; a call that is not green ends with an `[ekit] Next:` line saying what that means and what to run next: do it.
 
 Layout, committed in the repo:
 
@@ -34,12 +34,9 @@ Layout, committed in the repo:
 - **expected**: observable result
 - **feature**: seeded scenario (§7) only: asked-for feature it proves, `- feature: <name>`; shared by that feature's scenarios
 
-Write the run file as `run.py` (hooks' Python, any OS). Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (`pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones still run where their shell exists. One run file per folder. `run.ps1` exit: its `exit N`, else 1 on a stopping error, else last native command's code; one handling a native command's failure ends `exit 0`. Scenario authors: write to the temp cwd only, and put files for a person (screenshots first) in `EKIT_ARTIFACT_DIR`. Runner:
-- two or more run files in a folder → FAIL naming them; no `SCENARIO.md` → FAIL
-- host lacks the run file's shell → `NOT-RUN <id>: ... (env)`, never PASS: verification debt (finish skill)
+Write the run file as `run.py` (hooks' Python, any OS). Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (`pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones still run where their shell exists. One run file per folder. `run.ps1` exit: its `exit N`, else 1 on a stopping error, else last native command's code; one handling a native command's failure ends `exit 0`. Scenario authors: write to the temp cwd only (a write into `EKIT_REPO` fails the run), and put files for a person (screenshots first) in `EKIT_ARTIFACT_DIR`. Runner:
 - nothing under `fixtures/` is a scenario, even with its own run file
 - cwd: fresh temp dir; env `EKIT_REPO`, `EKIT_SCENARIO_DIR`, `EKIT_ARTIFACT_DIR`, `EKIT_PARENT_DIR` (child reuses parent's setup, fixtures)
-- write to temp cwd only: a write into `EKIT_REPO` fails the run (untracked Python bytecode excepted)
 - sets `PYTHONDONTWRITEBYTECODE=1` (a bytecode-caching test must unset it: `unset`, `os.environ.pop`); drops caller's `PYTHONOPTIMIZE`, `PYTHONSAFEPATH`, `PYTHONINSPECT`
 - files for a person, screenshots first → `EKIT_ARTIFACT_DIR`: kept beside the transcript, listed under `artifacts` in results.json
 
@@ -57,11 +54,11 @@ Before writing, name scenarios read and files to create/edit.
 
 | Command | Use |
 |---|---|
-| `RUN run` | all |
-| `RUN run <id>` | one + children (fix loop) |
-| `RUN check` | exit 0 iff fresh PASS for current tree; after filtered `run <id>`: "partial run" → full `RUN run`; only `NOT-RUN` reds → `cannot run here: <id>: <reason>; ...`. Any `- feature:` marker → full `RUN run` and fresh `RUN check` end `N of M features working` (N: features whose scenarios all PASS) |
-| `RUN can-fail <baseline-ref>` | `CAN-FAIL ✓ <id>`; `CANNOT FAIL <id>`: passes at baseline (exit 1); `N/A <id>: <reason> (env)`: unrunnable here, no proof (exit 4); `ERROR <id>`: two or more run files (exit 2). Any run file type |
-| `RUN seeded <id>` | seeded scenario (§7) + children, files as they are: `SEEDED ✓ <id>: fails on the repo as it is: <reason>: <its last line>` (stderr, else stdout), then kept transcript (exit 0); `CHECKS NOTHING YET <id>`: passes before its feature exists (exit 1); `N/A <id>` (env, exit 4); `ERROR <id>` naming: no or an empty `- feature:` line, a feature line in another form, two or more run files, a write into the repo (exit 2). Writes no results.json |
+| `RUN run` | all; records a full pass for the files as they are |
+| `RUN run <id>` | one + children (fix loop); never backs a green |
+| `RUN check` | is there a fresh full PASS for the files as they are (the Stop gate's question) |
+| `RUN can-fail <baseline-ref>` | does each scenario fail at the baseline (`CAN-FAIL ✓ <id>`) |
+| `RUN seeded <id>` | does a seeded scenario (§7) and its children fail on the files as they are (`SEEDED ✓ <id>`); writes no results.json |
 | `RUN tree-hash` | current tree hash |
 
 Evidence = runner's `PASS`/`FAIL` lines + results.json (`<git dir>/ekit/`, transcripts beside; each scenario's last failed transcript kept in `failed/` until its next failure), never taster's say-so. Any file edit stales a PASS; committing the tested tree doesn't (hash = tree content). Stop gate wants a **fresh PASS**. Missing driver tool (preflight warns) → unrunnable: verification debt (finish skill), not skipped.
@@ -71,7 +68,7 @@ Evidence = runner's `PASS`/`FAIL` lines + results.json (`<git dir>/ekit/`, trans
 Done when all hold:
 - every acceptance criterion in ≥1 scenario's **covers**
 - ≥1 misuse or failure scenario for the change
-- every scenario covering this change's criteria `CAN-FAIL ✓` at baseline; `CANNOT FAIL` proves nothing → rewrite assertion, rerun `can-fail` (fine if covering only pre-existing behaviour: regression guard)
+- every scenario covering this change's criteria `CAN-FAIL ✓` at baseline; one covering only pre-existing behaviour may stay `CANNOT FAIL` (regression guard)
 - `RUN run` exit 0, then `RUN check` exit 0
 
 A seeding task (§7) has its own bar (its scenarios fail by design). Done when: every approved proposal written, each one's last `RUN seeded <id>` `SEEDED ✓`, and after a full `RUN run`, `RUN check`'s features line shows none of the newly seeded features works: N as before the seeding, M grown by the features seeded (`0 of M` in a new app).
@@ -106,8 +103,8 @@ New app, or features described before their code: seed user-level scenarios firs
 4. Each: a `run.py` (shell only if the user asks) installing and driving the feature as a user, asserting the expected result; `- feature: <name>` in its `SCENARIO.md`.
 5. Right after writing each one: `RUN seeded <id>`.
    - `SEEDED ✓ <id>`. Read why it failed: the reason on its `SEEDED ✓` line, and its transcript. If it fails for another reason than the missing feature (syntax error, wrong path, broken fixture) it is broken: repair it, run `RUN seeded <id>` again. Seeded once it fails on the missing feature.
-   - `CHECKS NOTHING YET <id>`: report it as "checks nothing yet"; not seeded until `RUN seeded <id>` fails it: tighten assertion, rerun.
-   - `N/A <id>`: verification debt. `ERROR <id>`: fix what it names, rerun.
+   - `CHECKS NOTHING YET <id>`: report it as "checks nothing yet" until a rerun is `SEEDED ✓`.
+   - Any other line: do what its `[ekit] Next:` line says.
 6. Full `RUN run`, then `RUN check`. A seeding task (scenarios written, no feature built) reports with the finish skill's Done branch, by the §4 seeding bar: each proposal (written as proposed, as reworded, or rejected: not written), each written one's `RUN seeded` line, the `N of M features working` line `RUN check` printed.
 
 Seeded scenarios stay red until their feature works; `RUN run` and `RUN check` count them in `N of M features working`.

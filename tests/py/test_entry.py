@@ -250,6 +250,95 @@ class NextStep(unittest.TestCase):
         self.assertIn("https://github.com/EricleungDK/ekit/issues", r.stderr)
 
 
+class ScenarioVerdicts(unittest.TestCase):
+    """#182: the runner's own output says what each verdict means and what to run next, so taste-it lists none of them.
+    Each row is a real run through the entry command on a throwaway repo."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def scenario(self, sid, body, doc="- story: s\n"):
+        self.repo.write(f".ekit/scenarios/{sid}/SCENARIO.md", doc)
+        self.repo.write(f".ekit/scenarios/{sid}/run.py", body)
+
+    def scen(self, *words):
+        return run("scenarios", "--repo", self.repo.top, *words)
+
+    def test_a_scenario_that_passes_on_the_baseline_proves_nothing_and_names_the_rerun(self):
+        self.scenario("lists", "print('ok')\n")
+        r = self.scen("can-fail", "HEAD")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("CANNOT FAIL lists: passes on baseline HEAD", r.stdout)
+        self.assertIn("[ekit] Next: a CANNOT FAIL scenario passes without the change, so it proves nothing about it: "
+                      "tighten its assertion until it fails on the baseline, then run "
+                      f"`{ekit.entry()} scenarios --repo {self.repo.top} can-fail HEAD` again. One that guards only "
+                      "behaviour older than the baseline may stay as it is.", r.stderr)
+
+    def unrunnable(self):
+        """this machine has no bash: a run.sh scenario cannot run here (env)"""
+        import shells  # the module scenarios.py imports (scripts/ is on sys.path once ekit is loaded)
+        patch = mock.patch.object(shells, "find", lambda name: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.repo.write(".ekit/scenarios/win/SCENARIO.md", "- story: s\n- feature: win\n")
+        self.repo.write(".ekit/scenarios/win/run.sh", "exit 0\n")
+
+    DEBT = "(`<cmd> → <reason> → <where to rerun>`). It is never a pass."
+
+    def test_a_scenario_this_machine_cannot_run_proves_nothing_either_way(self):
+        self.unrunnable()
+        for words, rc, said in ((["can-fail", "HEAD"], 4, "N/A win: bash is not on this machine (env)"),
+                                (["seeded", "win"], 4, "N/A win: bash is not on this machine (env)"),
+                                (["run"], 1, "NOT-RUN win: bash is not on this machine (env)")):
+            with self.subTest(words=words):
+                r = self.scen(*words)
+                self.assertEqual(r.returncode, rc, r.stderr)
+                self.assertIn(said, r.stdout)
+                self.assertIn("[ekit] Next: a scenario that could not run on this machine proves nothing either way: "
+                              "install what its line names and run it again, or list it as verification debt "
+                              + self.DEBT, r.stderr)
+
+    def test_a_check_after_a_run_this_machine_could_not_finish_names_the_blocked_report(self):
+        self.unrunnable()
+        self.scen("run")
+        r = self.scen("check")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("cannot run here: win: bash is not on this machine (env)", r.stdout)
+        self.assertIn("[ekit] Next: the last full run failed only on what this machine lacks: install it and run "
+                      f"`{ekit.entry()} scenarios --repo {self.repo.top} run` again, or give a blocked report "
+                      "(`## Finish: blocked`) that names each scenario as verification debt.", r.stderr)
+
+    def test_a_failing_scenario_still_goes_to_failure_triage(self):
+        self.scenario("lists", "raise SystemExit(1)\n")
+        r = self.scen("run")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("[ekit] Next: a scenario failed: classify it with the failure-triage skill", r.stderr)
+
+    def test_a_seeded_scenario_that_passes_checks_nothing_yet(self):
+        self.scenario("add", "print('ok')\n", doc="- story: s\n- feature: add\n")
+        r = self.scen("seeded", "add")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("CHECKS NOTHING YET add: passes on the repo as it is", r.stdout)
+        self.assertIn("[ekit] Next: a CHECKS NOTHING YET scenario passes before its feature exists, so it is not "
+                      "seeded: tighten its assertion until it fails on the repo as it is, then run "
+                      f"`{ekit.entry()} scenarios --repo {self.repo.top} seeded add` again.", r.stderr)
+
+    def test_an_error_names_the_fix_and_the_same_call_again(self):
+        self.scenario("add", "raise SystemExit(1)\n")  # no `- feature:` line
+        self.repo.write(".ekit/scenarios/two/SCENARIO.md", "- story: s\n")
+        self.repo.write(".ekit/scenarios/two/run.py", "raise SystemExit(1)\n")
+        self.repo.write(".ekit/scenarios/two/run.sh", "exit 1\n")
+        e, d = ekit.entry(), self.repo.top
+        for words, said, again in ((["seeded", "add"], "ERROR add: SCENARIO.md has no `- feature:` line", "seeded add"),
+                                   (["can-fail", "HEAD"], "ERROR two: more than one run file", "can-fail HEAD")):
+            with self.subTest(words=words):
+                r = self.scen(*words)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(said, r.stdout)
+                self.assertIn(f"[ekit] Next: fix what the lines above name, then run "
+                              f"`{e} scenarios --repo {d} {again}` again.", r.stderr)
+
+
 class Hookless(unittest.TestCase):
     """An install without hooks finds the entry command from the skill folder alone: each skill on the entry command
     keeps entry.md, a copy of ekit.FALLBACK, its one source."""
@@ -314,6 +403,37 @@ class FinishOnTheEntry(unittest.TestCase):
         self.assertIn("[entry.md](entry.md)", text)
         self.assertIn("`ekit report --repo <checkout>`", text)
         self.assertIn("`ekit task-verify --repo <checkout> declare -- <command>`", text)
+
+
+class TasteItOnTheEntry(unittest.TestCase):
+    """#182: taste-it and its drivers.md run the runner through the entry command, and leave its verdicts to its output."""
+
+    def text(self, name):
+        with open(os.path.join(_kit.ROOT, "skills", "taste-it", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_no_placeholder_for_the_python_or_the_kit_and_no_python_fallback_rule(self):
+        for name in ("SKILL.md", "drivers.md"):
+            for gone in ("<py>", "<kit>", "py -3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                         "scenarios.py"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
+        self.assertNotIn("python3", self.text("SKILL.md"))  # drivers.md's python3 drives a user's CLI, not the kit
+
+    def test_it_runs_the_runner_through_the_entry_command_and_follows_its_next_line(self):
+        text = " ".join(self.text("SKILL.md").split())
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("[entry.md](entry.md)", text)
+        self.assertIn("`RUN` for `ekit scenarios`", text)
+        self.assertIn("`[ekit] Next:`", text)
+
+    def test_the_runner_verdicts_and_exit_codes_are_not_listed(self):
+        """what each verdict means and what to run next is the runner's own output (ScenarioVerdicts)"""
+        text = " ".join(self.text("SKILL.md").split())
+        for gone in ("exit 1", "exit 2", "exit 4", "(env)", "`N/A <id>", "`ERROR <id>", "`NOT-RUN", "partial run",
+                     "cannot run here", "passes at baseline", "two or more run files"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
 
 
 class RuleLine(unittest.TestCase):

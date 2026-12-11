@@ -134,12 +134,17 @@ def repo_of(args):
     return "."
 
 
-def verb_of(args):
-    """[the first word past the leading `--repo DIR` / `--session ID` pairs], or [] when there is none"""
+def words_of(args):
+    """the words past the leading `--repo DIR` / `--session ID` pairs: the verb, then its own words"""
     i = 0
     while args[i:i + 1] in (["--repo"], ["--session"]):
         i += 2
-    return args[i:i + 1]
+    return args[i:]
+
+
+def verb_of(args):
+    """[the first word past the leading `--repo DIR` / `--session ID` pairs], or [] when there is none"""
+    return words_of(args)[:1]
 
 
 TRIAGE = "classify it with the failure-triage skill before editing code"
@@ -150,10 +155,17 @@ SANDBOX = "the sandbox keeps the git dir read-only: run the same command outside
 FEATURES = re.compile(r"\d+ of \d+ features working")  # scenarios check's features line, on exit 0 and 1 alike
 
 
-def next_step(tool, args, rc, said=""):
+NOT_RUN = re.compile(r"(?m)^NOT-RUN: \d+/\d+ scenarios$")  # scenarios run's verdict: nothing failed, one could not run
+CANNOT_RUN = "cannot run here: "  # scenarios check's first line: the last full run failed only on what this host lacks
+DEBT = ("install what its line names and run it again, or list it as verification debt (`<cmd> → <reason> → <where "
+        "to rerun>`). It is never a pass.")
+
+
+def next_step(tool, args, rc, said="", shown=""):
     """the `[ekit] Next:` text for a tool that exited rc (not 0). said: what the tool itself wrote to stderr (never a
     child's output: `task-verify run` exits with its command's own code, so the code alone cannot tell a refusal
-    from a command that exited 2)."""
+    from a command that exited 2). shown: what it wrote to stdout, read for the scenario runner only, whose verdict
+    lines go there (a scenario's own output goes to its transcript)."""
     e, repo = entry(), repo_of(args)
     if REFUSED in said:
         return (f"the words were refused: the usage line above names the ones {tool} takes. Fix the call and run it "
@@ -174,6 +186,22 @@ def next_step(tool, args, rc, said=""):
             return (f"make each command named above pass on the files as they are: fix what is red ({TRIAGE}), run "
                     f"it with `{e} task-verify --repo {repo} run -- '<command>'`, then `{e} report --repo {repo}`.")
     if tool == "scenarios":
+        again = f"`{e} scenarios --repo {repo} {' '.join(words_of(args)[:2])}` again"
+        if verb in (["can-fail"], ["seeded"]) and rc == 2:
+            return f"fix what the lines above name, then run {again}."
+        if verb in (["can-fail"], ["seeded"]) and rc == 4 or verb == ["run"] and NOT_RUN.search(shown):
+            return f"a scenario that could not run on this machine proves nothing either way: {DEBT}"
+        if verb == ["can-fail"] and rc == 1:
+            return ("a CANNOT FAIL scenario passes without the change, so it proves nothing about it: tighten its "
+                    f"assertion until it fails on the baseline, then run {again}. One that guards only behaviour "
+                    "older than the baseline may stay as it is.")
+        if verb == ["seeded"] and rc == 1:
+            return ("a CHECKS NOTHING YET scenario passes before its feature exists, so it is not seeded: tighten its "
+                    f"assertion until it fails on the repo as it is, then run {again}.")
+        if verb == ["check"] and rc == 1 and shown.startswith(CANNOT_RUN):
+            return (f"the last full run failed only on what this machine lacks: install it and run `{e} scenarios "
+                    f"--repo {repo} run` again, or give a blocked report (`## Finish: blocked`) that names each "
+                    "scenario as verification debt.")
         if verb == ["check"] and rc == 1:
             return (f"run every scenario on the files as they are: `{e} scenarios --repo {repo} run`, then check again. "
                     f"A FAIL: {TRIAGE}.")
@@ -216,9 +244,9 @@ def crashed(tool):
 def run_tool(tool, args):
     """scripts/<tool>.py with args as its argv, in this process; its exit code"""
     path = os.path.join(HERE, tool + ".py")
-    argv, err = sys.argv, sys.stderr
-    sys.argv, sys.stderr = [path, *args], Tee(err)
-    tee = sys.stderr
+    argv, err, out = sys.argv, sys.stderr, sys.stdout
+    sys.argv, sys.stderr, sys.stdout = [path, *args], Tee(err), Tee(out)
+    tee, shown = sys.stderr, sys.stdout
     try:
         runpy.run_path(path, run_name="__main__")
         rc = 0
@@ -230,12 +258,12 @@ def run_tool(tool, args):
             print(rc, file=sys.stderr)
             rc = 1
     except Exception:  # noqa: BLE001 - a crash is reported with its traceback and a next step, never swallowed
-        sys.stderr = err
+        sys.stderr, sys.stdout = err, out
         return crashed(tool)
     finally:
-        sys.argv, sys.stderr = argv, err
+        sys.argv, sys.stderr, sys.stdout = argv, err, out
     if rc:
-        say_next(next_step(tool, args, rc, "".join(tee.kept)))
+        say_next(next_step(tool, args, rc, "".join(tee.kept), "".join(shown.kept)))
     return rc
 
 

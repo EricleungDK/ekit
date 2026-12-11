@@ -106,20 +106,15 @@ class TestSeeding(unittest.TestCase):
         self.assertIn("Right after writing each one: `RUN seeded <id>`", s)
         self.assertIn("`SEEDED ✓ <id>`", s)
         self.assertIn("`CHECKS NOTHING YET <id>`", s)
-        self.assertIn('report it as "checks nothing yet"', s)
-        self.assertIn("not seeded until `RUN seeded <id>` fails it", s)
+        self.assertIn('report it as "checks nothing yet" until a rerun is `SEEDED ✓`', s)
+        # #182: what to rerun is the runner's `[ekit] Next:` line (test_entry.ScenarioVerdicts)
+        self.assertIn("Any other line: do what its `[ekit] Next:` line says", s)
 
-    def test_the_run_table_has_the_seeded_check_with_each_exit(self):
-        t = flat(section(read("taste-it", "SKILL.md"), "3. Run"))
-        self.assertRegex(t, r"\| `RUN seeded <id>` \|[^|]*`SEEDED ✓ <id>[:`][^|]*`CHECKS NOTHING YET <id>`[^|]*\|")
-        self.assertIn("`N of M features working`", t)
-
-    def test_the_seeded_row_names_every_error_and_the_line_with_its_reason(self):
+    def test_the_run_table_has_the_seeded_check(self):
+        # #182: its verdicts, exit codes and errors are the runner's own output (test_scenarios, test_entry)
         row = [x for x in read("taste-it", "SKILL.md").splitlines() if x.startswith("| `RUN seeded <id>` |")][0]
-        self.assertIn("`SEEDED ✓ <id>: fails on the repo as it is: <reason>: <its last line>`", row)
-        for error in ("no or an empty `- feature:` line", "a feature line in another form", "two or more run files",
-                      "a write into the repo"):
-            self.assertIn(error, row)
+        self.assertIn("seeded scenario (§7) and its children fail on the files as they are (`SEEDED ✓ <id>`)", row)
+        self.assertIn("writes no results.json", row)
 
 
 class TestFinishFeaturesLine(unittest.TestCase):
