@@ -117,6 +117,20 @@ class TestSeeding(unittest.TestCase):
         self.assertIn("writes no results.json", row)
 
 
+class TestNextLine(unittest.TestCase):
+    """#182: the skill follows the runner's `[ekit] Next:` line, except where its own steps expect a red run (a bug's
+    scenario before its fix, a seeded scenario before its feature): that line would send it to failure-triage."""
+
+    def test_a_red_run_the_skill_expects_follows_the_skills_own_step(self):
+        s = flat(section(read("taste-it", "SKILL.md"), "2. Scenarios"))
+        self.assertIn("a call that is not green ends with an `[ekit] Next:` line", s)
+        self.assertIn("A red run §6 or §7 expects (a bug's scenario before its fix, a seeded scenario before its "
+                      "feature) follows that section's steps, not the Next line", s)
+
+    def test_the_features_line_says_what_it_counts(self):
+        self.assertIn("N: features whose scenarios all PASS", flat(section(read("taste-it", "SKILL.md"), "4. Quality bar")))
+
+
 class TestFinishFeaturesLine(unittest.TestCase):
     def test_the_done_template_has_the_features_line(self):
         # #181: `ekit report` prints it (scenarios check's line, on exit 0 and 1 alike)

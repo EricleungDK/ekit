@@ -135,11 +135,18 @@ def repo_of(args):
 
 
 def words_of(args):
-    """the words past the leading `--repo DIR` / `--session ID` pairs: the verb, then its own words"""
-    i = 0
-    while args[i:i + 1] in (["--repo"], ["--session"]):
-        i += 2
-    return args[i:]
+    """the call's words less its `--repo DIR` / `--session ID` pairs, which a tool takes anywhere before `--`: the
+    verb, then its own words (and from `--` on, a command's own, as given)"""
+    words, i = [], 0
+    while i < len(args):
+        if args[i] == "--":
+            return words + args[i:]
+        if args[i] in ("--repo", "--session"):
+            i += 2
+            continue
+        words.append(args[i])
+        i += 1
+    return words
 
 
 def verb_of(args):
@@ -159,6 +166,8 @@ NOT_RUN = re.compile(r"(?m)^NOT-RUN: \d+/\d+ scenarios$")  # scenarios run's ver
 CANNOT_RUN = "cannot run here: "  # scenarios check's first line: the last full run failed only on what this host lacks
 DEBT = ("install what its line names and run it again, or list it as verification debt (`<cmd> → <reason> → <where "
         "to rerun>`). It is never a pass.")
+UNRUNNABLE = "could not run on this machine proves nothing either way: " + DEBT
+NA = re.compile(r"(?m)^N/A ")  # can-fail's and seeded's line for a scenario this host cannot run
 
 
 def next_step(tool, args, rc, said="", shown=""):
@@ -189,15 +198,16 @@ def next_step(tool, args, rc, said="", shown=""):
         again = f"`{e} scenarios --repo {repo} {' '.join(words_of(args)[:2])}` again"
         if verb in (["can-fail"], ["seeded"]) and rc == 2:
             return f"fix what the lines above name, then run {again}."
-        if verb in (["can-fail"], ["seeded"]) and rc == 4 or verb == ["run"] and NOT_RUN.search(shown):
-            return f"a scenario that could not run on this machine proves nothing either way: {DEBT}"
+        if (verb in (["can-fail"], ["seeded"]) and rc == 4) or (verb == ["run"] and NOT_RUN.search(shown)):
+            return f"a scenario that {UNRUNNABLE}"
+        also = f" A scenario that {UNRUNNABLE}" if NA.search(shown) else ""  # exit 1 outranks an N/A's exit 4
         if verb == ["can-fail"] and rc == 1:
             return ("a CANNOT FAIL scenario passes without the change, so it proves nothing about it: tighten its "
                     f"assertion until it fails on the baseline, then run {again}. One that guards only behaviour "
-                    "older than the baseline may stay as it is.")
+                    f"older than the baseline may stay as it is.{also}")
         if verb == ["seeded"] and rc == 1:
             return ("a CHECKS NOTHING YET scenario passes before its feature exists, so it is not seeded: tighten its "
-                    f"assertion until it fails on the repo as it is, then run {again}.")
+                    f"assertion until it fails on the repo as it is, then run {again}.{also}")
         if verb == ["check"] and rc == 1 and shown.startswith(CANNOT_RUN):
             return (f"the last full run failed only on what this machine lacks: install it and run `{e} scenarios "
                     f"--repo {repo} run` again, or give a blocked report (`## Finish: blocked`) that names each "
@@ -218,7 +228,7 @@ def say_next(text):
 
 
 class Tee:
-    """stderr as the tool writes it: passed on at once, and kept for next_step to read"""
+    """a stream (stderr, stdout) as the tool writes it: passed on at once, and kept for next_step to read"""
 
     def __init__(self, to):
         self.to, self.kept = to, []
@@ -246,7 +256,7 @@ def run_tool(tool, args):
     path = os.path.join(HERE, tool + ".py")
     argv, err, out = sys.argv, sys.stderr, sys.stdout
     sys.argv, sys.stderr, sys.stdout = [path, *args], Tee(err), Tee(out)
-    tee, shown = sys.stderr, sys.stdout
+    err_kept, out_kept = sys.stderr, sys.stdout
     try:
         runpy.run_path(path, run_name="__main__")
         rc = 0
@@ -263,7 +273,7 @@ def run_tool(tool, args):
     finally:
         sys.argv, sys.stderr, sys.stdout = argv, err, out
     if rc:
-        say_next(next_step(tool, args, rc, "".join(tee.kept), "".join(shown.kept)))
+        say_next(next_step(tool, args, rc, "".join(err_kept.kept), "".join(out_kept.kept)))
     return rc
 
 

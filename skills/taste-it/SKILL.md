@@ -16,7 +16,7 @@ Black-box brief: only acceptance criteria + install/launch steps as a user gets 
 
 ## 2. Scenarios
 
-Runner: every kit tool runs through one entry command, named whole on the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. Below, `ekit` stands for that command, copied from the line, and `RUN` for `ekit scenarios`. Its output says what happened; a call that is not green ends with an `[ekit] Next:` line saying what that means and what to run next: do it.
+Runner: every kit tool runs through one entry command, named whole on the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. Below, `ekit` stands for that command, copied from the line, and `RUN` for `ekit scenarios`. Its output says what happened; a call that is not green ends with an `[ekit] Next:` line saying what that means and what to run next: do it. A red run §6 or §7 expects (a bug's scenario before its fix, a seeded scenario before its feature) follows that section's steps, not the Next line.
 
 Layout, committed in the repo:
 
@@ -71,7 +71,7 @@ Done when all hold:
 - every scenario covering this change's criteria `CAN-FAIL ✓` at baseline; one covering only pre-existing behaviour may stay `CANNOT FAIL` (regression guard)
 - `RUN run` exit 0, then `RUN check` exit 0
 
-A seeding task (§7) has its own bar (its scenarios fail by design). Done when: every approved proposal written, each one's last `RUN seeded <id>` `SEEDED ✓`, and after a full `RUN run`, `RUN check`'s features line shows none of the newly seeded features works: N as before the seeding, M grown by the features seeded (`0 of M` in a new app).
+A seeding task (§7) has its own bar (its scenarios fail by design). Done when: every approved proposal written, each one's last `RUN seeded <id>` `SEEDED ✓`, and after a full `RUN run`, `RUN check`'s features line (`N of M features working`; N: features whose scenarios all PASS) shows none of the newly seeded features works: N as before the seeding, M grown by the features seeded (`0 of M` in a new app).
 
 ## 5. Verdicts
 

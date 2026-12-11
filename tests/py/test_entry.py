@@ -298,6 +298,31 @@ class ScenarioVerdicts(unittest.TestCase):
                               "install what its line names and run it again, or list it as verification debt "
                               + self.DEBT, r.stderr)
 
+    def test_an_n_a_beside_a_cannot_fail_still_gets_its_step(self):
+        """exit 1 outranks exit 4: the N/A line's step follows the CANNOT FAIL one, never dropped"""
+        self.unrunnable()
+        self.scenario("lists", "print('ok')\n")
+        r = self.scen("can-fail", "HEAD")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("[ekit] Next: a CANNOT FAIL scenario passes without the change", r.stderr)
+        self.assertIn("may stay as it is. A scenario that could not run on this machine proves nothing either way: install what its line names and run it again, or list it as verification debt "
+                      + self.DEBT, r.stderr)
+
+    def test_an_n_a_beside_a_checks_nothing_yet_still_gets_its_step(self):
+        step = ekit.next_step("scenarios", ["seeded", "add"], 1, "",
+                              "CHECKS NOTHING YET add: passes on the repo as it is\nN/A add/win: bash is not on this "
+                              "machine (env)\n")
+        self.assertTrue(step.startswith("a CHECKS NOTHING YET scenario"), step)
+        self.assertTrue(step.endswith("A scenario that could not run on this machine proves nothing either way: install what its line names and run it again, or list it as verification debt "
+                                      + self.DEBT), step)
+
+    def test_the_rerun_is_the_call_itself_wherever_its_repo_goes(self):
+        """scenarios.py takes --repo anywhere and ignores a word past the verb's own"""
+        self.scenario("add", "print('ok')\n", doc="- story: s\n- feature: add\n")
+        r = run("scenarios", "seeded", "--repo", self.repo.top, "add", "extra")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"then run `{ekit.entry()} scenarios --repo {self.repo.top} seeded add` again.", r.stderr)
+
     def test_a_check_after_a_run_this_machine_could_not_finish_names_the_blocked_report(self):
         self.unrunnable()
         self.scen("run")
