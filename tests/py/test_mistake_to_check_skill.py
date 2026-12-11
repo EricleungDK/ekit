@@ -150,13 +150,17 @@ class TestFinishReport(unittest.TestCase):
         text = read("finish", "SKILL.md")
         done = text[text.index("### Done"): text.index("### Blocked")]
         blocked = text[text.index("### Blocked"): text.index("## Verification debt")]
-        line = "<one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>"
+        line = "<each rule line `ekit report` printed>"  # #181: report prints the recorded lines
         self.assertIn(line, done)
         self.assertIn(line, blocked)
 
     def test_finish_says_where_the_lines_come_from_and_when_there_are_none(self):
         s = flat(read("finish", "SKILL.md"))
-        self.assertIn("Copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line that mistake-to-check gave", s)
+        # #181: `ekit report` prints the recorded lines; until mistake-to-check records them (#183) one given in chat
+        # is copied below them
+        self.assertIn("Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines.", s)
+        self.assertIn("Until mistake-to-check records its lines with `ekit rule-line`, `ekit report` may lack one it "
+                      "gave in the run. Copy each such `Rule added:`, `Rule promoted:` or `Rule removed:` line", s)
         self.assertIn("If no rule changed in the run, leave them out.", s)
 
 
