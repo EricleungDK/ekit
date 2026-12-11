@@ -75,7 +75,7 @@ Copy the `N of M features working` line that `RUN check` printed, as printed. Ne
 
 Copy each `Rule added:`, `Rule promoted:` and `Rule removed:` line that mistake-to-check gave in the run, as written. If no rule changed in the run, leave them out.
 
-Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result. `Run:` is what the user does, as written: a command to type or a click path, taken from the scenario's steps. Never "as the scenario does" or "see the scenario". Each 👤 row gets its own block, with its own `Expect:`. `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
+Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result. `Run:` is the command to type or the click path, written out in full. Never send the user to a scenario or a file to find the steps. Each 👤 row gets its own block, with its own `Expect:`. `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
 
 With ⚠️ or 👤 rows, the verdict is "done except the rows marked ⚠️/👤". With ⚠️ rows only, it is "done except the rows marked ⚠️". It is never plain "done".
 
