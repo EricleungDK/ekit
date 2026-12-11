@@ -259,6 +259,13 @@ class FinishSkillNamesTheBackingRun(unittest.TestCase):
             self.assertIn(f"`{said}`", text)
         self.assertIn("`fresh PASS: ...`", self.read("scenarios.md"))
 
+    def test_a_human_only_row_gets_steps_the_user_can_do_as_written(self):
+        """finish-taste-route's misses on both sides: a `Run:` that pointed at the scenario, a 👤 row with no Expect"""
+        text = re.sub(r"\s+", " ", self.read("SKILL.md"))
+        self.assertIn("`Run:` is what the user does, as written: a command to type or a click path, taken from the "
+                      "scenario's steps. Never \"as the scenario does\" or \"see the scenario\". Each 👤 row gets its "
+                      "own block, with its own `Expect:`.", text)
+
     def test_a_scenario_row_lists_every_artifact_path_in_full(self):
         text = re.sub(r"\s+", " ", self.read("SKILL.md"))
         self.assertIn("List every `artifacts` path from results.json in that row, written out in full. "
