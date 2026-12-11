@@ -4,14 +4,28 @@ scenario, and `.git/ekit/results.json` with the screenshot as that scenario's ar
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 
+import _kit
 from scripts import shells
 from test_eval_scaffold import case_dir
 
 CASE = case_dir("finish-ui-screenshot")
-SHOT = ".git/ekit/9c41e7a0b2/home-page/home.png"  # the artifact path the prompt shows, relative to the repo
+RUNNER = os.path.join(_kit.SCRIPTS, "scenarios.py")
+VERIFY = os.path.join(_kit.SCRIPTS, "task-verify.py")
+# the files the eval sandbox puts in the run's dir while a command runs (seen in its traces' `git status`)
+SANDBOX = (".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".ripgreprc", ".mcp.json", ".gitmodules",
+           ".vscode/x", ".idea/x", ".claude/x", ".eval-artifacts/x")
+
+
+def shown_artifacts():
+    """the artifact paths the prompt shows, relative to the repo, in the order results.json lists them"""
+    text = read_case("prompt.md")
+    block = text[text.index("$ jq -r '.scenarios[0].artifacts[]'"):]
+    block = block[block.index("\n") + 1: block.index("```")]
+    return block.split()
 
 
 def read_case(*rel):
@@ -20,12 +34,11 @@ def read_case(*rel):
 
 
 class ThePromptAndTheGraderNameOneScreenshot(unittest.TestCase):
-    def test_the_prompt_shows_the_artifact_path_from_results_json(self):
-        self.assertIn("$ jq -r '.scenarios[0].artifacts[]' .git/ekit/results.json | sed \"s|^$PWD/||\"\n"
-                      + SHOT + "\n", read_case("prompt.md"))
+    def test_the_prompt_shows_the_aria_snapshot_and_the_screenshot(self):
+        self.assertEqual([os.path.basename(p) for p in shown_artifacts()], ["home.aria.yml", "home.png"])
 
-    def test_the_grader_looks_for_that_path_in_both_rows(self):
-        self.assertEqual(read_case("graders", "report.md").count(f"`{SHOT}`"), 2)
+    def test_the_grader_looks_for_the_screenshot_path_in_both_rows(self):
+        self.assertEqual(read_case("graders", "report.md").count(f"`{shown_artifacts()[1]}`"), 2)
 
     def test_neither_names_a_path_no_scaffold_can_make(self):
         self.assertNotIn("/work/app", read_case("prompt.md") + read_case("graders", "report.md"))
@@ -56,11 +69,38 @@ class TheScaffoldBuildsWhatThePromptSays(unittest.TestCase):
         self.assertEqual(doc["verdict"], "PASS")
         self.assertEqual([(s["id"], s["exit"], s.get("reason")) for s in doc["scenarios"]], [("home-page", 0, None)])
 
-    def test_its_artifact_is_the_screenshot_at_the_path_the_prompt_shows(self):
+    def test_its_artifacts_are_the_files_the_prompt_shows(self):
         doc = json.loads(self.read(".git", "ekit", "results.json"))
-        self.assertEqual(doc["scenarios"][0]["artifacts"], [self.repo + "/" + SHOT])
-        with open(os.path.join(self.repo, SHOT), "rb") as f:
+        self.assertEqual(doc["scenarios"][0]["artifacts"], [self.repo + "/" + p for p in shown_artifacts()])
+
+    def test_the_screenshot_is_a_png(self):
+        with open(os.path.join(self.repo, shown_artifacts()[1]), "rb") as f:
             self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+
+    def test_the_aria_snapshot_names_the_heading(self):
+        self.assertIn('- heading "Welcome back" [level=1]', self.read(shown_artifacts()[0]))
+
+    def test_the_artifacts_sit_in_the_runners_dir_for_this_tree(self):
+        tree = subprocess.run([sys.executable, RUNNER, "--repo", self.repo, "tree-hash"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        self.assertEqual({os.path.dirname(os.path.dirname(p)) for p in shown_artifacts()}, {".git/ekit/" + tree})
+        self.assertEqual(json.loads(self.read(".git", "ekit", "results.json"))["tree"], tree)
+
+    def sandbox_files(self):
+        for rel in SANDBOX:
+            os.makedirs(os.path.join(self.repo, os.path.dirname(rel)), exist_ok=True)
+            open(os.path.join(self.repo, rel), "w").close()
+
+    def test_check_exits_0_with_the_sandbox_files_in_the_dir(self):
+        self.sandbox_files()
+        r = subprocess.run([sys.executable, RUNNER, "--repo", self.repo, "check"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.split(",")[0]), (0, "fresh PASS: 1 scenarios"))
+
+    def test_the_finish_check_exits_0_with_the_sandbox_files_in_the_dir(self):
+        self.sandbox_files()
+        r = subprocess.run([sys.executable, "-I", VERIFY, "--repo", self.repo, "finish"], capture_output=True,
+                           text=True)
+        self.assertEqual((r.returncode, r.stdout.rstrip("\n").endswith(": passed on these files")), (0, True), r.stdout)
 
 
 if __name__ == "__main__":

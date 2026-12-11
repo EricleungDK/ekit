@@ -9,7 +9,7 @@ Trivial work has no acceptance criteria and changes no code behaviour. Its repor
 
 ## 1. Re-verify
 
-Rerun the decisive commands now, such as the tests, the typecheck and the build. Take every count and result from this run, never from memory.
+Rerun the decisive commands now, such as the tests, the typecheck and the build. Take every count and result from this run, never from memory. When `RUN check` exits 0 with a `fresh PASS` line, a full run has already passed on these files. Do not rerun the scenarios then. That line is their fresh result.
 
 If the deliverable is a CLI or an app, install it as a user would, into a throwaway location. A temp venv, `npm pack` with a local install, or `cargo install --root <tmp>` will do. taste-it's drivers.md has more. Then run it there. Never install it globally or as an editable install. A built binary or a `playwright --list` is not a run.
 
@@ -65,7 +65,7 @@ Open: <issues, flakes, follow-ups, confirm entries for reviewer, or none>
 <one line per rule added, promoted or removed in the run, as mistake-to-check wrote it>
 ```
 
-A scenario row's evidence is the `RUN run <id>` command with its `PASS <id>` line, the results.json or transcript path, and `RUN check` exit 0. Add any `artifacts` paths from results.json, such as screenshots.
+A scenario row's evidence is the `RUN run <id>` command with its `PASS <id>` line, the results.json or transcript path, and `RUN check` exit 0. List every `artifacts` path from results.json in that row, written out in full. A screenshot is one of them.
 
 A green may rest on a run you did not start, if that run was on these same files. It can be a full scenario run, yours or the scenarios step of local CI. It can be a verify command's pass. It can be the pass of a command declared to cover it with `task-verify.py covers`.
 
