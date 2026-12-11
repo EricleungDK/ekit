@@ -22,6 +22,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import runpy
 import sys
 import traceback
@@ -125,8 +126,10 @@ def entry(py=None):
 
 
 def repo_of(args):
-    """the --repo the call names, as a command argument; `.` when none"""
+    """the --repo the call names, as a command argument; `.` when none. Words after `--` are a command's own."""
     for i, a in enumerate(args[:-1]):
+        if a == "--":
+            break
         if a == "--repo":
             return launcher.shown(os.path.abspath(args[i + 1]))
     return "."
@@ -144,6 +147,8 @@ TRIAGE = "classify it with the failure-triage skill before editing code"
 REFUSED = "usage:"  # every tool's refusal prints its usage line (argparse's, or the tool's own USAGE)
 UNWRITABLE = "nothing recorded, cannot write"  # task-verify's line when the sandbox keeps the git dir read-only
 NOT_HERE = "is n/a (env)"  # task-verify run's line when the command's shell or runner is missing here
+SANDBOX = "the sandbox keeps the git dir read-only: run the same command outside the sandbox"
+FEATURES = re.compile(r"\d+ of \d+ features working")  # scenarios check's features line, on exit 0 and 1 alike
 
 
 def next_step(tool, args, rc, said=""):
@@ -157,8 +162,7 @@ def next_step(tool, args, rc, said=""):
     verb = verb_of(args)
     if tool == "task-verify":
         if UNWRITABLE in said:
-            return ("the sandbox keeps the git dir read-only: run the same command outside the sandbox, as the line "
-                    "above spells it.")
+            return f"{SANDBOX}, as the line above spells it."
         if verb == "run":
             if NOT_HERE in said:
                 return ("this machine lacks what the line above names: install it and run again, or list the command "
@@ -302,7 +306,7 @@ def rule_line(args):
             tv.save(rules_path(tv, top), held)
         except OSError as e:
             print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
-            say_next("the sandbox keeps the git dir read-only: run the same command outside the sandbox.")
+            say_next(f"{SANDBOX}.")
             return 3
     print(f"ekit: recorded for the finish report of {tv.where(tv.checkout(top))}: {line}", file=sys.stderr)
     return 0
@@ -327,8 +331,9 @@ def report(args):
     fresh, features = [], []
     if os.path.isdir(sc.root(top)):
         rc, out = captured(sc.cmd_check, top)
+        features = [ln for ln in out if FEATURES.fullmatch(ln)]
         if rc == 0 and out:
-            fresh, features = out[:1], out[1:]
+            fresh = out[:1]
     rc, out = captured(tv.cmd_finish, top)
     lines = list(features)
     if rc == 0:

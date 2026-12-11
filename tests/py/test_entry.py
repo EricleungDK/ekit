@@ -146,9 +146,17 @@ class NextStep(unittest.TestCase):
         self.assertIn("[ekit] Next: the words were refused", r.stderr)
 
     def test_a_tool_with_no_specific_step_gets_the_general_one(self):
+        r = run("verified-commit", "--expect", "abc", os.path.join(self.repo.top, "no-such-result.json"), self.repo.top)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("usage:", r.stderr)
+        self.assertIn("[ekit] Next: verified-commit exited 2: the lines above say why. Run any command they name; a "
+                      "red test or check: classify it with the failure-triage skill before editing code.", r.stderr)
+
+    def test_a_usage_refusal_of_any_tool_names_its_usage_line(self):
         r = run("verified-commit")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("[ekit] Next: ", r.stderr)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[ekit] Next: the words were refused: the usage line above names the ones verified-commit takes",
+                      r.stderr)
 
     def test_a_crash_in_report_is_named_the_same_way(self):
         with mock.patch.object(ekit, "report", side_effect=KeyError("gone")):
@@ -183,8 +191,8 @@ class Hookless(unittest.TestCase):
                 os.makedirs(os.path.join(root, "skills", name))
                 with open(os.path.join(root, "skills", name, "SKILL.md"), "w") as f:
                     f.write("With no such line, [entry.md](entry.md) says what the entry command is.\n")
-                if copy is not None:
-                    with open(os.path.join(root, "skills", name, "entry.md"), "w") as f:
+                if copy is not None:  # as git checks it out on every OS: no newline translation (drifted reads so)
+                    with open(os.path.join(root, "skills", name, "entry.md"), "w", encoding="utf-8", newline="") as f:
                         f.write(copy)
             os.makedirs(os.path.join(root, "skills", "off"))  # a skill not on the entry command needs no copy
             with open(os.path.join(root, "skills", "off", "SKILL.md"), "w") as f:
@@ -306,6 +314,20 @@ class Report(unittest.TestCase):
                                    r"`true`: passed on these files$")
         self.assertTrue(lines[2].startswith("Env: "))
 
+    def test_a_failing_scenario_keeps_the_features_line_for_the_blocked_report(self):
+        """`scenarios check` exit 1 still prints `N of M features working`: a blocked report and a seeding task need it"""
+        self.repo.write(".ekit/scenarios/login/SCENARIO.md", "- story: s\n- feature: login\n")
+        self.repo.write(".ekit/scenarios/login/run.py", "raise SystemExit(1)\n")
+        self.repo.commit("scenario")
+        self.green()
+        self.assertEqual(run("scenarios", "--repo", self.repo.top, "run").returncode, 1)
+        r = self.report()
+        self.assertEqual(r.returncode, 1)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "0 of 1 features working")
+        self.assertTrue(lines[1].startswith("Env: "))
+        self.assertNotIn("Backed by:", r.stdout)
+
     def test_not_done_names_why_keeps_env_and_the_next_step(self):
         self.green("test -f app.txt")
         os.remove(os.path.join(self.repo.top, "app.txt"))
@@ -321,7 +343,10 @@ class Report(unittest.TestCase):
     def test_no_verify_command_is_not_done(self):
         r = self.report()
         self.assertEqual(r.returncode, 1)
-        self.assertIn("declare", r.stderr)
+        self.assertNotIn("Backed by:", r.stdout)
+        self.assertIn("A done report needs verify commands: no verify command was declared for branch `work`",
+                      r.stderr)
+        self.assertIn(f"{ekit.entry()} task-verify --repo {self.repo.top} declare -- '<command>'", r.stderr)
 
     def test_recorded_rule_lines_come_last(self):
         self.green()
