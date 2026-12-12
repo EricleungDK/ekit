@@ -130,8 +130,12 @@ class TestStacksPoster(unittest.TestCase):
             api = tc.Api()
             p = self.call(["--stacks", bad, "--head", SHA], api)
             self.assertEqual(p.returncode, 4, text)
-            self.assertIn(f"reason: --stacks {bad}: want a non-empty list of {{name, stack, project_dir, envelopes: "
-                          "{JOB: FILE}}, one per stack", api.writes[0])
+            # the reason is a code span when the path would render (a temp dir like /tmp/tmpyzeh4z8_/: `_` at a
+            # word's edge), as written otherwise
+            want = (f"--stacks {bad}: want a non-empty list of {{name, stack, project_dir, envelopes: {{JOB: FILE}}}}, "
+                    "one per stack")
+            self.assertTrue(f"reason: {want}\n" in api.writes[0] or f"reason: `{want}`\n" in api.writes[0],
+                            api.writes[0])
 
     def test_a_drift_result_for_another_head_is_a_ci_entry_as_for_one_stack(self):
         path, _ = tc.TestPoster.drift_result(self)
