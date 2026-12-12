@@ -106,20 +106,30 @@ class TestSeeding(unittest.TestCase):
         self.assertIn("Right after writing each one: `RUN seeded <id>`", s)
         self.assertIn("`SEEDED ✓ <id>`", s)
         self.assertIn("`CHECKS NOTHING YET <id>`", s)
-        self.assertIn('report it as "checks nothing yet"', s)
-        self.assertIn("not seeded until `RUN seeded <id>` fails it", s)
+        self.assertIn('report it as "checks nothing yet" until a rerun is `SEEDED ✓`', s)
+        # #182: what to rerun is the runner's own `next:` line (test_scenarios.TestNextLines)
+        self.assertIn("Any other line: do what its `next:` line says", s)
 
-    def test_the_run_table_has_the_seeded_check_with_each_exit(self):
-        t = flat(section(read("taste-it", "SKILL.md"), "3. Run"))
-        self.assertRegex(t, r"\| `RUN seeded <id>` \|[^|]*`SEEDED ✓ <id>[:`][^|]*`CHECKS NOTHING YET <id>`[^|]*\|")
-        self.assertIn("`N of M features working`", t)
-
-    def test_the_seeded_row_names_every_error_and_the_line_with_its_reason(self):
+    def test_the_run_table_has_the_seeded_check(self):
+        # #182: its verdicts, exit codes and errors are the runner's own output (test_scenarios, test_entry)
         row = [x for x in read("taste-it", "SKILL.md").splitlines() if x.startswith("| `RUN seeded <id>` |")][0]
-        self.assertIn("`SEEDED ✓ <id>: fails on the repo as it is: <reason>: <its last line>`", row)
-        for error in ("no or an empty `- feature:` line", "a feature line in another form", "two or more run files",
-                      "a write into the repo"):
-            self.assertIn(error, row)
+        self.assertIn("seeded scenario (§7) and its children fail on the files as they are (`SEEDED ✓ <id>`)", row)
+        self.assertIn("writes no results.json", row)
+
+
+class TestNextLine(unittest.TestCase):
+    """#182: the skill follows the runner's `next:` line and the entry's `[ekit] Next:` line, except where its own steps expect a red run (a bug's
+    scenario before its fix, a seeded scenario before its feature): that line would send it to failure-triage."""
+
+    def test_a_red_run_the_skill_expects_follows_the_skills_own_step(self):
+        s = flat(section(read("taste-it", "SKILL.md"), "2. Scenarios"))
+        self.assertIn("A verdict that is not green ends with a `next:` line saying what it means and what to run next, "
+                      "and a call that is not green with an `[ekit] Next:` line: do what they say", s)
+        self.assertIn("A red run §6 or §7 expects (a bug's scenario before its fix, a seeded scenario before its "
+                      "feature) follows that section's steps, not those lines", s)
+
+    def test_the_features_line_says_what_it_counts(self):
+        self.assertIn("N: features whose scenarios all PASS", flat(section(read("taste-it", "SKILL.md"), "4. Quality bar")))
 
 
 class TestFinishFeaturesLine(unittest.TestCase):

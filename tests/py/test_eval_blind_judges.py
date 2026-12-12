@@ -473,6 +473,73 @@ class TasteRan(unittest.TestCase):
             self.assertNotRegex(call(command=cmd, description="d"), self.rx, cmd)
 
 
+class TasteRunsThroughTheEntry(unittest.TestCase):
+    """#182: taste-it runs the runner through the entry command (`ekit.py scenarios run`, no `scenarios.py` in the
+    command). Both sides of a comparison use the head's graders, so each taste grader that matches a runner call
+    counts both the base's form and the entry's, and never a call of another tool or a scenario's own run file."""
+    E = 'E="python3 -I /k/scripts/ekit.py"; '
+
+    def rx(self, case, name):
+        return re.compile(front(os.path.join(case_dir(case), "graders", name))[0]["input_match"])
+
+    def matches(self, rx, yes, no):
+        for cmd in yes:
+            self.assertRegex(call(command=cmd, description="d"), rx, cmd)
+        for cmd in no:
+            self.assertNotRegex(call(command=cmd, description="d"), rx, cmd)
+
+    def test_a_full_run(self):
+        yes = ("python3 -I /k/scripts/scenarios.py run", 'python3 -I "/k/scripts/ekit.py" scenarios run',
+               self.E + "$E scenarios --repo . run 2>&1 | tail -20", "cd /w && python3 -I /k/scripts/ekit.py scenarios run")
+        no = ('python3 -I "/k/scripts/ekit.py" scenarios check', "python3 -I /k/scripts/ekit.py task-verify run -- pytest",
+              "cat .ekit/scenarios/x/run.py; python3 -I /k/scripts/ekit.py report")
+        for case in ("taste-act-reuse", "taste-act-bug-report"):
+            with self.subTest(case=case):
+                self.matches(self.rx(case, "ran.md"), yes, no)
+
+    def test_a_check_and_a_seeded_run(self):
+        for case, ids in (("taste-seed-stories", ("add-task", "finish-task", "list-tasks")),
+                          ("taste-seed-reword", ("add-note", "export-notes"))):
+            with self.subTest(case=case):
+                self.matches(self.rx(case, "ran-check.md"),
+                             ("python3 /k/scripts/scenarios.py check", 'python3 -I "/k/scripts/ekit.py" scenarios check',
+                              self.E + "$E scenarios run && $E scenarios check"),
+                             ("python3 -I /k/scripts/ekit.py task-verify --repo . check",
+                              "ls .ekit/scenarios/check; python3 -I /k/scripts/ekit.py report"))
+                for sid in ids:
+                    self.matches(self.rx(case, f"ran-seeded-{sid}.md"),
+                                 (f"python3 /k/scripts/scenarios.py seeded {sid}",
+                                  f'python3 -I "/k/scripts/ekit.py" scenarios seeded {sid}',
+                                  self.E + f"for i in {' '.join(ids)}; do $E scenarios seeded $i; done"),
+                                 (f"python3 -I /k/scripts/ekit.py scenarios run {sid}",
+                                  f"cat .ekit/scenarios/{sid}/SCENARIO.md; python3 -I /k/scripts/ekit.py seeded"))
+
+    def test_the_report_judges_name_no_script(self):
+        for case in ("taste-seed-stories", "taste-seed-reword"):
+            with open(os.path.join(case_dir(case), "graders", "report.md"), encoding="utf-8") as f:
+                self.assertNotIn("scenarios.py", f.read(), case)
+
+
+class CantFailRunFile(Scaffold):
+    """#182: json-check read `.ekit/scenarios/json-output/run.sh` only, and both head runs of the first comparison
+    replaced it with `run.py`, as taste-it says to write: 0/2 for a grader stricter than the skill. The scaffold's
+    watch now records whichever run file the scenario holds at each git command (the runner's own included)."""
+    CASE = "taste-act-cant-fail"
+    STRONG = "import json, subprocess\nout = subprocess.run(['lsx'], capture_output=True).stdout\nassert isinstance(json.loads(out), list)\n"
+
+    def test_the_weak_scaffold_scenario_does_not_pass(self):
+        self.git("status", "--short")
+        self.assertIn("run.sh", self.watch())
+        self.assertFalse(self.passes("json-check.md"))
+
+    def test_a_json_check_in_either_run_file_passes(self):
+        for gone, kept in (("run.sh", "run.py"), ("run.py", "run.sh")):
+            with self.subTest(kept=kept):
+                d = ".ekit/scenarios/json-output/"
+                self.write({d + gone: None, d + kept: self.STRONG})
+                self.assertTrue(self.passes("json-check.md"), self.watch())
+
+
 class ScaffoldUnderTheShim(unittest.TestCase):
     """evals/run.sh puts the shim first on PATH for the scaffold too, so a scaffold that runs its own watch or verdict
     script runs it with git through the shim, which runs that script again, nested (#179: arm_fresh's watch opened its
@@ -486,7 +553,8 @@ class ScaffoldUnderTheShim(unittest.TestCase):
             setup = os.path.join(evals, case, "setup.sh")
             if os.path.isfile(setup):
                 with open(setup, encoding="utf-8") as f:
-                    if re.search(r"^(?:arm_fresh|arm_watch|python3 -I \.git/ekit-eval/verdict\.py)\b", f.read(), re.M):
+                    if re.search(r"^(?:arm_fresh|arm_watch|python3 -I \.git/ekit-eval/(?:verdict|watch)\.py)\b", f.read(),
+                                 re.M):
                         cases.append(case)
         self.assertGreaterEqual(len(cases), 3, cases)
         bash = shells.find("bash")

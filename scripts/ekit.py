@@ -147,6 +147,7 @@ REFUSED = "usage:"  # every tool's refusal prints its usage line (argparse's, or
 UNWRITABLE = "nothing recorded, cannot write"  # task-verify's line when the sandbox keeps the git dir read-only
 NOT_HERE = "is n/a (env)"  # task-verify run's line when the command's shell or runner is missing here
 SANDBOX = "the sandbox keeps the git dir read-only: run the same command outside the sandbox"
+RUNNER_NEXT = re.compile(r"(?m)^next: ")  # scenarios.py's own step for a verdict that is not green (#182)
 FEATURES = re.compile(r"\d+ of \d+ features working")  # scenarios check's features line, on exit 0 and 1 alike
 
 
@@ -174,6 +175,9 @@ def next_step(tool, args, rc, said=""):
             return (f"make each command named above pass on the files as they are: fix what is red ({TRIAGE}), run "
                     f"it with `{e} task-verify --repo {repo} run -- '<command>'`, then `{e} report --repo {repo}`.")
     if tool == "scenarios":
+        if RUNNER_NEXT.search(said):
+            return (f"do what the runner's `next:` line above says; its commands run through this one: `{e} scenarios "
+                    f"--repo {repo} <words>`.")
         if verb == ["check"] and rc == 1:
             return (f"run every scenario on the files as they are: `{e} scenarios --repo {repo} run`, then check again. "
                     f"A FAIL: {TRIAGE}.")

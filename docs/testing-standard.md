@@ -92,6 +92,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - One entry command (#181): `scripts/ekit.py <tool>` runs every kit tool in-process, ends a refusal, failure or crash with an `[ekit] Next:` line; `report` prints the finish report's lines; `rule-line` records a rule line per branch; `entry.md` copies `ekit.FALLBACK` (drift fails a test).
 
+- The scenario runner says what to run next (#182): a `CANNOT FAIL`, `CHECKS NOTHING YET`, `N/A`, `NOT-RUN`, `cannot run here`, `ERROR` or unreachable baseline ends with its own `next:` line on stderr (what it means, the call to run again), for any caller; taste-it lists no verdict or exit code.
+
 ## Contents
 
 1. [Good test](#1-good-test)

@@ -250,6 +250,40 @@ class NextStep(unittest.TestCase):
         self.assertIn("https://github.com/EricleungDK/ekit/issues", r.stderr)
 
 
+class ScenarioVerdicts(unittest.TestCase):
+    """#182: the runner says what each verdict means and what to run next in its own `next:` line (test_scenarios
+    TestNextLines); the entry command's Next line points at it, and still sends a failing scenario to failure-triage."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def scenario(self, sid, body):
+        self.repo.write(f".ekit/scenarios/{sid}/SCENARIO.md", "- story: s\n")
+        self.repo.write(f".ekit/scenarios/{sid}/run.py", body)
+
+    def runner(self, *words):
+        return run("scenarios", "--repo", self.repo.top, *words)
+
+    def test_a_verdict_with_the_runners_own_next_line_is_pointed_at_it(self):
+        self.scenario("lists", "print('ok')\n")
+        r = self.runner("can-fail", "HEAD")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("CANNOT FAIL lists: passes on baseline HEAD", r.stdout)
+        self.assertEqual(r.stderr.splitlines()[-2:], [
+            "next: a CANNOT FAIL scenario passes without the change, so it proves nothing about it: tighten its "
+            "assertion until it fails on the baseline, then run `can-fail HEAD` again. One that guards only "
+            "behaviour older than the baseline may stay as it is.",
+            f"[ekit] Next: do what the runner's `next:` line above says; its commands run through this one: "
+            f"`{ekit.entry()} scenarios --repo {self.repo.top} <words>`."])
+
+    def test_a_failing_scenario_still_goes_to_failure_triage(self):
+        self.scenario("lists", "raise SystemExit(1)\n")
+        r = self.runner("run")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("next:", r.stderr)
+        self.assertIn("[ekit] Next: a scenario failed: classify it with the failure-triage skill", r.stderr)
+
+
 class Hookless(unittest.TestCase):
     """An install without hooks finds the entry command from the skill folder alone: each skill on the entry command
     keeps entry.md, a copy of ekit.FALLBACK, its one source."""
@@ -314,6 +348,37 @@ class FinishOnTheEntry(unittest.TestCase):
         self.assertIn("[entry.md](entry.md)", text)
         self.assertIn("`ekit report --repo <checkout>`", text)
         self.assertIn("`ekit task-verify --repo <checkout> declare -- <command>`", text)
+
+
+class TasteItOnTheEntry(unittest.TestCase):
+    """#182: taste-it and its drivers.md run the runner through the entry command, and leave its verdicts to its output."""
+
+    def text(self, name):
+        with open(os.path.join(_kit.ROOT, "skills", "taste-it", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_no_placeholder_for_the_python_or_the_kit_and_no_python_fallback_rule(self):
+        for name in ("SKILL.md", "drivers.md"):
+            for gone in ("<py>", "<kit>", "py -3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                         "scenarios.py"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
+        self.assertNotIn("python3", self.text("SKILL.md"))  # drivers.md's python3 drives a user's CLI, not the kit
+
+    def test_it_runs_the_runner_through_the_entry_command_and_follows_its_next_line(self):
+        text = " ".join(self.text("SKILL.md").split())
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("[entry.md](entry.md)", text)
+        self.assertIn("`RUN` for `ekit scenarios`", text)
+        self.assertIn("`[ekit] Next:`", text)
+
+    def test_the_runner_verdicts_and_exit_codes_are_not_listed(self):
+        """what each verdict means and what to run next is the runner's own output (test_scenarios.TestNextLines)"""
+        text = " ".join(self.text("SKILL.md").split())
+        for gone in ("exit 1", "exit 2", "exit 4", "(env)", "`N/A <id>", "`ERROR <id>", "`NOT-RUN", "partial run",
+                     "cannot run here", "passes at baseline", "two or more run files"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
 
 
 class RuleLine(unittest.TestCase):
