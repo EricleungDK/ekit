@@ -381,6 +381,38 @@ class TasteItOnTheEntry(unittest.TestCase):
                 self.assertNotIn(gone, text)
 
 
+class FailureTriageOnTheEntry(unittest.TestCase):
+    """#182: failure-triage and its sibling files reach the kit through the entry command alone."""
+
+    FILES = ("SKILL.md", "mech.md", "stale.md", "flaky.md")
+
+    def text(self, name):
+        with open(os.path.join(_kit.ROOT, "skills", "failure-triage", name), encoding="utf-8") as f:
+            return " ".join(f.read().split())
+
+    def test_no_file_gains_a_placeholder_for_the_python_or_the_kit_or_a_python_fallback_rule(self):
+        """a guard: failure-triage had none before #182 either"""
+        for name in self.FILES:
+            for gone in ("<py>", "<kit>", "py -3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:", "python3",
+                         "scripts/"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
+
+    def test_it_is_on_the_entry_command_and_a_missing_tool_goes_to_the_preflight_tool(self):
+        text = self.text("SKILL.md")
+        self.assertIn("failure-triage", ekit.on_entry(_kit.ROOT))
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("`ekit preflight`", text)
+        self.assertIn("preflight", ekit.tools())
+        self.assertNotIn("the preflight fallback", text)
+
+    def test_a_stale_result_waits_for_cis_run_on_head_not_a_local_recipe(self):
+        """mech-review runs on pull_request: a pushed branch with no PR, or a run still going, gives no result yet"""
+        text = self.text("mech.md")
+        self.assertNotIn("Rerun mech-review at HEAD", text)
+        self.assertIn("wait for CI's run on it, first pushing HEAD to the PR's branch", text)
+
+
 class RuleLine(unittest.TestCase):
     """`ekit rule-line` keeps mistake-to-check's rule lines for the checkout's branch, for `report` to print."""
 
