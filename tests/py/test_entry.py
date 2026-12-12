@@ -390,7 +390,8 @@ class FailureTriageOnTheEntry(unittest.TestCase):
         with open(os.path.join(_kit.ROOT, "skills", "failure-triage", name), encoding="utf-8") as f:
             return " ".join(f.read().split())
 
-    def test_no_placeholder_for_the_python_or_the_kit_and_no_python_fallback_rule(self):
+    def test_no_file_gains_a_placeholder_for_the_python_or_the_kit_or_a_python_fallback_rule(self):
+        """a guard: failure-triage had none before #182 either"""
         for name in self.FILES:
             for gone in ("<py>", "<kit>", "py -3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:", "python3",
                          "scripts/"):
@@ -405,10 +406,11 @@ class FailureTriageOnTheEntry(unittest.TestCase):
         self.assertIn("preflight", ekit.tools())
         self.assertNotIn("the preflight fallback", text)
 
-    def test_a_stale_result_is_judged_by_the_run_for_head_not_a_local_recipe(self):
+    def test_a_stale_result_waits_for_cis_run_on_head_not_a_local_recipe(self):
+        """mech-review runs on pull_request: a pushed branch with no PR, or a run still going, gives no result yet"""
         text = self.text("mech.md")
         self.assertNotIn("Rerun mech-review at HEAD", text)
-        self.assertIn("the run for HEAD", text)
+        self.assertIn("wait for CI's run on it, first pushing HEAD to the PR's branch", text)
 
 
 class RuleLine(unittest.TestCase):

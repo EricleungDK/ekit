@@ -16,7 +16,7 @@ Mech-review JSON (PR comment `<!-- mech-review -->` or CLI output) → follow [m
 In order; the first that fits wins.
 
 1. **sandbox/env**: EPERM, EROFS, "Operation not permitted", read-only `.git`, listen EPERM, docker.sock, DNS resolve failure, missing tool.
-   → Code and config untouched; rerun the same command once outside the sandbox (Claude Code: Bash with `dangerouslyDisableSandbox: true`, which asks the user; Codex: request escalation). Passes → record "passed only unsandboxed"; fails the same way → not this class, go on down the list. Rerun denied or impossible → **verification debt** (finish skill). Missing tool → do what `ekit preflight` prints for it: its fallback, or the install line.
+   → Code and config untouched; rerun the same command once outside the sandbox (Claude Code: Bash with `dangerouslyDisableSandbox: true`, which asks the user; Codex: request escalation). Passes → record "passed only unsandboxed"; fails the same way → not this class, go on down the list. Rerun denied or impossible → **verification debt** (finish skill). Missing tool → do what `ekit preflight` prints for it (its fallback, or the install line); a tool it does not name → install it, else verification debt.
 2. **stale**: test expects old text or an old seam; a stale server holds the port; local main behind origin; CI SHA ≠ HEAD; task docs outdated → follow [stale.md](stale.md).
 3. **flaky**: passes and fails on the same code → follow [flaky.md](flaky.md).
 4. **unowned**: failure in files outside your write scope or changed by someone else (`git status` / `git diff --stat` vs what you touched) → report it with file and error; keep your diff in scope.
