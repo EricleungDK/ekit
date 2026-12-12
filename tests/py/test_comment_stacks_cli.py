@@ -121,17 +121,26 @@ class TestStacksPoster(unittest.TestCase):
         self.assertIn("mech-comment: with --stacks, --envelope takes drift=FILE only (the repo's)", p.stderr)
 
     def test_a_malformed_stacks_file_posts_the_crash_comment_naming_it(self):
-        bad = os.path.join(self.tmp.name, "bad.json")
-        leg = dict(API, envelopes={"r2": "x.json"})
-        # a stack given twice is no malformed file since #62: one CI entry (test_comment_stacks_merge.DuplicatedStack)
-        for text in ("[{}]", "[]", "{}", '"x"', json.dumps([dict(API, envelopes={})]), "not json"):
-            with open(bad, "w") as f:
-                f.write(text)
-            api = tc.Api()
-            p = self.call(["--stacks", bad, "--head", SHA], api)
-            self.assertEqual(p.returncode, 4, text)
-            self.assertIn(f"reason: --stacks {bad}: want a non-empty list of {{name, stack, project_dir, envelopes: "
-                          "{JOB: FILE}}, one per stack", api.writes[0])
+        # a path relative to the temp dir: a temp dir's random name can render as markdown (/tmp/tmpyzeh4z8_/: `_` at
+        # a word's edge), and the comment then puts the whole reason in a code span, which this test does not expect
+        # (back out before tearDown removes it: Windows cannot remove the current directory)
+        here = os.getcwd()
+        os.chdir(self.tmp.name)
+        try:
+            bad = "bad.json"
+            leg = dict(API, envelopes={"r2": "x.json"})
+            # a stack given twice is no malformed file since #62: one CI entry
+            # (test_comment_stacks_merge.DuplicatedStack)
+            for text in ("[{}]", "[]", "{}", '"x"', json.dumps([dict(API, envelopes={})]), "not json"):
+                with open(bad, "w") as f:
+                    f.write(text)
+                api = tc.Api()
+                p = self.call(["--stacks", bad, "--head", SHA], api)
+                self.assertEqual(p.returncode, 4, text)
+                self.assertIn(f"reason: --stacks {bad}: want a non-empty list of {{name, stack, project_dir, envelopes: "
+                              "{JOB: FILE}}, one per stack", api.writes[0])
+        finally:
+            os.chdir(here)
 
     def test_a_drift_result_for_another_head_is_a_ci_entry_as_for_one_stack(self):
         path, _ = tc.TestPoster.drift_result(self)

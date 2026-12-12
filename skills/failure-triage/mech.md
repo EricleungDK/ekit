@@ -12,7 +12,7 @@ The answer opens with one line per `severity: fail` entry, a plain list:
 
 ## Gate
 
-1. Envelope `head` ≠ `git rev-parse HEAD` → **stale** ([stale.md](stale.md): judge only the run for your SHA). Rerun mech-review at HEAD.
+1. Envelope `head` ≠ `git rev-parse HEAD` → **stale** ([stale.md](stale.md): judge only the run for your SHA). No run for HEAD yet → wait for CI's run on it, first pushing HEAD to the PR's branch if it is not there.
 2. `severity: confirm` → not red, the reviewer decides: list under Open (finish). `severity: waived` → not red, a person let it through (`waiver.by`, `waiver.reason`): leave it, list under Open.
 3. `blocked: R0` on an `agent-fixable` entry → not yet red. No fix round; its plan is the hold alone, no `Fix:` lines: its Open line, under Open, and the one sentence "read again, and triaged from that run, once the PR runs on the repaired adapter". The hold ends once a person waives the R0 entry, or the repair stops out of budget: the answer names those two ends and plans nothing past them, since the entry is triaged afresh then. A `needs-human` one stays the person's.
 4. `severity: fail` → classify below.
