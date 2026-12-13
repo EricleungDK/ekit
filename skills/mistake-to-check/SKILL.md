@@ -61,7 +61,7 @@ Leave `severity` out: a new rule is `confirm` (listed, never blocking). Commit, 
 
 ### The process: a gate
 
-The check is one of ekit's gates: a hook, or a script whose exit code a skill step stops on. E.g. wrong commit verified → `scripts/verified-commit.py` (#81) exits 1 when a mech-review result's head is not the worktree's head or pushed tip; the orchestrate-agent review relay runs it before review and before a push. In ekit's repo, red-first: a `tests/py/` test calling it in-process, failing on the base; then the code; then the skill step running it. Other repos: the gate belongs to ekit, so the change is an issue on `EricleungDK/ekit` with the mistake, its evidence and the exit code that would have caught it.
+The check is one of ekit's gates: a hook, or a script whose exit code a skill step stops on. E.g. wrong commit verified → `scripts/verified-commit.py` (#81) exits 1 when a mech-review result's head is not the worktree's head or pushed tip; `ekit mech-head` runs it for the orchestrate-agent review relay, before review and before a push. In ekit's repo, red-first: a `tests/py/` test calling it in-process, failing on the base; then the code; then the skill step running it. Other repos: the gate belongs to ekit, so the change is an issue on `EricleungDK/ekit` with the mistake, its evidence and the exit code that would have caught it.
 
 ### The environment: no rule
 

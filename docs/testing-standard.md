@@ -96,6 +96,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - doctor and drift say what a fail entry asks (#183): through the entry command, `mech-review doctor` exit 1 ends with an `[ekit] Next:` line (by the result's `mode`: `adopt` does each `hint` and runs doctor again, `ask` asks the user, `setup`/`repair` follow that mode's file; a hint asking for a newer Python: that Python in place of the entry's) and `mech-review drift` exit 1 with one naming the stack plan fix; ci-doctor lists neither tool's exit codes.
 
+- The mech checks for a named head, in one call (#184): `ekit mech-head --repo <worktree> --base <base> --head <sha>` takes the stack flags from the repo's mech-review caller (the workflow's defaults without one), runs `mech-review all` and prints its result only once the result, the named head and the worktree's head are one commit (`--pushed`: the remote tip too); exit 3, nothing printed, for any other commit. No skill file builds a kit command: a `<py>`/`<kit>` placeholder or the Python fallback rule fails `tests/py/test_entry.py`; session start prints the entry command as its only command line (no `[ekit] Python:` or `[ekit] Scenario runner:` line).
+
 ## Contents
 
 1. [Good test](#1-good-test)

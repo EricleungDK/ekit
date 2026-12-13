@@ -151,49 +151,95 @@ RUNNER_NEXT = re.compile(r"(?m)^next: ")  # scenarios.py's own step for a verdic
 FEATURES = re.compile(r"\d+ of \d+ features working")  # scenarios check's features line, on exit 0 and 1 alike
 
 
+class Call:
+    """a tool's call as next_step reads it: the entry command, the repo its words name, its verb, words, exit code
+    and what it wrote to stderr"""
+
+    def __init__(self, args, rc, said):
+        self.entry, self.repo, self.verb = entry(), repo_of(args), verb_of(args)
+        self.args, self.rc, self.said = args, rc, said
+
+
+def task_verify_step(c):
+    if UNWRITABLE in c.said:
+        return f"{SANDBOX}, as the line above spells it."
+    if c.verb == ["run"]:
+        if NOT_HERE in c.said:
+            return ("this machine lacks what the line above names: install it and run again, or list the command "
+                    "as verification debt (`<cmd> → <reason> → <where to rerun>`).")
+        return f"the command failed: {TRIAGE}, then run it again the same way."
+    if c.rc == 4:
+        return (f"declare the branch's verify commands first: `{c.entry} task-verify --repo {c.repo} declare -- "
+                f"'<command>'` once per command (its test, build and lint), then run each with `run --`.")
+    if c.verb in (["check"], ["finish"]):
+        return (f"make each command named above pass on the files as they are: fix what is red ({TRIAGE}), run "
+                f"it with `{c.entry} task-verify --repo {c.repo} run -- '<command>'`, then `{c.entry} report --repo {c.repo}`.")
+    return None
+
+
+def scenarios_step(c):
+    if RUNNER_NEXT.search(c.said):
+        return (f"do what the runner's `next:` line above says; its commands run through this one: `{c.entry} scenarios "
+                f"--repo {c.repo} <words>`.")
+    if c.verb == ["check"] and c.rc == 1:
+        return (f"run every scenario on the files as they are: `{c.entry} scenarios --repo {c.repo} run`, then check "
+                f"again. A FAIL: {TRIAGE}.")
+    if c.verb == ["run"] and c.rc == 1:
+        return f"a scenario failed: {TRIAGE}, then run them all again."
+    return None
+
+
+def mech_review_step(c):  # #183: ci-doctor lists no exit code of doctor or drift
+    if c.rc == 1 and c.verb == ["doctor"]:
+        return (f"doctor gave a `fail` entry: go by its result's `mode` (ci-doctor's Diagnose step). `adopt`: do what "
+                f"each entry's `hint` says, commit, then run `{c.entry} mech-review doctor --repo {c.repo}` again; `ask`: "
+                f"ask the user which project, never pick one; `setup` or `repair`: follow that mode's file; null: read "
+                f"the entry. A hint that asks for a newer Python: run doctor with that Python in place of the entry "
+                f"command's own Python; none here: stop and report it.")
+    if c.rc == 1 and c.verb == ["drift"]:
+        return ("drift found a manifest no stack plan entry covers: give its folder an entry in "
+                "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
+                "the same drift command again.")
+    return None
+
+
+def mech_head_step(c):  # #184: orchestrate-agent lists no exit code of mech-head
+    if c.rc == 1:
+        return ("the result above has a `fail` entry: send each one, verbatim, to the agent whose head this is, with "
+                "the review's must-fix findings (orchestrate-agent's review relay).")
+    if c.rc == 3:
+        pushed = " Until it passes, no push counts as verified." if "--pushed" in c.args else ""
+        return ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
+                "whose review request named the head; review its next request, for the commit its worktree is at."
+                + pushed)
+    if c.rc == 4:
+        return ("the check could not tell which commit this is: the line above says why (a remote that cannot be "
+                "asked, a head that names no commit, a path that is no git worktree). Fix that and run the same call "
+                "again; until it passes, no review and no push. It is no fault of the agent's: never send it to the "
+                "agent.")
+    if "mech-head: no result" in c.said:  # printed with exit 2 only
+        return ("no mech-review result: the line above says why. A stack plan with several stacks: one call per stack, "
+                "with the flags it names. A project that `stack: auto` cannot settle: never pick one; ask the user, "
+                "or have the repo's mech-review caller name its `stack` and `project-dir`. A stack without mech "
+                "checks: list `mech-review: unsupported stack` as verification debt and go on to review.")
+    return None
+
+
+STEPS = {"task-verify": task_verify_step, "scenarios": scenarios_step, "mech-review": mech_review_step,
+         "mech-head": mech_head_step}  # a tool's own steps; any other tool, or a case its step leaves, gets the default
+
+
 def next_step(tool, args, rc, said=""):
     """the `[ekit] Next:` text for a tool that exited rc (not 0). said: what the tool itself wrote to stderr (never a
     child's output: `task-verify run` exits with its command's own code, so the code alone cannot tell a refusal
     from a command that exited 2)."""
-    e, repo = entry(), repo_of(args)
     if REFUSED in said:
         return (f"the words were refused: the usage line above names the ones {tool} takes. Fix the call and run it "
-                f"again (`{e}` alone lists the tools).")
-    verb = verb_of(args)
-    if tool == "task-verify":
-        if UNWRITABLE in said:
-            return f"{SANDBOX}, as the line above spells it."
-        if verb == ["run"]:
-            if NOT_HERE in said:
-                return ("this machine lacks what the line above names: install it and run again, or list the command "
-                        "as verification debt (`<cmd> → <reason> → <where to rerun>`).")
-            return f"the command failed: {TRIAGE}, then run it again the same way."
-        if rc == 4:
-            return (f"declare the branch's verify commands first: `{e} task-verify --repo {repo} declare -- "
-                    f"'<command>'` once per command (its test, build and lint), then run each with `run --`.")
-        if verb in (["check"], ["finish"]):
-            return (f"make each command named above pass on the files as they are: fix what is red ({TRIAGE}), run "
-                    f"it with `{e} task-verify --repo {repo} run -- '<command>'`, then `{e} report --repo {repo}`.")
-    if tool == "scenarios":
-        if RUNNER_NEXT.search(said):
-            return (f"do what the runner's `next:` line above says; its commands run through this one: `{e} scenarios "
-                    f"--repo {repo} <words>`.")
-        if verb == ["check"] and rc == 1:
-            return (f"run every scenario on the files as they are: `{e} scenarios --repo {repo} run`, then check again. "
-                    f"A FAIL: {TRIAGE}.")
-        if verb == ["run"] and rc == 1:
-            return f"a scenario failed: {TRIAGE}, then run them all again."
-    if tool == "mech-review" and rc == 1:  # #183: ci-doctor lists no exit code of doctor or drift
-        if verb == ["doctor"]:
-            return (f"doctor gave a `fail` entry: go by its result's `mode` (ci-doctor's Diagnose step). `adopt`: do what "
-                    f"each entry's `hint` says, commit, then run `{e} mech-review doctor --repo {repo}` again; `ask`: ask "
-                    f"the user which project, never pick one; `setup` or `repair`: follow that mode's file; null: read the "
-                    f"entry. A hint that asks for a newer Python: run doctor with that Python in place of the entry "
-                    f"command's own Python; none here: stop and report it.")
-        if verb == ["drift"]:
-            return ("drift found a manifest no stack plan entry covers: give its folder an entry in "
-                    "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
-                    "the same drift command again.")
+                f"again (`{entry()}` alone lists the tools).")
+    if tool in STEPS:
+        step = STEPS[tool](Call(args, rc, said))
+        if step:
+            return step
     return (f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
             f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
             f"command.")

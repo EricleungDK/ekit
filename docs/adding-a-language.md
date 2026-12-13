@@ -27,7 +27,7 @@ opens a setup PR you merge. Example: a Java repo (Maven, JUnit 5). Details: [CI 
 
 - **Python 3.11+** as the first `python3` on `PATH` when the session starts (check `python3 --version`,
   `py -3 --version` on Windows; an activated venv works); the launcher never looks for `python3.11`
-  ([README § Setup per OS](../README.md#setup-per-os)), and the `[ekit] Python:` session line names the one used.
+  ([README § Setup per OS](../README.md#setup-per-os)), and the `[ekit] Entry command:` session line starts with the one used.
   Older → `--adapter` is a usage error, and `doctor` says so on a repo that already has an adapter file or a plan
   ([Adapter file](mech-review-ci.md#adapter-file)).
 - **A GitHub remote you can push to, and a way to open the PR** (`gh`, or your harness's GitHub tools); else
@@ -359,7 +359,7 @@ Fixtures: `.ekit/adapters/<name>.r0/` (`runtime/` for the runtime half). See
 ### Fixing it by hand
 
 Edit in a PR of its own cut from the base branch (in the PR it judges, the base's proof and copy hold). Prove it
-before pushing; `<kit>` is the folder above `scripts/` in the `[ekit] Scenario runner:` session-start line, or
+before pushing; `<kit>` is the folder above `scripts/` in the `[ekit] Entry command:` session-start line, or
 `~/.ekit`:
 
 ```bash

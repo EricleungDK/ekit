@@ -287,8 +287,6 @@ def main():
     ctx = "\n".join([RULES, f"[ekit] Entry command: {e}",
                      f"[ekit] `<entry command> <tool> [args]` runs a kit tool (`{e}` alone lists them); "
                      "`<entry command> report --repo <checkout>` prints the finish report's lines.",
-                     f"[ekit] Python: {py}",
-                     f"[ekit] Scenario runner: {launcher.line(os.path.join(HERE, 'scenarios.py'))}",
                      f"[ekit] Preflight (this env):\n{pf}", *drift(cwd), *verify(deadline)])
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 

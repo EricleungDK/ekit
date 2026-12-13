@@ -1487,7 +1487,7 @@ class TestPrune(unittest.TestCase):
 
 class TestNextLines(unittest.TestCase):
     """#182: the runner's own output says what a verdict means and what to run next, on stderr (`next: ...`), so
-    taste-it lists no verdict and an agent that calls scenarios.py directly (the `[ekit] Scenario runner:` line) reads
+    taste-it lists no verdict and an agent that calls scenarios.py directly (not through the entry command) reads
     it too. Its first comparison: head agents called scenarios.py, saw no entry command's Next line, and told the user
     to mark a criterion done on a check by hand."""
 
