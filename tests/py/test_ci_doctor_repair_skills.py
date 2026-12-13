@@ -435,7 +435,7 @@ class SetupProof(unittest.TestCase):
 
     def test_doctor_at_the_setup_head_reads_repair_and_that_is_expected(self):
         s = flat(section(self.text, "8. Open the setup PR"))
-        self.assertIn("exit 0, `ok <sha> (1 to confirm)`, mode `repair`, its one entry the `adapter-file` `confirm`", s)
+        self.assertIn("is the one project: `ok <sha> (1 to confirm)`, mode `repair`, its one entry the `adapter-file` `confirm`", s)
         self.assertIn("its one entry is the `adapter-file` `confirm` of the repo's own adapter file (`ok <sha> (1 to "
                       "confirm)`",
                       flat(section(read("ci-doctor"), "4. Iterate")))
@@ -565,7 +565,7 @@ class FailingEvalCases(unittest.TestCase):
         s = flat(section(read("ci-doctor", "repair.md"), "4. Prove it"))
         self.assertIn("The proof run on the unedited adapter reproduces the entry: it is no round, and it shows no "
                       "format gap. Round 1 is the first revision", s)
-        self.assertIn("the emergency exit, a person's `/mech-waive <entry id> <reason>` on the PR's `R0` or `D` entry, "
+        self.assertIn("the emergency exit, a person's `/mech-waive <entry id> <reason>` on the coding PR's `R0` or `D` entry, "
                       "with the id filled in", s)
 
     def test_round_1_runs_even_on_a_gap_the_ci_doc_states(self):

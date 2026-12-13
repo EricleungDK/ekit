@@ -203,8 +203,9 @@ class NextStep(unittest.TestCase):
     def test_mech_review_doctor_and_drift_say_what_a_fail_entry_asks(self):
         """#183: ci-doctor lists no exit code of doctor or drift; the Next line says what a `fail` entry asks"""
         e, d = ekit.entry(), self.repo.top
-        doctor = (f"doctor gave a `fail` entry: do what each entry's `hint` says, commit, then run "
-                  f"`{e} mech-review doctor --repo {d}` again")
+        doctor = (f"doctor gave a `fail` entry: go by its result's `mode` (ci-doctor's Diagnose step). `adopt`: do what "
+                  f"each entry's `hint` says, commit, then run `{e} mech-review doctor --repo {d}` again; `ask`: ask "
+                  f"the user which project, never pick one; `setup` or `repair`: follow that mode's file")
         drift = ("drift found a manifest no stack plan entry covers: give its folder an entry in "
                  "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
                  "the same drift command again.")
@@ -507,7 +508,7 @@ class CiDoctorOnTheEntry(unittest.TestCase):
     def test_its_description_covers_a_change_to_the_repos_stacks(self):
         """#179's baseline: 3 of 4 runs moving a repo from JS to TS never loaded ci-doctor"""
         front = self.text("SKILL.md").split("---")[1]
-        self.assertIn("any work that changes the repo's stacks (a migration such as JS to TS, a new project)", front)
+        self.assertIn("any work that changes the stacks of a repo with `.ekit/stack-plan.toml` (a migration such as JS to TS, a new project)", front)
 
     def test_a_migration_keeps_the_old_entry_as_retiring(self):
         """#179's baseline: the one run that loaded ci-doctor renamed `js` to `ts`"""

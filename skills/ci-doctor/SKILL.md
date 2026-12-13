@@ -1,11 +1,11 @@
 ---
 name: ci-doctor
-description: Set up or repair a repo's mech-review CI and its stack plan. Use when adopting mech-review, when its check reports `no result`, `n/a`, or a CI entry, for an `adapter-fix` entry, and in any work that changes the repo's stacks (a migration such as JS to TS, a new project).
+description: Set up or repair a repo's mech-review CI and its stack plan. Use when adopting mech-review, when its check reports `no result`, `n/a`, or a CI entry, for an `adapter-fix` entry, and in any work that changes the stacks of a repo with `.ekit/stack-plan.toml` (a migration such as JS to TS, a new project).
 ---
 
-Ends in a PR a person merges (`.github/**` is a human decision): your last action is opening it. Work that changes the repo's stacks (a migration, a new project) follows the Stack plan section alone.
+Ends in a PR a person merges (`.github/**` is a human decision): your last action is opening it. Work that changes the stacks of a repo with `.ekit/stack-plan.toml` (a migration, a new project) follows the Stack plan section alone.
 
-`ekit` below is the kit's entry command, copied whole from the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. A tool that refuses or fails ends with an `[ekit] Next:` line: do what it says. Doctor is `ekit mech-review doctor --repo <repo>`. The kit's files named below (`docs/mech-review-ci.md`, `tests/fixtures/adapters/`) are in the folder that holds the entry command's `scripts/`.
+`ekit` below is the kit's entry command, copied whole from the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. A tool that refuses or fails ends with an `[ekit] Next:` line: do what it says. Doctor is `ekit mech-review doctor --repo <repo>`. The kit's files named in this skill are in the folder that holds the entry command's `scripts/`.
 
 ## 1. Diagnose
 
