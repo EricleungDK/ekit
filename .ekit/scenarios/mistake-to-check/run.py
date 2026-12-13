@@ -73,7 +73,7 @@ template = re.search(r"```toml\n(.*?)```", diff, re.S)
 if not template:
     fail("no co-change template (```toml block)")
 template = template.group(1)
-command = re.search(r"`(<py> -I <kit>/scripts/mech-review\.py r0 [^`]*)`", diff)
+command = re.search(r"`(ekit mech-review r0 [^`]*)`", diff)
 if not command:
     fail("no r0 command line to prove the rule")
 command = command.group(1)
@@ -117,10 +117,19 @@ VALUES = {"<what must change together>": "behaviour-docs", "<glob of the path th
 rule_commit = put({".ekit/co-change.toml": fill(VALUES)}, "co-change rule behaviour-docs")
 
 
+ENTRY = [sys.executable, "-I", os.path.join(KIT, "scripts", "ekit.py")]  # what `[ekit] Entry command:` names
+
+
+def as_run(line):
+    """a skill's `ekit ...` command line as argv: the entry command in place of `ekit`"""
+    words = line.split()
+    if words[0] != "ekit":
+        fail(f"not on the entry command: {line}")
+    return ENTRY + words[1:]
+
+
 def r0(head, base_ref):
-    argv = command.replace("<py>", sys.executable).replace("<kit>", KIT).replace("<base>", base_ref) \
-        .replace("<stack>", "python").replace("HEAD", head).split()
-    r = run(argv, cwd=R)
+    r = run(as_run(command.replace("<base>", base_ref).replace("<stack>", "python").replace("HEAD", head)), cwd=R)
     if "Traceback" in r.stderr:
         fail("r0 traceback:\n" + r.stderr)
     return r, json.loads(r.stdout) if r.stdout else None
@@ -180,4 +189,20 @@ for head, want in ((incident, 1), (bad, 0)):
         fail(f"verified-commit: want exit {want}, got {r.returncode}")
     if want == 1 and not (incident in r.stdout + r.stderr and bad in r.stdout + r.stderr):
         fail("verified-commit's refusal does not name both commits")
+
+# step 7: the result line, recorded as the skill says, is a line of the finish report
+result = section(skill, "4. Result")
+record = re.search(r"`(ekit rule-line [^`]*)`", result)
+if not record:
+    fail("the result step does not record its rule line with `ekit rule-line`")
+line = "Rule added: behaviour-docs (.ekit/co-change.toml), from " + incident
+argv = as_run(record.group(1).replace(" '<the line>'", ""))
+r = run(argv + [line], cwd=R)
+print(f"rule-line: exit {r.returncode} {r.stderr.strip()}")
+if r.returncode:
+    fail(f"rule-line refused the skill's own result line: {r.stderr}")
+r = run(ENTRY + ["report", "--repo", R])
+print(f"report: exit {r.returncode}\n{r.stdout}")
+if line not in r.stdout.splitlines():
+    fail(f"`ekit report` does not print the recorded rule line: {r.stdout}")
 print("OK")

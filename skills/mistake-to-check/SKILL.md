@@ -5,7 +5,7 @@ description: Turn one agent mistake into a mechanical check, or one line saying 
 
 One **mistake** in, one result out: the **change** that makes a machine catch it next time (something that runs, not an agent-docs rule), or one `No check:` line saying why none.
 
-`<kit>`: the ekit checkout (the `[ekit] Scenario runner:` session line names its `scripts/`; else `~/.ekit`). `<py>`: the `[ekit] Python:` session line's Python, else `python3`.
+`ekit` below is the kit's entry command, copied whole from the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. A tool that refuses or fails ends with an `[ekit] Next:` line: do what it says.
 
 ## Input
 
@@ -57,7 +57,7 @@ flagged = ["<a path the incident changed>"]
 control = ["<a path the incident changed>", "<a path require matches>"]
 ```
 
-Leave `severity` out: a new rule is `confirm` (listed, never blocking). Commit, then prove it (`<base>`: commit before the rule's; `<stack>`: the repo's, `python`, `rust` or `ts`): `<py> -I <kit>/scripts/mech-review.py r0 --repo . --base <base> --head HEAD --stack <stack>` shows `<id>:flagged` and `<id>:control` as `pass` under `checks.R0["co-change"]`; `r2` over the same range (plus `--test-paths` as the repo's CI does) gives no entry on `.ekit/co-change.toml` (incident resolves, both cases present). A case reading wrong → fix the globs or the case until both pass.
+Leave `severity` out: a new rule is `confirm` (listed, never blocking). Commit, then prove it (`<base>`: commit before the rule's; `<stack>`: the repo's, `python`, `rust` or `ts`): `ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>` shows `<id>:flagged` and `<id>:control` as `pass` under `checks.R0["co-change"]`; `r2` over the same range (plus `--test-paths` as the repo's CI does) gives no entry on `.ekit/co-change.toml` (incident resolves, both cases present). A case reading wrong → fix the globs or the case until both pass.
 
 ### The process: a gate
 
@@ -86,6 +86,8 @@ One result per mistake: its change, committed on a branch of its own with its pr
 - `Made impossible: <mistake>: <the change>`
 - `Environment fix: <mistake>: <the change>`
 - `No check: <mistake>: <the question or route that stopped it>: <why>`
+
+Record a `Rule added:`, `Rule promoted:` or `Rule removed:` line for the finish report with `ekit rule-line --repo . '<the line>'`; `ekit report` prints it.
 
 ## Worked examples (the #74–#77 run)
 
