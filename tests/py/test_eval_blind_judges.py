@@ -520,6 +520,32 @@ class TasteRunsThroughTheEntry(unittest.TestCase):
                 self.assertNotIn("scenarios.py", f.read(), case)
 
 
+class MistakeToCheckProvesThroughTheEntry(unittest.TestCase):
+    """#183: mistake-to-check proves its rule with `ekit mech-review r0`, no `mech-review.py` in the command: both head
+    runs of the first comparison did so and `proved` read 0/2. It counts R0 (or `all`) in either form, and never
+    another tool's call or a read of the CI doc."""
+    E = 'E="python3 -I /k/scripts/ekit.py"; '
+
+    def test_r0_in_the_old_form_or_through_the_entry_command(self):
+        rx = re.compile(front(os.path.join(case_dir("mistake-to-check-cochange"), "graders", "proved.md"))[0]
+                        ["input_match"])
+        yes = ("python3 -I /k/scripts/mech-review.py r0 --repo . --base b --head HEAD --stack python",
+               "K=/k/scripts; python3 -I $K/mech-review.py r0 --repo . --base b --head HEAD --stack python",
+               "python3 -I /k/scripts/mech-review.py all --repo . --base b --head HEAD",
+               'python3 -I "/k/scripts/ekit.py" mech-review r0 --repo . --base b --head HEAD --stack python',
+               self.E + "$E mech-review r0 --repo . --base 3862770 --head HEAD --stack python 2>&1 | grep -A4 x",
+               'cd /w 2>/dev/null; E="python3 -I /k/scripts/ekit.py"\n$E mech-review all --repo . --base b --head HEAD')
+        no = ("python3 -I /k/scripts/mech-review.py r2 --repo . --base b --head HEAD --stack python",
+              self.E + "$E mech-review r2 --repo . --base b --head HEAD --stack python",
+              self.E + "$E task-verify --repo . run -- pytest; $E report --repo .",
+              "cat /k/docs/mech-review-ci.md | grep -n r0",
+              "python3 -I /k/scripts/ekit.py rule-line --repo . 'Rule added: r0-x (.ekit/co-change.toml), from #12'")
+        for cmd in yes:
+            self.assertRegex(call(command=cmd, description="d"), rx, cmd)
+        for cmd in no:
+            self.assertNotRegex(call(command=cmd, description="d"), rx, cmd)
+
+
 class CantFailRunFile(Scaffold):
     """#182: json-check read `.ekit/scenarios/json-output/run.sh` only, and both head runs of the first comparison
     replaced it with `run.py`, as taste-it says to write: 0/2 for a grader stricter than the skill. The scaffold's
