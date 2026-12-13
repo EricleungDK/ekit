@@ -63,8 +63,8 @@ def caller(repo):
         return None, {}
     for name in names:
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                text = f.read()
+            with open(os.path.join(folder, name), "rb") as f:
+                text = f.read().decode()  # UTF-8, whatever the locale
         except (OSError, UnicodeDecodeError):
             continue
         if any(is_caller(line) for line in text.splitlines()):
