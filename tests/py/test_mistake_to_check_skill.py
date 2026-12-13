@@ -91,7 +91,8 @@ class TestFilterAndRoute(unittest.TestCase):
         self.assertEqual(keys, ["id", "trigger", "require", "reason", "incident", "flagged", "control"])
         s = flat(section(skill(), "The diff: a co-change rule"))
         self.assertIn("Leave `severity` out: a new rule is `confirm`", s)
-        self.assertIn("mech-review.py r0", s)
+        self.assertIn("`ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>`", s)
+        self.assertIn("`ekit mech-review r2 --repo . --base <base> --head HEAD --stack <stack>`", s)
 
 
 class TestLifeOfARule(unittest.TestCase):
@@ -156,12 +157,12 @@ class TestFinishReport(unittest.TestCase):
 
     def test_finish_says_where_the_lines_come_from_and_when_there_are_none(self):
         s = flat(read("finish", "SKILL.md"))
-        # #181: `ekit report` prints the recorded lines; until mistake-to-check records them (#183) one given in chat
-        # is copied below them
+        # #181: `ekit report` prints the recorded lines; #183: mistake-to-check records them, so none is copied by hand
         self.assertIn("Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines.", s)
-        self.assertIn("Until mistake-to-check records its lines with `ekit rule-line`, `ekit report` may lack one it "
-                      "gave in the run. Copy each such `Rule added:`, `Rule promoted:` or `Rule removed:` line", s)
-        self.assertIn("If no rule changed in the run, leave them out.", s)
+        self.assertIn("`ekit report`'s rule lines are the `Rule added:`, `Rule promoted:` and `Rule removed:` lines mistake-to-check "
+                      "recorded for the branch with `ekit rule-line`. If no rule changed in the run, it prints none.", s)
+        for gone in ("Until mistake-to-check records", "Copy each such"):
+            self.assertNotIn(gone, s)
 
 
 class TestChangelog(unittest.TestCase):

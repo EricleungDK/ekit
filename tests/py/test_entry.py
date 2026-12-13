@@ -413,6 +413,29 @@ class FailureTriageOnTheEntry(unittest.TestCase):
         self.assertIn("wait for CI's run on it, first pushing HEAD to the PR's branch", text)
 
 
+class MistakeToCheckOnTheEntry(unittest.TestCase):
+    """#183: mistake-to-check proves a rule through the entry command and records its rule lines for `ekit report`."""
+
+    def text(self):
+        with open(os.path.join(_kit.ROOT, "skills", "mistake-to-check", "SKILL.md"), encoding="utf-8") as f:
+            return " ".join(f.read().split())
+
+    def test_no_placeholder_for_the_python_or_the_kit_and_no_python_fallback_rule(self):
+        text = self.text()
+        for gone in ("<py>", "<kit>", "py -3", "python3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                     "mech-review.py"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
+
+    def test_it_proves_through_the_entry_command_and_records_its_rule_lines(self):
+        text = self.text()
+        self.assertIn("mistake-to-check", ekit.on_entry(_kit.ROOT))
+        self.assertIn("`[ekit] Entry command:`", text)  # its r0 and r2 lines: test_mistake_to_check_skill
+        self.assertIn("`ekit rule-line --repo <checkout> '<the line>'`", text)
+        for tool in ("mech-review", "rule-line"):
+            self.assertIn(tool, ekit.tools())
+
+
 class RuleLine(unittest.TestCase):
     """`ekit rule-line` keeps mistake-to-check's rule lines for the checkout's branch, for `report` to print."""
 
