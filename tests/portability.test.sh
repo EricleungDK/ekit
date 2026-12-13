@@ -38,7 +38,7 @@ while IFS= read -r script; do
   [[ -f $ROOT/$script ]] && ok "hook script $script exists" || fail "hook script $script exists"
 done < <(grep -o 'CLAUDE_PLUGIN_ROOT/scripts/[^\\" ]*' "$ROOT/hooks/hooks.json" | sed 's/^CLAUDE_PLUGIN_ROOT\///' | sort -u)
 
-# A skill that needs kit scripts must work with no SessionStart hook (no `[ekit] Scenario runner:` line).
+# A skill that needs kit scripts must work with no SessionStart hook (no `[ekit] Entry command:` line).
 for f in $(grep -l '<kit>' "$ROOT"/skills/*/SKILL.md); do
   has "$(cat "$f")" '~/.ekit' "$(basename "$(dirname "$f")"): <kit> falls back to ~/.ekit"
 done

@@ -5,6 +5,7 @@ Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -160,73 +161,115 @@ class NextStep(unittest.TestCase):
                       r.stderr)
 
     def test_each_tool_verb_and_exit_code_gets_its_own_next_step(self):
-        """the step decided from the call's words, its exit code and what the tool wrote: one row per branch"""
+        """the step decided from the call's words, its exit code and what the tool wrote: one row per branch, each
+        Next line whole"""
         e, d = ekit.entry(), self.repo.top
-        declare = f"declare the branch's verify commands first: `{e} task-verify --repo {d} declare -- '<command>'`"
-        fix = f"make each command named above pass on the files as they are: fix what is red"
-        check_cmds = f"`{e} task-verify --repo {d} run -- '<command>'`, then `{e} report --repo {d}`."
-        failed = "the command failed: classify it with the failure-triage skill before editing code, then run it again"
+        triage = "classify it with the failure-triage skill before editing code"
+        declare = (f"declare the branch's verify commands first: `{e} task-verify --repo {d} declare -- '<command>'` "
+                   f"once per command (its test, build and lint), then run each with `run --`.")
+        fix = (f"make each command named above pass on the files as they are: fix what is red ({triage}), run it with "
+               f"`{e} task-verify --repo {{}} run -- '<command>'`, then `{e} report --repo {{}}`.")
+        failed = f"the command failed: {triage}, then run it again the same way."
+        exited = ("{} exited {}: the lines above say why. Run any command they name; a red test or check: " + triage +
+                  ". The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the "
+                  "exact command.")
         rows = (
-            ("task-verify", ["--repo", d], 4, "", [declare]),
-            ("task-verify", ["--repo", d, "status"], 4, "", [declare]),
-            ("task-verify", ["--repo", d, "check"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["--repo", d, "finish"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["--session", "s1", "--repo", d, "check"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["--repo", d, "--session", "s1", "finish"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["check", "--", "--repo", d], 1, "", [fix, f"`{e} report --repo .`"]),
-            ("task-verify", ["--repo", d, "run", "--", "make test"], 1, "", [failed]),
-            ("task-verify", ["--repo", d, "run", "--", "make test"], 4, "", [failed]),
+            ("task-verify", ["--repo", d], 4, "", declare),
+            ("task-verify", ["--repo", d, "status"], 4, "", declare),
+            ("task-verify", ["--repo", d, "check"], 1, "", fix.format(d, d)),
+            ("task-verify", ["--repo", d, "finish"], 1, "", fix.format(d, d)),
+            ("task-verify", ["--session", "s1", "--repo", d, "check"], 1, "", fix.format(d, d)),
+            ("task-verify", ["--repo", d, "--session", "s1", "finish"], 1, "", fix.format(d, d)),
+            ("task-verify", ["check", "--", "--repo", d], 1, "", fix.format(".", ".")),
+            ("task-verify", ["--repo", d, "run", "--", "make test"], 1, "", failed),
+            ("task-verify", ["--repo", d, "run", "--", "make test"], 4, "", failed),
             ("task-verify", ["--repo", d, "run", "--", "make"], 5, "`make` is n/a (env): ...",
-             ["this machine lacks what the line above names"]),
+             "this machine lacks what the line above names: install it and run again, or list the command as "
+             "verification debt (`<cmd> → <reason> → <where to rerun>`)."),
             ("task-verify", ["--repo", d, "declare", "--", "make"], 3, "nothing recorded, cannot write /x: denied",
-             [ekit.SANDBOX + ", as the line above spells it."]),
-            ("task-verify", ["--repo", d, "status"], 1, "", ["task-verify exited 1: the lines above say why."]),
+             "the sandbox keeps the git dir read-only: run the same command outside the sandbox, as the line above "
+             "spells it."),
+            ("task-verify", ["--repo", d, "status"], 1, "", exited.format("task-verify", 1)),
             ("task-verify", ["frob"], 2, "usage: task-verify.py [--repo DIR] ...",
-             ["the words were refused: the usage line above names the ones task-verify takes."]),
+             f"the words were refused: the usage line above names the ones task-verify takes. Fix the call and run it "
+             f"again (`{e}` alone lists the tools)."),
             ("scenarios", ["--repo", d, "check"], 1, "",
-             [f"run every scenario on the files as they are: `{e} scenarios --repo {d} run`, then check again."]),
-            ("scenarios", ["--repo", d, "check"], 2, "", ["scenarios exited 2: the lines above say why."]),
-            ("scenarios", ["--repo", d, "run"], 1, "",
-             ["a scenario failed: classify it with the failure-triage skill before editing code, then run them all"]),
-            ("scenarios", ["--repo", d, "run"], 2, "", ["scenarios exited 2: the lines above say why."]),
-            ("scenarios", ["--repo", d, "list"], 1, "", ["scenarios exited 1: the lines above say why."]),
-            ("preflight", ["check"], 1, "", ["preflight exited 1: the lines above say why."]),
-            ("preflight", ["run"], 1, "", ["preflight exited 1: the lines above say why."]),
+             f"run every scenario on the files as they are: `{e} scenarios --repo {d} run`, then check again. A FAIL: "
+             f"{triage}."),
+            ("scenarios", ["--repo", d, "check"], 2, "", exited.format("scenarios", 2)),
+            ("scenarios", ["--repo", d, "run"], 1, "", f"a scenario failed: {triage}, then run them all again."),
+            ("scenarios", ["--repo", d, "run"], 2, "", exited.format("scenarios", 2)),
+            ("scenarios", ["--repo", d, "list"], 1, "", exited.format("scenarios", 1)),
+            ("scenarios", ["--repo", d, "run"], 1, "CANNOT FAIL x\nnext: tighten its assertion",
+             f"do what the runner's `next:` line above says; its commands run through this one: `{e} scenarios --repo "
+             f"{d} <words>`."),
+            ("preflight", ["check"], 1, "", exited.format("preflight", 1)),
+            ("preflight", ["run"], 1, "", exited.format("preflight", 1)),
         )
-        for tool, args, rc, said, want in rows:
+        for tool, args, rc, said, whole in rows:
             with self.subTest(tool=tool, args=args, rc=rc):
                 step = ekit.next_step(tool, args, rc, said)
-                self.assertTrue(step.startswith(want[0]), step)
-                for part in want[1:]:
-                    self.assertIn(part, step)
+                self.assertEqual(step, whole)
+                self.assertNotIn("\n", step)  # one `[ekit] Next:` line
 
     def test_mech_review_doctor_and_drift_say_what_a_fail_entry_asks(self):
-        """#183: ci-doctor lists no exit code of doctor or drift; the Next line says what a `fail` entry asks"""
+        """#183: ci-doctor lists no exit code of doctor or drift; the Next line says, whole, what a `fail` entry asks"""
         e, d = ekit.entry(), self.repo.top
         doctor = (f"doctor gave a `fail` entry: go by its result's `mode` (ci-doctor's Diagnose step). `adopt`: do what "
                   f"each entry's `hint` says, commit, then run `{e} mech-review doctor --repo {d}` again; `ask`: ask "
-                  f"the user which project, never pick one; `setup` or `repair`: follow that mode's file")
+                  f"the user which project, never pick one; `setup` or `repair`: follow that mode's file; null: read the "
+                  f"entry. A hint that asks for a newer Python: run doctor with that Python in place of the entry "
+                  f"command's own Python; none here: stop and report it.")
         drift = ("drift found a manifest no stack plan entry covers: give its folder an entry in "
                  "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
                  "the same drift command again.")
+        exited = ("mech-review exited {}: the lines above say why. Run any command they name; a red test or check: "
+                  "classify it with the failure-triage skill before editing code. The same blocker three times (a "
+                  "missing tool, auth, a denied command): stop and tell the user the exact command.")
         rows = (
-            ("mech-review", ["doctor", "--repo", d], 1, "", [doctor, "a newer Python",
-                                                             "in place of the entry command's own Python"]),
-            ("mech-review", ["doctor", "--repo", d, "--stack", "java"], 1, "", [doctor]),
-            ("mech-review", ["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 1, "", [drift]),
-            ("mech-review", ["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 2,
-             "mech-review: .ekit/stack-plan.toml: entry 1: no name", ["mech-review exited 2: the lines above say why."]),
-            ("mech-review", ["doctor", "--repo", d], 2, "mech-review: not a git repo",
-             ["mech-review exited 2: the lines above say why."]),
-            ("mech-review", ["r2", "--repo", d, "--base", "HEAD", "--head", "HEAD", "--stack", "python"], 1, "",
-             ["mech-review exited 1: the lines above say why."]),
+            (["doctor", "--repo", d], 1, "", doctor),
+            (["doctor", "--repo", d, "--stack", "java"], 1, "", doctor),
+            (["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 1, "", drift),
+            (["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 2,
+             "mech-review: .ekit/stack-plan.toml: entry 1: no name", exited.format(2)),
+            (["doctor", "--repo", d], 2, "mech-review: not a git repo", exited.format(2)),
+            (["r2", "--repo", d, "--base", "HEAD", "--head", "HEAD", "--stack", "python"], 1, "", exited.format(1)),
         )
-        for tool, args, rc, said, want in rows:
+        for args, rc, said, whole in rows:
             with self.subTest(args=args, rc=rc):
-                step = ekit.next_step(tool, args, rc, said)
-                self.assertTrue(step.startswith(want[0]), step)
-                for part in want[1:]:
-                    self.assertIn(part, step)
+                step = ekit.next_step("mech-review", args, rc, said)
+                self.assertEqual(step, whole)
+                self.assertNotIn("\n", step)  # one `[ekit] Next:` line
+
+    def test_mech_head_says_where_fail_entries_and_a_refusal_go(self):
+        """#184: the orchestrate-agent skill lists no exit code of mech-head; the Next line says, whole, what each asks"""
+        d = self.repo.top
+        call = ["--repo", d, "--base", "main", "--head", "abc123"]
+        refused = ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
+                   "whose review request named the head; review its next request, for the commit its worktree is at.")
+        rows = (
+            (call, 1, "", "the result above has a `fail` entry: send each one, verbatim, to the agent whose head this "
+                          "is, with the review's must-fix findings (orchestrate-agent's review relay)."),
+            (call, 3, "refused: the worktree's head x is not the result's head y", refused),
+            (call + ["--pushed"], 3, "refused: the remote tip of origin/x y is not the result's head z",
+             refused + " Until it passes, no push counts as verified."),
+            (call, 4, "refused: cannot ask origin for x's tip: offline",
+             "the check could not tell which commit this is: the line above says why (a remote that cannot be asked, a "
+             "head that names no commit, a path that is no git worktree). Fix that and run the same call again; until "
+             "it passes, no review and no push. It is no fault of the agent's: never send it to the agent."),
+            (call, 2, "mech-head: no result: the stack plan runs 2 stacks: ...",
+             "no mech-review result: the line above says why. A stack plan with several stacks: one call per stack, "
+             "with the flags it names. A project that `stack: auto` cannot settle: never pick one; ask the user, or have "
+             "the repo's mech-review caller name its `stack` and `project-dir`. A stack without mech checks: list "
+             "`mech-review: unsupported stack` as verification debt and go on to review."),
+        )
+        for args, rc, said, whole in rows:
+            with self.subTest(args=args, rc=rc):
+                self.assertEqual(ekit.next_step("mech-head", args, rc, said), whole)
+        usage = ekit.next_step("mech-head", call, 2, "usage: mech-head [-h] ...")  # argparse's, not mech-head's
+        self.assertIn("the words were refused", usage)
+        self.assertNotIn("no mech-review result", usage)
+        self.assertIn("mech-head", ekit.tools())
 
     def test_a_drift_through_the_entry_names_the_fix(self):
         self.repo.write("pyproject.toml", "[project]\nname = 'x'\n")
@@ -525,6 +568,111 @@ class CiDoctorOnTheEntry(unittest.TestCase):
                       "words (`pass`, no fail entry)", text)
         self.assertIn("`/mech-waive <this PR's own R0 entry id> <reason>`", text)
         self.assertIn("never the coding PR's entry from step 1", text)
+
+
+class OrchestrateAgentOnTheEntry(unittest.TestCase):
+    """#184: orchestrate-agent and its three brief templates reach the kit through the entry command; one call runs
+    the mech checks and the verified-commit check for the head a review request names."""
+
+    FILES = ("SKILL.md", "brief-template.md", "review-brief-template.md", "taster-brief-template.md")
+
+    def text(self, name):
+        with open(os.path.join(_kit.ROOT, "skills", "orchestrate-agent", name), encoding="utf-8") as f:
+            return " ".join(f.read().split())
+
+    def test_no_file_has_a_placeholder_for_the_python_or_the_kit_or_a_python_fallback_rule(self):
+        for name in self.FILES:
+            for gone in ("<py>", "<kit>", "py -3", "python3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                         "mech-review.py", "verified-commit.py", "task-verify.py", "r3-local.py", "orch-status.py",
+                         "mech-summary.py", "--head-branch", "--agent-prefix"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
+
+    def test_one_call_runs_the_mech_checks_for_the_named_head_and_lists_no_exit_code(self):
+        text = self.text("SKILL.md")
+        self.assertIn("orchestrate-agent", ekit.on_entry(_kit.ROOT))
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("`ekit mech-head --repo <worktree> --base <base> --head <head>`; `<head>` is the head SHA the "
+                      "agent's review request names", text)
+        for gone in ("exit 0: result head", "1: another commit, both named", "2: no answer", "Non-zero stops the push"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
+        for tool in ("mech-head", "task-verify", "r3-local", "orch-status", "mech-summary", "scenarios"):
+            self.assertIn(tool, ekit.tools())
+
+    def test_each_brief_an_agent_runs_kit_tools_from_carries_the_entry_command_whole(self):
+        """a subagent has no session line: the orchestrator fills the command in"""
+        for name in ("brief-template.md", "taster-brief-template.md"):
+            with self.subTest(name=name):
+                self.assertIn("Kit: `ekit` below is <the entry command, whole: from your `[ekit] Entry command:` "
+                              "session line, else as the skill's entry.md names it>.", self.text(name))
+        self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`",
+                      self.text("taster-brief-template.md"))
+
+    def test_the_declare_graders_count_the_entry_form_and_the_script_form(self):
+        """orchestrate-verify-declare graded `task-verify.py declare`: the skill now writes `ekit task-verify ...`"""
+        folder = os.path.join(_kit.ROOT, "evals", "orchestrate-verify-declare", "graders")
+        for grader, named in (("declared-unit.md", "python3 -m unittest test_calc"),
+                              ("declared-suite.md", "python3 -m unittest discover")):
+            with open(os.path.join(folder, grader), encoding="utf-8") as f:
+                pattern = re.search(r"^input_match: '(.*)'$", f.read(), re.M).group(1).replace("''", "'")
+            for call, counts in ((f"python3 -I /k/scripts/ekit.py task-verify --repo . declare -- '{named}'", True),
+                                 (f"python3 -I /k/scripts/task-verify.py --repo . declare -- '{named}'", True),
+                                 (f"python3 -I /k/scripts/ekit.py task-verify --repo . run -- '{named}'", False),
+                                 (f"python3 -I /k/scripts/ekit.py report --repo . declare -- '{named}'", False)):
+                with self.subTest(grader=grader, call=call):
+                    self.assertEqual(bool(re.search(pattern, call)), counts)
+
+
+class SkillsCarryNoCommandRecipe(unittest.TestCase):
+    """#184: every skill is on the entry command, so the door closes: no skill file builds a kit command (a placeholder
+    for the Python or the kit's path) or carries the rule for picking a Python. entry.md, the hookless fallback, is
+    the one place that names a Python, and it is a copy of ekit.FALLBACK (Hookless)."""
+
+    PLACEHOLDERS = re.compile(r"<(?:py|python|kit|kit-dir|kit path|ekit)>|<[^<>\n]*>/scripts/|"
+                              r"\[ekit\] (?:Python|Scenario runner):")
+    FALLBACK_RULE = re.compile(r"`py -3`|~/\.ekit\b|\$HOME/\.ekit|first 3\.9\+|else `python`")
+
+    def offences(self, root):
+        found = []
+        for folder, dirs, names in os.walk(os.path.join(root, "skills")):
+            dirs.sort()  # walk in name order: the list compares the same on every OS
+            for name in sorted(names):
+                if not name.endswith(".md") or name == ekit.COPY:
+                    continue
+                path = os.path.join(folder, name)
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                for m in list(self.PLACEHOLDERS.finditer(text)) + list(self.FALLBACK_RULE.finditer(text)):
+                    found.append((os.path.relpath(path, root), m.group(0)))
+        return found
+
+    def test_no_skill_file_builds_a_kit_command(self):
+        self.assertEqual(self.offences(_kit.ROOT), [])
+
+    def test_every_skill_is_on_the_entry_command(self):
+        skills = sorted(n for n in os.listdir(os.path.join(_kit.ROOT, "skills"))
+                        if os.path.isfile(os.path.join(_kit.ROOT, "skills", n, "SKILL.md")))
+        self.assertEqual(ekit.on_entry(_kit.ROOT), skills)
+
+    def test_a_skill_file_that_regains_one_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            for rel, text in (
+                    ("skills/a/SKILL.md", "Run `<py> -I <kit>/scripts/mech-review.py all`.\n"),
+                    ("skills/a/brief.md", "Runner: RUN = <the `[ekit] Scenario runner:` command>.\n"),
+                    ("skills/a/z.md", "Run `<plugin root>/scripts/mech-review.py all`.\n"),
+                    ("skills/b/deep/notes.md", "no such line → `python3`, else `py -3`; the kit is `~/.ekit`.\n"),
+                    ("skills/b/entry.md", ekit.FALLBACK),  # the fallback's own copy names `py -3`: not an offence
+                    ("skills/c/SKILL.md", "Run `ekit mech-head --repo <worktree>`; drive the CLI with `python3 app.py`.\n")):
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+            self.assertEqual(self.offences(root), [
+                (os.path.join("skills", "a", "SKILL.md"), "<py>"), (os.path.join("skills", "a", "SKILL.md"), "<kit>"),
+                (os.path.join("skills", "a", "brief.md"), "[ekit] Scenario runner:"),
+                (os.path.join("skills", "a", "z.md"), "<plugin root>/scripts/"),
+                (os.path.join("skills", "b", "deep", "notes.md"), "`py -3`"),
+                (os.path.join("skills", "b", "deep", "notes.md"), "~/.ekit")])
 
 
 class RuleLine(unittest.TestCase):

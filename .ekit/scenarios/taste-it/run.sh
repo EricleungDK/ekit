@@ -12,7 +12,8 @@ for l in $(grep -o '](\([^)#]*\))' "$f" | sed 's/](\(.*\))/\1/'); do
 grep -q 'drivers.md' "$f" || fail "SKILL.md does not link drivers.md"
 ctx=$(hook SessionStart st1 | jq -er .hookSpecificOutput.additionalContext) || fail "no additionalContext"
 hasnt ctx "$ctx" "taste-it"
-line=$(grep '^\[ekit\] Scenario runner: ' <<<"$ctx") || fail "no runner line in session context"
-cmd=${line#"[ekit] Scenario runner: "}
-out=$(cd "$SAMPLE" && $cmd run 2>&1); eq "advertised runner rc" $? 2; has runner "$out" ".ekit/scenarios/<slug>"
+hasnt ctx "$ctx" "[ekit] Scenario runner:"
+line=$(grep '^\[ekit\] Entry command: ' <<<"$ctx") || fail "no entry command line in session context"
+cmd=${line#"[ekit] Entry command: "}
+out=$(cd "$SAMPLE" && $cmd scenarios run 2>&1); eq "advertised runner rc" $? 2; has runner "$out" ".ekit/scenarios/<slug>"
 echo "taste-it ok"

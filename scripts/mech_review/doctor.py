@@ -125,10 +125,11 @@ def read_ci(texts):
     return {"apt": apt, "sysctl": sysctl, "toolchain": toolchain}
 
 
-def caller_inputs(text):
-    """{input: value} of the `with:` block under the mech-review `uses:` line. A block scalar joins its lines with newlines."""
+def caller_inputs(text, starts=is_caller):
+    """{input: value} of the `with:` block under the mech-review `uses:` line (the first line `starts` accepts). A block
+    scalar joins its lines with newlines."""
     lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if is_caller(line))
+    start = next(i for i, line in enumerate(lines) if starts(line))
     inputs, indent, key = {}, None, None
     for line in lines[start + 1:]:
         if not line.strip() or line.lstrip().startswith("#"):

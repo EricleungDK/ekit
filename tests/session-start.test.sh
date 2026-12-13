@@ -5,7 +5,8 @@ R="$T/repo"; mkdir -p "$R"; git -C "$R" init -q
 
 out="$(echo "{\"cwd\":\"$R\"}" | python3 -I "$ROOT/scripts/session-start.py")"
 ctx="$(jq -r .hookSpecificOutput.additionalContext <<<"$out")"
-has "$ctx" "[ekit] Scenario runner: python3 $ROOT/scripts/scenarios.py" "runner line, absolute path"
+has "$ctx" "[ekit] Entry command: python3 -I $ROOT/scripts/ekit.py" "entry command line, absolute path"
+lacks "$ctx" "[ekit] Scenario runner:" "no runner line: the entry command runs it (#184)"
 lacks "$ctx" "taste-it" "no always-on taste-it rule (orchestrate-only)"
 has "$ctx" "failure-triage" "triage rule stays always-on"
 lacks "$ctx" "Stack plan" "no commit, no plan: no stack plan line"
@@ -37,13 +38,13 @@ has "$vcheck" "\`cd web && node_modules/.bin/vitest run\`: no run recorded" "bot
 bash "$ROOT/cloud/install.sh" "$R" >/dev/null
 cmd="$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$R/.claude/settings.json")"
 ctx2="$(echo "{\"cwd\":\"$R\"}" | bash -c "$cmd" | jq -r .hookSpecificOutput.additionalContext)"
-has "$ctx2" "python3 $ROOT/scripts/scenarios.py" "cloud install: runner path resolves to kit"
+has "$ctx2" "[ekit] Entry command: python3 -I $ROOT/scripts/ekit.py" "cloud install: entry command resolves to kit"
 
-# runner line is executable from the cloud install, against the repo
-runner="$(grep -o 'python3 [^ ]*scenarios.py' <<<"$ctx2")"
+# the entry command runs the scenario runner from the cloud install, against the repo
+runner="$(sed -n 's/^\[ekit\] Entry command: //p' <<<"$ctx2") scenarios"
 export EKIT_STATE="$T/ekstate"
 mkdir -p "$R/.ekit/scenarios/hello"; echo '# s' > "$R/.ekit/scenarios/hello/SCENARIO.md"; printf '#!/bin/bash\nexit 0\n' > "$R/.ekit/scenarios/hello/run.sh"
-rout="$(cd "$R" && $runner run 2>&1)"; has "$rout" "PASS hello" "runner line runs scenarios"
+rout="$(cd "$R" && $runner run 2>&1)"; has "$rout" "PASS hello" "entry command runs scenarios"
 (cd "$R" && $runner check >/dev/null 2>&1) && ok "runner check passes" || fail "runner check passes"
 
 done_tests
