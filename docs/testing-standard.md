@@ -94,6 +94,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - The scenario runner says what to run next (#182): a `CANNOT FAIL`, `CHECKS NOTHING YET`, `N/A`, `NOT-RUN`, `cannot run here`, `ERROR` or unreachable baseline ends with its own `next:` line on stderr (what it means, the call to run again), for any caller; taste-it lists no verdict or exit code.
 
+- doctor and drift say what a fail entry asks (#183): through the entry command, `mech-review doctor` exit 1 ends with an `[ekit] Next:` line (by the result's `mode`: `adopt` does each `hint` and runs doctor again, `ask` asks the user, `setup`/`repair` follow that mode's file; a hint asking for a newer Python: that Python in place of the entry's) and `mech-review drift` exit 1 with one naming the stack plan fix; ci-doctor lists neither tool's exit codes.
+
 ## Contents
 
 1. [Good test](#1-good-test)

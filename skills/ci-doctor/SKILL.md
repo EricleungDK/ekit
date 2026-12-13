@@ -1,19 +1,19 @@
 ---
 name: ci-doctor
-description: Set up or repair a repo's mech-review CI. Use when adopting mech-review, when its check reports `no result`, `n/a`, or a CI entry, or for an `adapter-fix` entry.
+description: Set up or repair a repo's mech-review CI and its stack plan. Use when adopting mech-review, when its check reports `no result`, `n/a`, or a CI entry, for an `adapter-fix` entry, and in any work that changes the stacks of a repo with `.ekit/stack-plan.toml` (a migration such as JS to TS, a new project).
 ---
 
-Ends in a PR a person merges (`.github/**` is a human decision): your last action is opening it.
+Ends in a PR a person merges (`.github/**` is a human decision): your last action is opening it. Work that changes the stacks of a repo with `.ekit/stack-plan.toml` (a migration, a new project) follows the Stack plan section alone.
 
-`DOCTOR` = `<py> -I <kit>/scripts/mech-review.py doctor --repo <repo>`; exit 0 no `fail` entry (`confirm` entries alone: `ok <sha> (N to confirm)`), 1 a `fail` entry, 2 usage. `<py>`: the Python the `[ekit] Python:` session line names (3.9+); none → `python3`, else `py -3`, else `python`. `<kit>`: the `scripts/` parent the `[ekit] Scenario runner:` line names; none (no hooks) → `~/.ekit`, cloned once: `git clone --depth 1 https://github.com/EricleungDK/ekit ~/.ekit`.
+`ekit` below is the kit's entry command, copied whole from the `[ekit] Entry command:` session line; no such line → [entry.md](entry.md) says what it is. A tool that refuses or fails ends with an `[ekit] Next:` line: do what it says. Doctor is `ekit mech-review doctor --repo <repo>`. The kit's files named in this skill are in the folder that holds the entry command's `scripts/`.
 
 ## 1. Diagnose
 
 An `adapter-fix` entry (a PR's mech-review, an orchestrator's hand-off): follow [repair.md](repair.md).
 
-A check whose `Did not run:` line says the PR adds the mech-review caller (a setup PR), or that the plan's stacks are all planned, not yet checked, is expected (the `dormant` stack, green unless a rule that needs no stack gives an entry: `<kit>/docs/mech-review-ci.md`, Stack resolution): no setup needed. A `no result` there is a real failure: diagnose it.
+A check whose `Did not run:` line says the PR adds the mech-review caller (a setup PR), or that the plan's stacks are all planned, not yet checked, is expected (the `dormant` stack, green unless a rule that needs no stack gives an entry: the kit's `docs/mech-review-ci.md`, Stack resolution): no setup needed. A `no result` there is a real failure: diagnose it.
 
-Else run `DOCTOR` on the default branch, no hints; by `mode`:
+Else run doctor on the default branch, no hints; by `mode`:
 
 - `ask` (several projects): ask the user which, naming each as the entry does and what the pick means: a built-in stack is adopted as it is; one with `no adapter` gets an adapter written and proved for this repo first (setup.md). Rerun with the entry's hint (`--project-dir`, `--stack` or both).
 - `repair` (the repo's adapter file or stack plan does not read, its adapter file finds no project, or a stack is its adapter file's, which doctor does not trial): follow [repair.md](repair.md).
@@ -22,7 +22,6 @@ Else run `DOCTOR` on the default branch, no hints; by `mode`:
 - null: read the entry.
   - `no project found: no ...` (no manifest): the user named the stack to come → setup mode for a planned stack ([setup.md](setup.md)); else ask what the repo will hold.
   - `no project found for <stack or folder>`: ask again, naming the projects the hint lists.
-  - `this python cannot read the repo's adapter files ...`: rerun `DOCTOR` with Python 3.11+; none here → stop and report it.
 
 Keep `inputs`, `trial` and each entry's `hint` (the exact fix).
 
@@ -69,7 +68,7 @@ Ask the user for `protected-paths` beyond `.github/**` and agent branch prefixes
 
 ## 4. Iterate
 
-Commit, rerun `DOCTOR` (it reads HEAD). Done when it exits 0: with no entry, or when its one entry is the `adapter-file` `confirm` of the repo's own adapter file (`ok <sha> (1 to confirm)`), which setup.md's or repair.md's proof covers. An entry surviving its fix twice → stop with a Needs-you block (finish). `env` entries may be local-only: report them as verification debt unless the workflow also lacks the input (`mutation_tool: absent` gets none: CI installs it).
+Commit, run doctor again (it reads HEAD). Done when it ends with no `[ekit] Next:` line: with no entry, or when its one entry is the `adapter-file` `confirm` of the repo's own adapter file (`ok <sha> (1 to confirm)`), which setup.md's or repair.md's proof covers. An entry surviving its fix twice → stop with a Needs-you block (finish). `env` entries may be local-only: report them as verification debt unless the workflow also lacks the input (`mutation_tool: absent` gets none: CI installs it).
 
 ## 5. Open the PR
 
@@ -83,9 +82,9 @@ Report the PR URL via finish. Stopped before the PR, files ready (no remote, ask
 
 ## Stack plan
 
-`.ekit/stack-plan.toml` lists the repo's stacks (format: `<kit>/docs/mech-review-ci.md#stack-plan`); CI's drift check fails a PR whose manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, ...) no entry covers. Edit it in any work that changes the repo's stacks:
+`.ekit/stack-plan.toml` lists the repo's stacks (format: the kit's `docs/mech-review-ci.md`, Stack plan); CI's drift check fails a PR whose manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, ...) no entry covers. Edit it in any work that changes the repo's stacks:
 
-- Migration (JS to TS, say): new stack's entry (`current` once its manifest is there, else `planned`), the old one `retiring`, removed only once its code is gone and the user agrees the migration is finished. One folder may hold both (built-in `ts` covers JS and TS).
+- Migration (JS to TS, say): keep the old stack's entry, its name and folder as they are, and set only its `status` to `retiring`; add the new stack's entry beside it under a name of its own (`current` once its manifest is there, else `planned`). Never rename the old entry into the new one: drift stays clean either way, so only the plan shows the migration. The `retiring` entry goes only once its code is gone and the user agrees the migration is finished. One folder may hold both (built-in `ts` covers JS and TS).
 - A new project: an entry with its folder and an adapter listing its manifest (`python`, `rust`, `ts`, or an adapter file's path); a samples folder goes in `ignore`.
 
-Commit, then run `<py> -I <kit>/scripts/mech-review.py drift --repo <repo> --base HEAD --head HEAD --format text` (it reads the committed plan): clean is `pass`, no fail entry; `message:` lines are notes (a retiring stack's stays until the migration ends). The session's `[ekit] Stack plan` lines are this check at session start.
+Commit, then run `ekit mech-review drift --repo <repo> --base HEAD --head HEAD --format text` (it reads the committed plan): clean is `pass`, no fail entry; `message:` lines are notes (a retiring stack's stays until the migration ends). The session's `[ekit] Stack plan` lines are this check at session start.
