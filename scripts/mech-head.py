@@ -55,12 +55,12 @@ def is_caller(line):
 
 
 def caller(repo):
-    """(path, {input: value}) of the first workflow file (by name) that calls mech-review; (None, {}) when none does"""
+    """{input: value} of the first workflow file (by name) that calls mech-review; {} when none does"""
     folder = os.path.join(repo, WORKFLOWS)
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith((".yml", ".yaml")))
     except OSError:
-        return None, {}
+        return {}
     for name in names:
         try:
             with open(os.path.join(folder, name), "rb") as f:
@@ -68,8 +68,8 @@ def caller(repo):
         except (OSError, UnicodeDecodeError):
             continue
         if any(is_caller(line) for line in text.splitlines()):
-            return os.path.join(WORKFLOWS, name), doctor.caller_inputs(text, starts=is_caller)
-    return None, {}
+            return doctor.caller_inputs(text, starts=is_caller)
+    return {}
 
 
 def lines(value):
@@ -151,7 +151,7 @@ def main(argv):
     same = verdict(vc, head, a)
     if same:
         return same
-    _, inputs = caller(a.repo)
+    inputs = caller(a.repo)
     got = {**DEFAULTS, **inputs}
     stack = a.stack or got["stack"]
     project_dir = a.project_dir or got["project-dir"]
