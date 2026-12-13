@@ -5,6 +5,9 @@ main(argv) in this process (R3's mutmut sees only in-process calls). git runs fo
 runs for real on a one-file python project (R2 and R1 take about a second)."""
 import json
 import os
+import re
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -36,6 +39,31 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", newline="\n") as f:
         f.write(text)
+
+
+def workflow_defaults():
+    """{input: default} of the reusable workflow's `workflow_call` inputs, as the file states them"""
+    with open(os.path.join(_kit.ROOT, ".github", "workflows", "mech-review.yml"), encoding="utf-8") as f:
+        text = f.read()
+    got = {}
+    for m in re.finditer(r"(?m)^      ([\w-]+):\n((?:        .*\n)+)", text):
+        d = re.search(r"(?m)^        default: (.*)\n((?:          .*\n)*)", m.group(2))
+        if d:
+            got[m.group(1)] = d.group(2) if d.group(1).strip() == "|" else d.group(1).strip().strip("\"'")
+    return got
+
+
+def listed(value):
+    return [ln.strip() for ln in value.splitlines() if ln.strip()]
+
+
+def flags_line(stack, project_dir, test_paths, protected_paths, agent_prefixes):
+    words = ["--stack", stack, "--project-dir", project_dir]
+    for flag, values in (("--test-paths", test_paths), ("--protected-paths", protected_paths),
+                         ("--agent-prefix", agent_prefixes)):
+        for v in values:
+            words += [flag, v]
+    return "mech-head: stack flags: " + " ".join(shlex.quote(w) for w in words) + "\n"
 
 
 class Repo(unittest.TestCase):
@@ -155,24 +183,6 @@ class TheFlags(Repo):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("locked/x.txt", [e["file"] for e in json.loads(r.stdout)["entries"]])
 
-    def test_ekits_own_caller_is_read(self):
-        path, inputs = mh.caller(_kit.ROOT)
-        self.assertEqual(path, os.path.join(".github", "workflows", "mech-review-self.yml"))
-        self.assertEqual(inputs["stack"], "python")
-        self.assertEqual(mh.lines(inputs["test-paths"]), ["tests/**", ".ekit/scenarios/**"])
-
-    def test_only_a_uses_line_that_calls_mech_review_counts(self):
-        for line in ("    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@v0",
-                     "    uses: ./.github/workflows/mech-review.yml",
-                     "  - uses: 'EricleungDK/ekit/.github/workflows/mech-review.yml@main'",
-                     "    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@0123abc # v0.6.0"):
-            with self.subTest(line=line):
-                self.assertTrue(mh.is_caller(line))
-        for line in ("    uses: actions/checkout@v4", "    # uses: ./.github/workflows/mech-review.yml",
-                     "    uses: ./.github/workflows/mech-review.yml.bak", "    run: echo mech-review.yml"):
-            with self.subTest(line=line):
-                self.assertFalse(mh.is_caller(line))
-
 
 class NoCaller(Repo):
     """no caller: the workflow's defaults, tests/** among them"""
@@ -224,6 +234,42 @@ class NoCaller(Repo):
         self.assertEqual(r.stdout, "")
         self.assertIn("mech-head: no result: stack auto", r.stderr)
         self.assertNotIn("--stack S", r.stderr)  # never an invitation to guess a stack
+
+    def test_with_no_caller_the_workflows_own_defaults_are_the_flags(self):
+        wf = workflow_defaults()
+        with mock.patch.object(mh, "engine", return_value=(2, "")):
+            r = self.run_it("--stack", "python")
+        self.assertIn(flags_line("python", wf["project-dir"], listed(wf["test-paths"]), listed(wf["protected-paths"]),
+                                 listed(wf["agent-branch-prefix"])), r.stderr)
+        calls = []
+        with mock.patch.object(mh, "engine", side_effect=lambda argv: calls.append(argv[0]) or (2, "")):
+            self.run_it()
+        self.assertEqual(wf["stack"], "auto")
+        self.assertEqual(calls, ["resolve"])  # no caller, no --stack: auto, settled first
+
+    def test_ekits_own_callers_flags_are_read(self):
+        shutil.copytree(os.path.join(_kit.ROOT, ".github", "workflows"), os.path.join(self.wt, ".github", "workflows"))
+        with mock.patch.object(mh, "engine", return_value=(2, "")):
+            r = self.run_it()
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . --test-paths 'tests/**' "
+                      "--test-paths '.ekit/scenarios/**' ", r.stderr)
+
+    def test_only_a_uses_line_that_calls_mech_review_is_the_caller(self):
+        callers = ("    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@v0",
+                   "    uses: ./.github/workflows/mech-review.yml",
+                   "  - uses: 'EricleungDK/ekit/.github/workflows/mech-review.yml@main'",
+                   "    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@0123abc # v0.6.0")
+        others = ("    uses: actions/checkout@v4", "    # uses: ./.github/workflows/mech-review.yml",
+                  "    uses: ./.github/workflows/mech-review.yml.bak", "    run: echo mech-review.yml")
+        for line in callers + others:
+            with self.subTest(line=line):
+                write(os.path.join(self.wt, ".github", "workflows", "mech.yml"),
+                      f"jobs:\n  mech-review:\n{line}\n    with:\n      test-paths: checks/**\n")
+                with mock.patch.object(mh, "engine", return_value=(2, "")):
+                    r = self.run_it("--stack", "python")
+                read = "--test-paths 'checks/**'" in r.stderr
+                self.assertEqual(read, line in callers, r.stderr)
+                self.assertEqual("--test-paths 'tests/**'" in r.stderr, line in others, r.stderr)
 
     def test_a_caller_after_a_workflow_that_is_not_text_is_read_from_a_yaml_file(self):
         folder = os.path.join(self.wt, ".github", "workflows")
