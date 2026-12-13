@@ -156,7 +156,7 @@ class Call:
     and what it wrote to stderr"""
 
     def __init__(self, args, rc, said):
-        self.e, self.repo, self.verb = entry(), repo_of(args), verb_of(args)
+        self.entry, self.repo, self.verb = entry(), repo_of(args), verb_of(args)
         self.args, self.rc, self.said = args, rc, said
 
 
@@ -169,20 +169,20 @@ def task_verify_step(c):
                     "as verification debt (`<cmd> → <reason> → <where to rerun>`).")
         return f"the command failed: {TRIAGE}, then run it again the same way."
     if c.rc == 4:
-        return (f"declare the branch's verify commands first: `{c.e} task-verify --repo {c.repo} declare -- "
+        return (f"declare the branch's verify commands first: `{c.entry} task-verify --repo {c.repo} declare -- "
                 f"'<command>'` once per command (its test, build and lint), then run each with `run --`.")
     if c.verb in (["check"], ["finish"]):
         return (f"make each command named above pass on the files as they are: fix what is red ({TRIAGE}), run "
-                f"it with `{c.e} task-verify --repo {c.repo} run -- '<command>'`, then `{c.e} report --repo {c.repo}`.")
+                f"it with `{c.entry} task-verify --repo {c.repo} run -- '<command>'`, then `{c.entry} report --repo {c.repo}`.")
     return None
 
 
 def scenarios_step(c):
     if RUNNER_NEXT.search(c.said):
-        return (f"do what the runner's `next:` line above says; its commands run through this one: `{c.e} scenarios "
+        return (f"do what the runner's `next:` line above says; its commands run through this one: `{c.entry} scenarios "
                 f"--repo {c.repo} <words>`.")
     if c.verb == ["check"] and c.rc == 1:
-        return (f"run every scenario on the files as they are: `{c.e} scenarios --repo {c.repo} run`, then check "
+        return (f"run every scenario on the files as they are: `{c.entry} scenarios --repo {c.repo} run`, then check "
                 f"again. A FAIL: {TRIAGE}.")
     if c.verb == ["run"] and c.rc == 1:
         return f"a scenario failed: {TRIAGE}, then run them all again."
@@ -192,7 +192,7 @@ def scenarios_step(c):
 def mech_review_step(c):  # #183: ci-doctor lists no exit code of doctor or drift
     if c.rc == 1 and c.verb == ["doctor"]:
         return (f"doctor gave a `fail` entry: go by its result's `mode` (ci-doctor's Diagnose step). `adopt`: do what "
-                f"each entry's `hint` says, commit, then run `{c.e} mech-review doctor --repo {c.repo}` again; `ask`: "
+                f"each entry's `hint` says, commit, then run `{c.entry} mech-review doctor --repo {c.repo}` again; `ask`: "
                 f"ask the user which project, never pick one; `setup` or `repair`: follow that mode's file; null: read "
                 f"the entry. A hint that asks for a newer Python: run doctor with that Python in place of the entry "
                 f"command's own Python; none here: stop and report it.")
@@ -236,11 +236,13 @@ def next_step(tool, args, rc, said=""):
     if REFUSED in said:
         return (f"the words were refused: the usage line above names the ones {tool} takes. Fix the call and run it "
                 f"again (`{entry()}` alone lists the tools).")
-    own = STEPS.get(tool)
-    return (own and own(Call(args, rc, said))) or (
-        f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
-        f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
-        f"command.")
+    if tool in STEPS:
+        step = STEPS[tool](Call(args, rc, said))
+        if step:
+            return step
+    return (f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
+            f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
+            f"command.")
 
 
 def say_next(text):
