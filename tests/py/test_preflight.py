@@ -173,6 +173,7 @@ class Tools(Case):
         self.stub(b, "gh", '[ "$1" = auth ] && exit 1; [ "$1" = api ] && exit 4; exit 0',
                   'if "%1"=="auth" exit /b 1\r\nif "%1"=="api" exit /b 4')
         out = self.run_pf(path=b)
+        self.assertIn("gh: not authed → user runs: ! gh auth login", out)
         self.assertIn("⚠ gh: not authed → user runs: ! gh auth login", out.splitlines())  # the whole line
         self.assertIn("gh issue view: always pass --json", out)
         self.stub(b, "gh", "exit 0")
