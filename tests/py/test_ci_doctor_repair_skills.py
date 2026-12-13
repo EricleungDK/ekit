@@ -160,8 +160,9 @@ class Repair(unittest.TestCase):
         self.assertIn("close and reopen", s)
         self.assertIn("the PR's copy too (the head proof, #136)", s)
         self.assertIn("passes R0 with no waiver", s)
-        self.assertIn("the owner's `/mech-waive <id> <reason>` on the R0 entry, after reading the proof above, only when "
-                      "the PR's copy does not prove in CI", s)
+        self.assertIn("the owner's `/mech-waive <this PR's own R0 entry id> <reason>` on the R0 entry this PR's own "
+                      "check gives", s)  # #183: never the coding PR's entry
+        self.assertIn("after reading the proof above, only when the PR's copy does not prove in CI", s)
 
 
 class SetupPrCheck(unittest.TestCase):
@@ -237,8 +238,10 @@ class SetupProof(unittest.TestCase):
     def test_the_runtime_commands_are_written_out(self):
         """the real run guessed `--base HEAD --head HEAD`: red and mutants name every flag they need"""
         s = flat(section(self.text, "4. Prove it with R0"))
-        self.assertIn("`MR red --repo <repo> --base HEAD --head HEAD --stack <name> --project-dir <folder> --adapter", s)
-        self.assertIn("`MR mutants --repo <repo> --base HEAD --head HEAD --stack <name> --project-dir <folder> --adapter", s)
+        self.assertIn("`ekit mech-review red --repo <repo> --base HEAD --head HEAD --stack <name> --project-dir <folder> "
+                      "--adapter", s)
+        self.assertIn("`ekit mech-review mutants --repo <repo> --base HEAD --head HEAD --stack <name> --project-dir "
+                      "<folder> --adapter", s)
 
     def test_the_cheat_list_is_done_before_the_adapter_and_controls_json_waits_for_it(self):
         """three of four eval runs drafted the adapter first; controls.json names tests as the adapter does"""
@@ -279,7 +282,7 @@ class SetupProof(unittest.TestCase):
 
     def test_a_doc_limit_is_one_of_the_format_limits_list(self):
         """#25 moved the format's limits into a list of their own under Adapter file"""
-        self.assertIn("names it as one (`<kit>/docs/mech-review-ci.md`, Adapter file, Format limits)",
+        self.assertIn("names it as one (the kit's `docs/mech-review-ci.md`, Adapter file, Format limits)",
                       flat(section(self.text, "4. Prove it with R0")))
         with open(os.path.join(_kit.ROOT, "docs", "mech-review-ci.md"), encoding="utf-8") as f:
             self.assertRegex(f.read(), r"(?m)^### Format limits$")
@@ -400,8 +403,8 @@ class SetupProof(unittest.TestCase):
     def test_the_report_format_has_one_source(self):
         """#142 review: repair.md and the adding-a-language guide restated setup.md step 8's report format, and went
         stale when it changed"""
-        self.assertIn("- Proof report: as setup.md's Open the setup PR words it (its Proof report item; the cheat list "
-                      "for a new adapter only), drift, and The PR on the fix.", read("ci-doctor", "repair.md"))
+        self.assertIn("- Proof report, each item a line of the body: as setup.md's Open the setup PR words it (its Proof "
+                      "report item; the cheat list for a new adapter only); **Drift**:", read("ci-doctor", "repair.md"))
         with open(os.path.join(_kit.ROOT, "docs", "adding-a-language.md"), encoding="utf-8") as f:
             guide = f.read()
         self.assertIn("| Static half | `static half: N of N cases proved` |", guide)
@@ -616,7 +619,7 @@ class FailingEvalCases(unittest.TestCase):
     def test_a_runtime_pattern_is_read_from_this_runners_output_only(self):
         """from-output (ci-doctor-repair-java-runner) fails a read of the kit's Java adapter"""
         self.assertIn("never from another adapter's patterns: leave the kit's own test fixtures "
-                      "(`<kit>/tests/fixtures/adapters/`) unread", flat(section(read("ci-doctor", "repair.md"), "3. Edit")))
+                      "(its `tests/fixtures/adapters/`) unread", flat(section(read("ci-doctor", "repair.md"), "3. Edit")))
 
     def test_the_cheat_lists_done_check_is_a_git_command(self):
         """cheat-list-first reads the watch the git shim runs at each git command"""

@@ -183,6 +183,16 @@ def next_step(tool, args, rc, said=""):
                     f"A FAIL: {TRIAGE}.")
         if verb == ["run"] and rc == 1:
             return f"a scenario failed: {TRIAGE}, then run them all again."
+    if tool == "mech-review" and rc == 1:  # #183: ci-doctor lists no exit code of doctor or drift
+        if verb == ["doctor"]:
+            return (f"doctor gave a `fail` entry: do what each entry's `hint` says, commit, then run `{e} mech-review "
+                    f"doctor --repo {repo}` again, with the `--stack` or `--project-dir` a hint names. A hint that asks "
+                    f"for a newer Python: run it with that Python in place of the entry command's own Python; none here: "
+                    f"stop and report it.")
+        if verb == ["drift"]:
+            return ("drift found a manifest no stack plan entry covers: give its folder an entry in "
+                    "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
+                    "the same drift command again.")
     return (f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
             f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
             f"command.")

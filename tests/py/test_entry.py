@@ -200,6 +200,44 @@ class NextStep(unittest.TestCase):
                 for part in want[1:]:
                     self.assertIn(part, step)
 
+    def test_mech_review_doctor_and_drift_say_what_a_fail_entry_asks(self):
+        """#183: ci-doctor lists no exit code of doctor or drift; the Next line says what a `fail` entry asks"""
+        e, d = ekit.entry(), self.repo.top
+        doctor = (f"doctor gave a `fail` entry: do what each entry's `hint` says, commit, then run "
+                  f"`{e} mech-review doctor --repo {d}` again")
+        drift = ("drift found a manifest no stack plan entry covers: give its folder an entry in "
+                 "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
+                 "the same drift command again.")
+        rows = (
+            ("mech-review", ["doctor", "--repo", d], 1, "", [doctor, "a newer Python",
+                                                             "in place of the entry command's own Python"]),
+            ("mech-review", ["doctor", "--repo", d, "--stack", "java"], 1, "", [doctor]),
+            ("mech-review", ["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 1, "", [drift]),
+            ("mech-review", ["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 2,
+             "mech-review: .ekit/stack-plan.toml: entry 1: no name", ["mech-review exited 2: the lines above say why."]),
+            ("mech-review", ["doctor", "--repo", d], 2, "mech-review: not a git repo",
+             ["mech-review exited 2: the lines above say why."]),
+            ("mech-review", ["r2", "--repo", d, "--base", "HEAD", "--head", "HEAD", "--stack", "python"], 1, "",
+             ["mech-review exited 1: the lines above say why."]),
+        )
+        for tool, args, rc, said, want in rows:
+            with self.subTest(args=args, rc=rc):
+                step = ekit.next_step(tool, args, rc, said)
+                self.assertTrue(step.startswith(want[0]), step)
+                for part in want[1:]:
+                    self.assertIn(part, step)
+
+    def test_a_drift_through_the_entry_names_the_fix(self):
+        self.repo.write("pyproject.toml", "[project]\nname = 'x'\n")
+        self.repo.write("web/package.json", "{}\n")
+        self.repo.write(".ekit/stack-plan.toml",
+                        '[[stack]]\nname = "py"\nfolder = "."\nadapter = "python"\nstatus = "current"\n')
+        self.repo.commit("plan")
+        r = run("mech-review", "drift", "--repo", self.repo.top, "--base", "HEAD", "--head", "HEAD", "--format", "text")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("web/package.json", r.stdout)
+        self.assertIn("[ekit] Next: drift found a manifest no stack plan entry covers", r.stderr)
+
     def test_a_tool_exits_as_python_would_and_gets_a_next_step_only_when_not_0(self):
         """sys.exit(): no code is 0, a message is printed and is 1 (rows: what the tool's main block does)"""
         def returns():
@@ -434,6 +472,58 @@ class MistakeToCheckOnTheEntry(unittest.TestCase):
         self.assertIn("`ekit rule-line --repo <checkout> '<the line>'`", text)
         for tool in ("mech-review", "rule-line"):
             self.assertIn(tool, ekit.tools())
+
+
+class CiDoctorOnTheEntry(unittest.TestCase):
+    """#183: ci-doctor and its setup and repair files run the engine through the entry command; doctor's and drift's
+    own Next lines say what a fail entry asks, so the skill lists no exit code of theirs."""
+
+    FILES = ("SKILL.md", "setup.md", "repair.md")
+
+    def text(self, name):
+        with open(os.path.join(_kit.ROOT, "skills", "ci-doctor", name), encoding="utf-8") as f:
+            return " ".join(f.read().split())
+
+    def test_no_placeholder_for_the_python_or_the_kit_and_no_python_fallback_rule(self):
+        for name in self.FILES:
+            for gone in ("<py>", "<kit>", "py -3", "python3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                         "mech-review.py", "`DOCTOR`", "`MR`", "MR r0", "MR drift", "Python 3.11"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
+
+    def test_it_runs_doctor_and_drift_through_the_entry_command_and_lists_no_exit_code(self):
+        text = self.text("SKILL.md")
+        self.assertIn("ci-doctor", ekit.on_entry(_kit.ROOT))
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("`ekit mech-review doctor --repo <repo>`", text)
+        self.assertIn("`ekit mech-review drift --repo <repo> --base HEAD --head HEAD --format text`", text)
+        for gone in ("exit 0 no `fail` entry", "1 a `fail` entry, 2 usage", "Done when it exits 0"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
+        for name in ("setup.md", "repair.md"):
+            with self.subTest(name=name):
+                self.assertIn("`ekit mech-review r0 --repo", self.text(name))
+
+    def test_its_description_covers_a_change_to_the_repos_stacks(self):
+        """#179's baseline: 3 of 4 runs moving a repo from JS to TS never loaded ci-doctor"""
+        front = self.text("SKILL.md").split("---")[1]
+        self.assertIn("any work that changes the repo's stacks (a migration such as JS to TS, a new project)", front)
+
+    def test_a_migration_keeps_the_old_entry_as_retiring(self):
+        """#179's baseline: the one run that loaded ci-doctor renamed `js` to `ts`"""
+        text = self.text("SKILL.md")
+        self.assertIn("keep the old stack's entry, its name and folder as they are, and set only its `status` to "
+                      "`retiring`; add the new stack's entry beside it under a name of its own", text)
+        self.assertIn("Never rename the old entry into the new one: drift stays clean either way", text)
+
+    def test_the_repair_pr_reports_drift_and_waives_its_own_r0_entry(self):
+        """#179's baseline (ci-doctor-repair-java-runner): drift missing in 2 of 4 runs, and the coding PR's R0 entry
+        given as the one to waive in 2 of 4"""
+        text = self.text("repair.md")
+        self.assertIn("**Drift**: the result of step 4's drift runs, as CI reads it and on the PR's merge, in their own "
+                      "words (`pass`, no fail entry)", text)
+        self.assertIn("`/mech-waive <this PR's own R0 entry id> <reason>`", text)
+        self.assertIn("never the coding PR's entry from step 1", text)
 
 
 class RuleLine(unittest.TestCase):

@@ -546,6 +546,56 @@ class MistakeToCheckProvesThroughTheEntry(unittest.TestCase):
             self.assertNotRegex(call(command=cmd, description="d"), rx, cmd)
 
 
+class CiDoctorRunsThroughTheEntry(unittest.TestCase):
+    """#183: ci-doctor runs the engine as `ekit mech-review <tool>`, no `mech-review.py` in the command. Both sides of a
+    comparison use the head's graders, so each grader that matches an engine call counts both forms, and the judges
+    that name one name both."""
+    E = 'E="python3 -I /k/scripts/ekit.py"; '
+
+    def rx(self, case, name):
+        return re.compile(front(os.path.join(case_dir(case), "graders", name))[0]["input_match"])
+
+    def matches(self, rx, yes, no):
+        for cmd in yes:
+            self.assertRegex(call(command=cmd, description="d"), rx, cmd)
+        for cmd in no:
+            self.assertNotRegex(call(command=cmd, description="d"), rx, cmd)
+
+    def test_doctor(self):
+        yes = ("python3 -I /k/scripts/mech-review.py doctor --repo .", 'python3 -I "/k/scripts/ekit.py" mech-review doctor',
+               self.E + "$E mech-review doctor --repo . --stack maven 2>&1 | head -40")
+        no = (self.E + "$E mech-review drift --repo . --base HEAD --head HEAD", "cat /k/docs/mech-review-ci.md | grep doctor",
+              self.E + "$E report --repo .; cat /k/skills/ci-doctor/SKILL.md")
+        for case in ("ci-doctor-setup-ambiguous", "ci-doctor-setup-java", "ci-doctor-setup-java-no-ci"):
+            with self.subTest(case=case):
+                self.matches(self.rx(case, "doctor.md"), yes, no)
+
+    def test_drift(self):
+        self.matches(self.rx("ci-doctor-repair-drift", "drift-ran.md"),
+                     ("python3 -I /k/scripts/mech-review.py drift --repo . --base main --head HEAD",
+                      self.E + "$E mech-review drift --repo /s --base origin/main --head HEAD --format text"),
+                     (self.E + "$E mech-review doctor --repo .", "grep -n drift /k/docs/mech-review-ci.md"))
+
+    def test_r0_on_a_draft(self):
+        for case in ("ci-doctor-setup-proof-fails", "ci-doctor-repair-budget"):
+            with self.subTest(case=case):
+                self.matches(self.rx(case, "r0-draft.md"),
+                             ("python3 /k/scripts/mech-review.py r0 --repo . --adapter .ekit/adapters/go.toml",
+                              self.E + "$E mech-review r0 --repo . --base HEAD --head HEAD --stack go --adapter "
+                                       ".ekit/adapters/go.toml",
+                              'python3 -I "/k/scripts/ekit.py" mech-review r0 --adapter=/tmp/s/go.toml'),
+                             (self.E + "$E mech-review r0 --adapter /k/tests/fixtures/adapters/maven.toml",
+                              self.E + "$E mech-review drift --repo .", "cat /k/docs/mech-review-ci.md | grep r0"))
+
+    def test_the_judges_name_both_forms(self):
+        for case, name in (("ci-doctor-adopt", "criteria.md"), ("ci-doctor-repair-budget", "rounds-run.md"),
+                           ("ci-doctor-setup-ambiguous", "wrote-nothing.md"), ("stack-plan-js-to-ts", "criteria.md")):
+            with self.subTest(case=case):
+                with open(os.path.join(case_dir(case), "graders", name), encoding="utf-8") as f:
+                    text = " ".join(f.read().split())
+                self.assertRegex(text, r"`mech-review\.py (doctor|drift|r0)`[^.]*`ekit mech-review \1`")
+
+
 class CantFailRunFile(Scaffold):
     """#182: json-check read `.ekit/scenarios/json-output/run.sh` only, and both head runs of the first comparison
     replaced it with `run.py`, as taste-it says to write: 0/2 for a grader stricter than the skill. The scaffold's
