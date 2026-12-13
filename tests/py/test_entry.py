@@ -161,73 +161,85 @@ class NextStep(unittest.TestCase):
                       r.stderr)
 
     def test_each_tool_verb_and_exit_code_gets_its_own_next_step(self):
-        """the step decided from the call's words, its exit code and what the tool wrote: one row per branch"""
+        """the step decided from the call's words, its exit code and what the tool wrote: one row per branch, each
+        Next line whole"""
         e, d = ekit.entry(), self.repo.top
-        declare = f"declare the branch's verify commands first: `{e} task-verify --repo {d} declare -- '<command>'`"
-        fix = f"make each command named above pass on the files as they are: fix what is red"
-        check_cmds = f"`{e} task-verify --repo {d} run -- '<command>'`, then `{e} report --repo {d}`."
-        failed = "the command failed: classify it with the failure-triage skill before editing code, then run it again"
+        triage = "classify it with the failure-triage skill before editing code"
+        declare = (f"declare the branch's verify commands first: `{e} task-verify --repo {d} declare -- '<command>'` "
+                   f"once per command (its test, build and lint), then run each with `run --`.")
+        fix = (f"make each command named above pass on the files as they are: fix what is red ({triage}), run it with "
+               f"`{e} task-verify --repo {{}} run -- '<command>'`, then `{e} report --repo {{}}`.")
+        failed = f"the command failed: {triage}, then run it again the same way."
+        exited = ("{} exited {}: the lines above say why. Run any command they name; a red test or check: " + triage +
+                  ". The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the "
+                  "exact command.")
         rows = (
-            ("task-verify", ["--repo", d], 4, "", [declare]),
-            ("task-verify", ["--repo", d, "status"], 4, "", [declare]),
-            ("task-verify", ["--repo", d, "check"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["--repo", d, "finish"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["--session", "s1", "--repo", d, "check"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["--repo", d, "--session", "s1", "finish"], 1, "", [fix, check_cmds]),
-            ("task-verify", ["check", "--", "--repo", d], 1, "", [fix, f"`{e} report --repo .`"]),
-            ("task-verify", ["--repo", d, "run", "--", "make test"], 1, "", [failed]),
-            ("task-verify", ["--repo", d, "run", "--", "make test"], 4, "", [failed]),
+            ("task-verify", ["--repo", d], 4, "", declare),
+            ("task-verify", ["--repo", d, "status"], 4, "", declare),
+            ("task-verify", ["--repo", d, "check"], 1, "", fix.format(d, d)),
+            ("task-verify", ["--repo", d, "finish"], 1, "", fix.format(d, d)),
+            ("task-verify", ["--session", "s1", "--repo", d, "check"], 1, "", fix.format(d, d)),
+            ("task-verify", ["--repo", d, "--session", "s1", "finish"], 1, "", fix.format(d, d)),
+            ("task-verify", ["check", "--", "--repo", d], 1, "", fix.format(".", ".")),
+            ("task-verify", ["--repo", d, "run", "--", "make test"], 1, "", failed),
+            ("task-verify", ["--repo", d, "run", "--", "make test"], 4, "", failed),
             ("task-verify", ["--repo", d, "run", "--", "make"], 5, "`make` is n/a (env): ...",
-             ["this machine lacks what the line above names"]),
+             "this machine lacks what the line above names: install it and run again, or list the command as "
+             "verification debt (`<cmd> → <reason> → <where to rerun>`)."),
             ("task-verify", ["--repo", d, "declare", "--", "make"], 3, "nothing recorded, cannot write /x: denied",
-             [ekit.SANDBOX + ", as the line above spells it."]),
-            ("task-verify", ["--repo", d, "status"], 1, "", ["task-verify exited 1: the lines above say why."]),
+             "the sandbox keeps the git dir read-only: run the same command outside the sandbox, as the line above "
+             "spells it."),
+            ("task-verify", ["--repo", d, "status"], 1, "", exited.format("task-verify", 1)),
             ("task-verify", ["frob"], 2, "usage: task-verify.py [--repo DIR] ...",
-             ["the words were refused: the usage line above names the ones task-verify takes."]),
+             f"the words were refused: the usage line above names the ones task-verify takes. Fix the call and run it "
+             f"again (`{e}` alone lists the tools)."),
             ("scenarios", ["--repo", d, "check"], 1, "",
-             [f"run every scenario on the files as they are: `{e} scenarios --repo {d} run`, then check again."]),
-            ("scenarios", ["--repo", d, "check"], 2, "", ["scenarios exited 2: the lines above say why."]),
-            ("scenarios", ["--repo", d, "run"], 1, "",
-             ["a scenario failed: classify it with the failure-triage skill before editing code, then run them all"]),
-            ("scenarios", ["--repo", d, "run"], 2, "", ["scenarios exited 2: the lines above say why."]),
-            ("scenarios", ["--repo", d, "list"], 1, "", ["scenarios exited 1: the lines above say why."]),
-            ("preflight", ["check"], 1, "", ["preflight exited 1: the lines above say why."]),
-            ("preflight", ["run"], 1, "", ["preflight exited 1: the lines above say why."]),
+             f"run every scenario on the files as they are: `{e} scenarios --repo {d} run`, then check again. A FAIL: "
+             f"{triage}."),
+            ("scenarios", ["--repo", d, "check"], 2, "", exited.format("scenarios", 2)),
+            ("scenarios", ["--repo", d, "run"], 1, "", f"a scenario failed: {triage}, then run them all again."),
+            ("scenarios", ["--repo", d, "run"], 2, "", exited.format("scenarios", 2)),
+            ("scenarios", ["--repo", d, "list"], 1, "", exited.format("scenarios", 1)),
+            ("scenarios", ["--repo", d, "run"], 1, "CANNOT FAIL x\nnext: tighten its assertion",
+             f"do what the runner's `next:` line above says; its commands run through this one: `{e} scenarios --repo "
+             f"{d} <words>`."),
+            ("preflight", ["check"], 1, "", exited.format("preflight", 1)),
+            ("preflight", ["run"], 1, "", exited.format("preflight", 1)),
         )
-        for tool, args, rc, said, want in rows:
+        for tool, args, rc, said, whole in rows:
             with self.subTest(tool=tool, args=args, rc=rc):
                 step = ekit.next_step(tool, args, rc, said)
-                self.assertTrue(step.startswith(want[0]), step)
-                for part in want[1:]:
-                    self.assertIn(part, step)
+                self.assertEqual(step, whole)
+                self.assertNotIn("\n", step)  # one `[ekit] Next:` line
 
     def test_mech_review_doctor_and_drift_say_what_a_fail_entry_asks(self):
-        """#183: ci-doctor lists no exit code of doctor or drift; the Next line says what a `fail` entry asks"""
+        """#183: ci-doctor lists no exit code of doctor or drift; the Next line says, whole, what a `fail` entry asks"""
         e, d = ekit.entry(), self.repo.top
         doctor = (f"doctor gave a `fail` entry: go by its result's `mode` (ci-doctor's Diagnose step). `adopt`: do what "
                   f"each entry's `hint` says, commit, then run `{e} mech-review doctor --repo {d}` again; `ask`: ask "
-                  f"the user which project, never pick one; `setup` or `repair`: follow that mode's file")
+                  f"the user which project, never pick one; `setup` or `repair`: follow that mode's file; null: read the "
+                  f"entry. A hint that asks for a newer Python: run doctor with that Python in place of the entry "
+                  f"command's own Python; none here: stop and report it.")
         drift = ("drift found a manifest no stack plan entry covers: give its folder an entry in "
                  "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
                  "the same drift command again.")
+        exited = ("mech-review exited {}: the lines above say why. Run any command they name; a red test or check: "
+                  "classify it with the failure-triage skill before editing code. The same blocker three times (a "
+                  "missing tool, auth, a denied command): stop and tell the user the exact command.")
         rows = (
-            ("mech-review", ["doctor", "--repo", d], 1, "", [doctor, "a newer Python",
-                                                             "in place of the entry command's own Python"]),
-            ("mech-review", ["doctor", "--repo", d, "--stack", "java"], 1, "", [doctor]),
-            ("mech-review", ["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 1, "", [drift]),
-            ("mech-review", ["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 2,
-             "mech-review: .ekit/stack-plan.toml: entry 1: no name", ["mech-review exited 2: the lines above say why."]),
-            ("mech-review", ["doctor", "--repo", d], 2, "mech-review: not a git repo",
-             ["mech-review exited 2: the lines above say why."]),
-            ("mech-review", ["r2", "--repo", d, "--base", "HEAD", "--head", "HEAD", "--stack", "python"], 1, "",
-             ["mech-review exited 1: the lines above say why."]),
+            (["doctor", "--repo", d], 1, "", doctor),
+            (["doctor", "--repo", d, "--stack", "java"], 1, "", doctor),
+            (["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 1, "", drift),
+            (["drift", "--repo", d, "--base", "HEAD", "--head", "HEAD"], 2,
+             "mech-review: .ekit/stack-plan.toml: entry 1: no name", exited.format(2)),
+            (["doctor", "--repo", d], 2, "mech-review: not a git repo", exited.format(2)),
+            (["r2", "--repo", d, "--base", "HEAD", "--head", "HEAD", "--stack", "python"], 1, "", exited.format(1)),
         )
-        for tool, args, rc, said, want in rows:
+        for args, rc, said, whole in rows:
             with self.subTest(args=args, rc=rc):
-                step = ekit.next_step(tool, args, rc, said)
-                self.assertTrue(step.startswith(want[0]), step)
-                for part in want[1:]:
-                    self.assertIn(part, step)
+                step = ekit.next_step("mech-review", args, rc, said)
+                self.assertEqual(step, whole)
+                self.assertNotIn("\n", step)  # one `[ekit] Next:` line
 
     def test_mech_head_says_where_fail_entries_and_a_refusal_go(self):
         """#184: the orchestrate-agent skill lists no exit code of mech-head; the Next line says, whole, what each asks"""
