@@ -194,6 +194,15 @@ def next_step(tool, args, rc, said=""):
             return ("drift found a manifest no stack plan entry covers: give its folder an entry in "
                     "`.ekit/stack-plan.toml` or put it under `ignore` (ci-doctor's Stack plan section), commit, then run "
                     "the same drift command again.")
+    if tool == "mech-head":  # #184: orchestrate-agent lists no exit code of mech-head
+        if rc == 1:
+            return ("the result above has a `fail` entry: send each one, verbatim, to the agent whose head this is, with "
+                    "the review's must-fix findings (orchestrate-agent's review relay).")
+        if rc == 3:
+            pushed = " Until it passes, no push counts as verified." if "--pushed" in args else ""
+            return ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
+                    "whose review request named the head; review its next request, for the commit its worktree is at."
+                    + pushed)
     return (f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
             f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
             f"command.")

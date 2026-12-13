@@ -170,8 +170,7 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
         # #118: a taster committed scenarios that failed 4 mech entries; its commit's summary shows 0 fail first
         t = flat(read("taster-brief-template.md"))
         self.assertIn("Mech check:", t)
-        self.assertIn("scripts/mech-review.py all", t)
-        self.assertIn("--head HEAD", t)
+        self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`", t)
         self.assertIn("its `summary` shows 0 fail", t)
         self.assertLess(t.index("Mech check:"), t.index("Report:"))
 
@@ -244,7 +243,7 @@ class TestLocalTools(unittest.TestCase):
     def test_brief_verify_runs_r3_local_before_the_review_request(self):
         # owner, 2026-11-24: a local R3 is ~20-30 min; run it once, before the final review request
         t = flat(read("brief-template.md"))
-        self.assertIn("scripts/r3-local.py", t)
+        self.assertIn("`ekit r3-local --repo <checkout>", t)
         self.assertIn("once per unit, when the orchestrator says the review is clean, not after each fix round", t)
         self.assertIn("a MISSED on a changed line is fixed with a killing test in a new commit, and that commit is your final review request", t)
         self.assertNotIn("before the review request, R3", t)
@@ -273,7 +272,7 @@ class TestLocalTools(unittest.TestCase):
 
     def test_status_question_answered_with_orch_status(self):
         s = flat(section(read("SKILL.md"), "5. Coordinate"))
-        self.assertIn("scripts/orch-status.py <worktree>", s)
+        self.assertIn("`ekit orch-status <worktree>...`", s)
 
 
 class TestUnconfirmedSurvivor(unittest.TestCase):
@@ -293,7 +292,7 @@ class TestUnconfirmedSurvivor(unittest.TestCase):
         self.assertIn("not done while one is open", t)
 
     def test_the_brief_fixes_one_before_review(self):
-        self.assertIn("final review request; an unconfirmed survivor is fixed the same way (`r3-local.py` exits 1 on "
+        self.assertIn("final review request; an unconfirmed survivor is fixed the same way (`ekit r3-local` exits 1 on "
                       "either)", flat(read("brief-template.md")))
 
 
@@ -350,8 +349,9 @@ class TestVerifiedCommit(unittest.TestCase):
 
     def test_relay_runs_verified_commit_before_the_review(self):
         s = self.relay()
-        call = "`<py> -I <kit>/scripts/verified-commit.py --allow-behind --expect <head> <result> <worktree>`"
+        call = "`ekit mech-head --repo <worktree> --base <base> --head <head>`"  # #184: verified-commit inside it
         self.assertIn(call, s)
+        self.assertIn("refuses a result for any other commit", s)
         self.assertLess(s.index(call), s.index("Then run the code review"))
 
     def test_relay_expects_the_head_the_review_request_names(self):
@@ -360,11 +360,12 @@ class TestVerifiedCommit(unittest.TestCase):
     def test_relay_runs_verified_commit_before_a_push_and_after_it(self):
         s = self.relay()
         self.assertIn("Before a push", s)
-        self.assertIn("the same call without `--allow-behind`", s)
+        self.assertIn("the same `ekit mech-head` call for the to-be-pushed head; once pushed, the same call with "
+                      "`--pushed`", s)
 
     def test_a_refusal_goes_back_to_the_agent(self):
         s = self.relay()
-        self.assertIn("a refusal goes back to the agent verbatim with SendMessage", s)
+        self.assertIn("Refused: no review; the refusal goes back to the agent verbatim with SendMessage", s)
 
 
 class TestR3OneUnitAtATime(unittest.TestCase):

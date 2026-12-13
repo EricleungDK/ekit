@@ -80,7 +80,12 @@ def remote_tip(git):
 
 
 def verify(a, run):
-    head = result_head(a.result)
+    return compare(result_head(a.result), a, run)
+
+
+def compare(head, a, run):
+    """verify for a result whose head is known: a.worktree, a.expect and a.allow_behind as main's flags. Prints the
+    verdict line; exit 0 or 1 as main's, a Refusal for no answer."""
 
     def git(*args):
         rc, out, err = run(["git", "--no-optional-locks", "-C", a.worktree, *args])

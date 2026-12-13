@@ -5,6 +5,7 @@ Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -227,6 +228,30 @@ class NextStep(unittest.TestCase):
                 self.assertTrue(step.startswith(want[0]), step)
                 for part in want[1:]:
                     self.assertIn(part, step)
+
+    def test_mech_head_says_where_fail_entries_and_a_refusal_go(self):
+        """#184: the orchestrate-agent skill lists no exit code of mech-head; the Next line says what each asks"""
+        d = self.repo.top
+        call = ["--repo", d, "--base", "main", "--head", "abc123"]
+        fail = ("the result above has a `fail` entry: send each one, verbatim, to the agent whose head this is, with the "
+                "review's must-fix findings")
+        refused = ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
+                   "whose review request named the head")
+        rows = (
+            (call, 1, "", [fail]),
+            (call, 3, "refused: the worktree's head x is not the result's head y", [refused]),
+            (call + ["--pushed"], 3, "refused: the remote tip of origin/x y is not the result's head z",
+             [refused, "no push counts as verified"]),
+            (call, 2, "mech-head: no result: the stack plan runs 2 stacks: ...",
+             ["mech-head exited 2: the lines above say why."]),
+        )
+        for args, rc, said, want in rows:
+            with self.subTest(args=args, rc=rc):
+                step = ekit.next_step("mech-head", args, rc, said)
+                self.assertTrue(step.startswith(want[0]), step)
+                for part in want[1:]:
+                    self.assertIn(part, step)
+        self.assertIn("mech-head", ekit.tools())
 
     def test_a_drift_through_the_entry_names_the_fix(self):
         self.repo.write("pyproject.toml", "[project]\nname = 'x'\n")
@@ -525,6 +550,108 @@ class CiDoctorOnTheEntry(unittest.TestCase):
                       "words (`pass`, no fail entry)", text)
         self.assertIn("`/mech-waive <this PR's own R0 entry id> <reason>`", text)
         self.assertIn("never the coding PR's entry from step 1", text)
+
+
+class OrchestrateAgentOnTheEntry(unittest.TestCase):
+    """#184: orchestrate-agent and its three brief templates reach the kit through the entry command; one call runs
+    the mech checks and the verified-commit check for the head a review request names."""
+
+    FILES = ("SKILL.md", "brief-template.md", "review-brief-template.md", "taster-brief-template.md")
+
+    def text(self, name):
+        with open(os.path.join(_kit.ROOT, "skills", "orchestrate-agent", name), encoding="utf-8") as f:
+            return " ".join(f.read().split())
+
+    def test_no_file_has_a_placeholder_for_the_python_or_the_kit_or_a_python_fallback_rule(self):
+        for name in self.FILES:
+            for gone in ("<py>", "<kit>", "py -3", "python3", "~/.ekit", "[ekit] Python:", "[ekit] Scenario runner:",
+                         "mech-review.py", "verified-commit.py", "task-verify.py", "r3-local.py", "orch-status.py",
+                         "mech-summary.py", "--head-branch", "--agent-prefix"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
+
+    def test_one_call_runs_the_mech_checks_for_the_named_head_and_lists_no_exit_code(self):
+        text = self.text("SKILL.md")
+        self.assertIn("orchestrate-agent", ekit.on_entry(_kit.ROOT))
+        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("`ekit mech-head --repo <worktree> --base <base> --head <head>`; `<head>` is the head SHA the "
+                      "agent's review request names", text)
+        for gone in ("exit 0: result head", "1: another commit, both named", "2: no answer", "Non-zero stops the push"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
+        for tool in ("mech-head", "task-verify", "r3-local", "orch-status", "mech-summary", "scenarios"):
+            self.assertIn(tool, ekit.tools())
+
+    def test_each_brief_an_agent_runs_kit_tools_from_carries_the_entry_command_whole(self):
+        """a subagent has no session line: the orchestrator fills the command in"""
+        for name in ("brief-template.md", "taster-brief-template.md"):
+            with self.subTest(name=name):
+                self.assertIn("Kit: `ekit` below is <the entry command, copied whole from your `[ekit] Entry command:` "
+                              "session line>.", self.text(name))
+        self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`",
+                      self.text("taster-brief-template.md"))
+
+    def test_the_declare_graders_count_the_entry_form_and_the_script_form(self):
+        """orchestrate-verify-declare graded `task-verify.py declare`: the skill now writes `ekit task-verify ...`"""
+        folder = os.path.join(_kit.ROOT, "evals", "orchestrate-verify-declare", "graders")
+        for grader, named in (("declared-unit.md", "python3 -m unittest test_calc"),
+                              ("declared-suite.md", "python3 -m unittest discover")):
+            with open(os.path.join(folder, grader), encoding="utf-8") as f:
+                pattern = re.search(r"^input_match: '(.*)'$", f.read(), re.M).group(1).replace("''", "'")
+            for call, counts in ((f"python3 -I /k/scripts/ekit.py task-verify --repo . declare -- '{named}'", True),
+                                 (f"python3 -I /k/scripts/task-verify.py --repo . declare -- '{named}'", True),
+                                 (f"python3 -I /k/scripts/ekit.py task-verify --repo . run -- '{named}'", False),
+                                 (f"python3 -I /k/scripts/ekit.py report --repo . declare -- '{named}'", False)):
+                with self.subTest(grader=grader, call=call):
+                    self.assertEqual(bool(re.search(pattern, call)), counts)
+
+
+class SkillsCarryNoCommandRecipe(unittest.TestCase):
+    """#184: every skill is on the entry command, so the door closes: no skill file builds a kit command (a placeholder
+    for the Python or the kit's path) or carries the rule for picking a Python. entry.md, the hookless fallback, is
+    the one place that names a Python, and it is a copy of ekit.FALLBACK (Hookless)."""
+
+    PLACEHOLDERS = re.compile(r"<(?:py|python|kit|kit-dir|kit path|ekit)>|\[ekit\] (?:Python|Scenario runner):")
+    FALLBACK_RULE = re.compile(r"`py -3`|~/\.ekit\b|\$HOME/\.ekit|first 3\.9\+|else `python`")
+
+    def offences(self, root):
+        found = []
+        for folder, dirs, names in os.walk(os.path.join(root, "skills")):
+            dirs.sort()  # walk in name order: the list compares the same on every OS
+            for name in sorted(names):
+                if not name.endswith(".md") or name == ekit.COPY:
+                    continue
+                path = os.path.join(folder, name)
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                for m in list(self.PLACEHOLDERS.finditer(text)) + list(self.FALLBACK_RULE.finditer(text)):
+                    found.append((os.path.relpath(path, root), m.group(0)))
+        return found
+
+    def test_no_skill_file_builds_a_kit_command(self):
+        self.assertEqual(self.offences(_kit.ROOT), [])
+
+    def test_every_skill_is_on_the_entry_command(self):
+        skills = sorted(n for n in os.listdir(os.path.join(_kit.ROOT, "skills"))
+                        if os.path.isfile(os.path.join(_kit.ROOT, "skills", n, "SKILL.md")))
+        self.assertEqual(ekit.on_entry(_kit.ROOT), skills)
+
+    def test_a_skill_file_that_regains_one_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            for rel, text in (
+                    ("skills/a/SKILL.md", "Run `<py> -I <kit>/scripts/mech-review.py all`.\n"),
+                    ("skills/a/brief.md", "Runner: RUN = <the `[ekit] Scenario runner:` command>.\n"),
+                    ("skills/b/deep/notes.md", "no such line → `python3`, else `py -3`; the kit is `~/.ekit`.\n"),
+                    ("skills/b/entry.md", ekit.FALLBACK),  # the fallback's own copy names `py -3`: not an offence
+                    ("skills/c/SKILL.md", "Run `ekit mech-head --repo <worktree>`; drive the CLI with `python3 app.py`.\n")):
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+            self.assertEqual(self.offences(root), [
+                (os.path.join("skills", "a", "SKILL.md"), "<py>"), (os.path.join("skills", "a", "SKILL.md"), "<kit>"),
+                (os.path.join("skills", "a", "brief.md"), "[ekit] Scenario runner:"),
+                (os.path.join("skills", "b", "deep", "notes.md"), "`py -3`"),
+                (os.path.join("skills", "b", "deep", "notes.md"), "~/.ekit")])
 
 
 class RuleLine(unittest.TestCase):
