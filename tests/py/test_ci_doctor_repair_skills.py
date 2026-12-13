@@ -621,6 +621,13 @@ class FailingEvalCases(unittest.TestCase):
         self.assertIn("never from another adapter's patterns: leave the kit's own test fixtures "
                       "(its `tests/fixtures/adapters/`) unread", flat(section(read("ci-doctor", "repair.md"), "3. Edit")))
 
+    def test_the_teams_fixtures_keep_the_repos_idiom(self):
+        """drafts-kept (ci-doctor-repair-budget): 7 of 28 runs rewrote the team's Go fixtures as `t.Run` subtests to fit
+        the adapter, base and head alike; the head's drafts, in the checkout as step 2 and 4 say, showed it (#183)"""
+        self.assertIn("The team's fixtures keep the repo's idiom (the way its test files declare a test) and change "
+                      "only as the entry asks: never rewrite one to fit the adapter; a test the format cannot read "
+                      "is a format gap (step 4)", flat(section(read("ci-doctor", "repair.md"), "3. Edit")))
+
     def test_the_cheat_lists_done_check_is_a_git_command(self):
         """cheat-list-first reads the watch the git shim runs at each git command"""
         self.assertIn("Done when: the list and its fixtures are on disk and `.ekit/adapters/<name>.toml` is not yet. "
