@@ -196,8 +196,8 @@ record = re.search(r"`(ekit rule-line [^`]*)`", result)
 if not record:
     fail("the result step does not record its rule line with `ekit rule-line`")
 line = "Rule added: behaviour-docs (.ekit/co-change.toml), from " + incident
-argv = as_run(record.group(1).replace(" '<the line>'", ""))
-r = run(argv + [line], cwd=R)
+argv = as_run(record.group(1).replace("<checkout>", R).replace(" '<the line>'", ""))
+r = run(argv + [line])
 print(f"rule-line: exit {r.returncode} {r.stderr.strip()}")
 if r.returncode:
     fail(f"rule-line refused the skill's own result line: {r.stderr}")

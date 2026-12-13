@@ -57,7 +57,7 @@ flagged = ["<a path the incident changed>"]
 control = ["<a path the incident changed>", "<a path require matches>"]
 ```
 
-Leave `severity` out: a new rule is `confirm` (listed, never blocking). Commit, then prove it (`<base>`: commit before the rule's; `<stack>`: the repo's, `python`, `rust` or `ts`): `ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>` shows `<id>:flagged` and `<id>:control` as `pass` under `checks.R0["co-change"]`; `r2` over the same range (plus `--test-paths` as the repo's CI does) gives no entry on `.ekit/co-change.toml` (incident resolves, both cases present). A case reading wrong → fix the globs or the case until both pass.
+Leave `severity` out: a new rule is `confirm` (listed, never blocking). Commit, then prove it (`<base>`: commit before the rule's; `<stack>`: the repo's, `python`, `rust` or `ts`): `ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>` shows `<id>:flagged` and `<id>:control` as `pass` under `checks.R0["co-change"]`; `ekit mech-review r2 --repo . --base <base> --head HEAD --stack <stack>` (plus `--test-paths` as the repo's CI does) gives no entry on `.ekit/co-change.toml` (incident resolves, both cases present). A case reading wrong → fix the globs or the case until both pass.
 
 ### The process: a gate
 
@@ -87,7 +87,7 @@ One result per mistake: its change, committed on a branch of its own with its pr
 - `Environment fix: <mistake>: <the change>`
 - `No check: <mistake>: <the question or route that stopped it>: <why>`
 
-Record a `Rule added:`, `Rule promoted:` or `Rule removed:` line for the finish report with `ekit rule-line --repo . '<the line>'`; `ekit report` prints it.
+Record a `Rule added:`, `Rule promoted:` or `Rule removed:` line for the finish report with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; `ekit report --repo <checkout>` prints it.
 
 ## Worked examples (the #74–#77 run)
 

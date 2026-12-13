@@ -432,7 +432,7 @@ class MistakeToCheckOnTheEntry(unittest.TestCase):
         self.assertIn("mistake-to-check", ekit.on_entry(_kit.ROOT))
         self.assertIn("`[ekit] Entry command:`", text)
         self.assertIn("`ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>`", text)
-        self.assertIn("`ekit rule-line --repo . '<the line>'`", text)
+        self.assertIn("`ekit rule-line --repo <checkout> '<the line>'`", text)
         for tool in ("mech-review", "rule-line"):
             self.assertIn(tool, ekit.tools())
 

@@ -91,7 +91,8 @@ class TestFilterAndRoute(unittest.TestCase):
         self.assertEqual(keys, ["id", "trigger", "require", "reason", "incident", "flagged", "control"])
         s = flat(section(skill(), "The diff: a co-change rule"))
         self.assertIn("Leave `severity` out: a new rule is `confirm`", s)
-        self.assertIn("mech-review.py r0", s)
+        self.assertIn("`ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>`", s)
+        self.assertIn("`ekit mech-review r2 --repo . --base <base> --head HEAD --stack <stack>`", s)
 
 
 class TestLifeOfARule(unittest.TestCase):
