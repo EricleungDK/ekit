@@ -430,8 +430,7 @@ class MistakeToCheckOnTheEntry(unittest.TestCase):
     def test_it_proves_through_the_entry_command_and_records_its_rule_lines(self):
         text = self.text()
         self.assertIn("mistake-to-check", ekit.on_entry(_kit.ROOT))
-        self.assertIn("`[ekit] Entry command:`", text)
-        self.assertIn("`ekit mech-review r0 --repo . --base <base> --head HEAD --stack <stack>`", text)
+        self.assertIn("`[ekit] Entry command:`", text)  # its r0 and r2 lines: test_mistake_to_check_skill
         self.assertIn("`ekit rule-line --repo <checkout> '<the line>'`", text)
         for tool in ("mech-review", "rule-line"):
             self.assertIn(tool, ekit.tools())
