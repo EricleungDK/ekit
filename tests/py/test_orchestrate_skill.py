@@ -171,6 +171,7 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
         t = flat(read("taster-brief-template.md"))
         self.assertIn("Mech check:", t)
         self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`", t)
+        self.assertNotIn("scripts/mech-review.py", t)  # #184: the kit tool, not the engine's path
         self.assertIn("its `summary` shows 0 fail", t)
         self.assertLess(t.index("Mech check:"), t.index("Report:"))
 

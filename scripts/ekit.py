@@ -208,7 +208,7 @@ def next_step(tool, args, rc, said=""):
                     "asked, a head that names no commit, a path that is no git worktree). Fix that and run the same call "
                     "again; until it passes, no review and no push. It is no fault of the agent's: never send it to the "
                     "agent.")
-        if rc == 2 and "mech-head: no result" in said:
+        if "mech-head: no result" in said:  # printed with exit 2 only
             return ("no mech-review result: the line above says why. A stack plan with several stacks: one call per stack, "
                     "with the flags it names. A project that `stack: auto` cannot settle: never pick one; ask the user, "
                     "or have the repo's mech-review caller name its `stack` and `project-dir`. A stack without mech "

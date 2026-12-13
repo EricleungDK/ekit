@@ -81,7 +81,8 @@ class TheNamedHead(Repo):
         self.assertEqual(r.returncode, 0, r.stderr)
         result = json.loads(r.stdout)
         self.assertEqual(result["head"], self.head)
-        self.assertEqual(result["checks"]["R1"]["status"], "pass", result["checks"]["R1"])  # checks/** from the caller
+        # checks/** from the caller: R1 finds the test (pass, or n/a on a python3 without pytest, as in CI)
+        self.assertIn(result["checks"]["R1"]["status"], ("pass", "n/a"), result["checks"]["R1"])
         self.assertIn(f"verified: {self.head} is the review request's head and the worktree's head", r.stderr)
 
     def test_a_later_worktree_head_is_refused_and_no_result_printed(self):
@@ -182,7 +183,8 @@ class NoCaller(Repo):
     def test_the_workflows_default_test_paths_apply(self):
         r = self.run_it("--stack", "python")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout)["checks"]["R1"]["status"], "pass")  # tests/test_m.py is in tests/**
+        r1 = json.loads(r.stdout)["checks"]["R1"]  # tests/test_m.py is in tests/**: pass, or n/a without pytest
+        self.assertIn(r1["status"], ("pass", "n/a"), r1)
 
     def test_stack_auto_is_settled_from_the_tracked_manifests(self):
         write(os.path.join(self.wt, "pyproject.toml"), "[project]\nname = 'm'\nversion = '0'\n")
@@ -222,6 +224,32 @@ class NoCaller(Repo):
         self.assertEqual(r.stdout, "")
         self.assertIn("mech-head: no result: stack auto", r.stderr)
         self.assertNotIn("--stack S", r.stderr)  # never an invitation to guess a stack
+
+    def test_a_caller_after_a_workflow_that_is_not_text_is_read_from_a_yaml_file(self):
+        folder = os.path.join(self.wt, ".github", "workflows")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "a.yml"), "wb") as f:
+            f.write(b"\xff\xfe not utf-8\n")
+        write(os.path.join(folder, "b.yaml"), CALLER)
+        with mock.patch.object(mh, "engine", return_value=(2, "")):  # the flags line is printed before all runs
+            r = self.run_it()
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . --test-paths 'checks/**' "
+                      "--protected-paths 'locked/**'", r.stderr)
+
+    def test_a_word_all_refuses_is_no_result_with_its_exit_code(self):
+        r = self.run_it("--stack", "python", "--no-such-flag")  # passed to all, whose argparse exits 2
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("mech-head: no result: mech-review all exited 2", r.stderr)
+
+    def test_the_repo_the_base_and_the_head_are_required(self):
+        given = {"--repo": self.wt, "--base": self.base, "--head": self.head}
+        for left_out in given:
+            with self.subTest(left_out=left_out):
+                argv = [w for k, v in given.items() if k != left_out for w in (k, v)]
+                r = _kit.run_cli(argv, main=mh.main)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(f"the following arguments are required: {left_out}", r.stderr)
 
     def test_a_base_that_names_no_commit_is_no_result(self):
         r = _kit.run_cli(["--repo", self.wt, "--base", "no-such-ref", "--head", self.head, "--stack", "python"],

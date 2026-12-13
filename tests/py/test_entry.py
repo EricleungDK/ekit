@@ -230,31 +230,33 @@ class NextStep(unittest.TestCase):
                     self.assertIn(part, step)
 
     def test_mech_head_says_where_fail_entries_and_a_refusal_go(self):
-        """#184: the orchestrate-agent skill lists no exit code of mech-head; the Next line says what each asks"""
+        """#184: the orchestrate-agent skill lists no exit code of mech-head; the Next line says, whole, what each asks"""
         d = self.repo.top
         call = ["--repo", d, "--base", "main", "--head", "abc123"]
-        fail = ("the result above has a `fail` entry: send each one, verbatim, to the agent whose head this is, with the "
-                "review's must-fix findings")
         refused = ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
-                   "whose review request named the head")
+                   "whose review request named the head; review its next request, for the commit its worktree is at.")
         rows = (
-            (call, 1, "", [fail]),
-            (call, 3, "refused: the worktree's head x is not the result's head y", [refused]),
+            (call, 1, "", "the result above has a `fail` entry: send each one, verbatim, to the agent whose head this "
+                          "is, with the review's must-fix findings (orchestrate-agent's review relay)."),
+            (call, 3, "refused: the worktree's head x is not the result's head y", refused),
             (call + ["--pushed"], 3, "refused: the remote tip of origin/x y is not the result's head z",
-             [refused, "no push counts as verified"]),
+             refused + " Until it passes, no push counts as verified."),
             (call, 4, "refused: cannot ask origin for x's tip: offline",
-             ["the check could not tell which commit this is", "no review and no push", "never send it to the agent"]),
+             "the check could not tell which commit this is: the line above says why (a remote that cannot be asked, a "
+             "head that names no commit, a path that is no git worktree). Fix that and run the same call again; until "
+             "it passes, no review and no push. It is no fault of the agent's: never send it to the agent."),
             (call, 2, "mech-head: no result: the stack plan runs 2 stacks: ...",
-             ["no mech-review result: the line above says why", "one call per stack, with the flags it names",
-              "never pick one", "`mech-review: unsupported stack` as verification debt"]),
-            (call, 2, "usage: mech-head [-h] ...", ["the words were refused"]),
+             "no mech-review result: the line above says why. A stack plan with several stacks: one call per stack, "
+             "with the flags it names. A project that `stack: auto` cannot settle: never pick one; ask the user, or have "
+             "the repo's mech-review caller name its `stack` and `project-dir`. A stack without mech checks: list "
+             "`mech-review: unsupported stack` as verification debt and go on to review."),
         )
-        for args, rc, said, want in rows:
+        for args, rc, said, whole in rows:
             with self.subTest(args=args, rc=rc):
-                step = ekit.next_step("mech-head", args, rc, said)
-                self.assertTrue(step.startswith(want[0]), step)
-                for part in want[1:]:
-                    self.assertIn(part, step)
+                self.assertEqual(ekit.next_step("mech-head", args, rc, said), whole)
+        usage = ekit.next_step("mech-head", call, 2, "usage: mech-head [-h] ...")  # argparse's, not mech-head's
+        self.assertIn("the words were refused", usage)
+        self.assertNotIn("no mech-review result", usage)
         self.assertIn("mech-head", ekit.tools())
 
     def test_a_drift_through_the_entry_names_the_fix(self):

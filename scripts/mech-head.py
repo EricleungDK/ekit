@@ -91,8 +91,8 @@ def parse(argv):
 
 
 def git(repo, *args):
-    p = subprocess.run(["git", "--no-optional-locks", "-C", repo, *args], capture_output=True, text=True)
-    return p.stdout.strip() if p.returncode == 0 else None
+    """git's stdout, stripped: "" when it fails (the calls here print nothing then)"""
+    return subprocess.run(["git", "--no-optional-locks", "-C", repo, *args], capture_output=True, text=True).stdout.strip()
 
 
 def engine(argv):
@@ -102,7 +102,7 @@ def engine(argv):
         try:
             rc = cli.main(argv)
         except SystemExit as e:  # argparse's usage error
-            rc = e.code if isinstance(e.code, int) else 2
+            rc = e.code
     return rc, out.getvalue()
 
 
@@ -117,8 +117,8 @@ def settle(a, project_dir):
     if got.get("stacks"):
         calls = "; ".join(f"`--stack {s['stack']} --project-dir {s['project_dir']}`" for s in got["stacks"])
         return None, None, f"the stack plan runs {len(got['stacks'])} stacks: run this once per stack, with {calls}"
-    if got.get("error") or not got.get("stack"):
-        return None, None, got.get("error") or "no stack"
+    if not got.get("stack"):  # resolve: no stack and no stacks comes with its error
+        return None, None, got["error"]
     return got["stack"], got["project_dir"], None
 
 
@@ -172,7 +172,7 @@ def main(argv):
         flags += ["--head-branch", branch]
     rc, out = engine(["all", "--repo", a.repo, "--base", a.base, "--head", head, *flags, *rest])
     try:
-        result = json.loads(out) if rc in (0, 1) else None
+        result = json.loads(out)  # all prints its JSON on exit 0 and 1 only
     except ValueError:
         result = None
     if result is None:
