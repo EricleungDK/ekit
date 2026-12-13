@@ -178,15 +178,18 @@ class Tools(Case):
         self.stub(b, "gh", "exit 0")
         self.assertIn("ok gh", self.run_pf(path=b))
 
-    def test_gh_whose_token_auth_status_rejects_but_the_api_takes_is_authed(self):
-        """a cloud session: GH_TOKEN is a stand-in its proxy swaps for the real token, so `gh auth status` calls it
-        invalid while every `gh api` call works"""
+    def test_gh_is_authed_when_either_auth_status_or_the_api_answers(self):
+        """either alone: a cloud session's stand-in GH_TOKEN fails `auth status` (CHANGELOG, Fixed)"""
         b = self.fakebin("b8b")
-        self.stub(b, "gh", '[ "$1" = auth ] && exit 1; [ "$1 $2" = "api user" ] && exit 0; exit 3',
-                  'if "%1"=="auth" exit /b 1\r\nif "%1 %2"=="api user" exit /b 0\r\nexit /b 3')
-        out = self.run_pf(path=b)
-        self.assertIn("ok gh", out)
-        self.assertNotIn("gh: not authed", out)
+        for posix, cmd in (('[ "$1" = auth ] && exit 1; [ "$1 $2" = "api rate_limit" ] && exit 0; exit 3',
+                            'if "%1"=="auth" exit /b 1\r\nif "%1 %2"=="api rate_limit" exit /b 0\r\nexit /b 3'),
+                           ('[ "$1 $2" = "auth status" ] && exit 0; exit 1',
+                            'if "%1 %2"=="auth status" exit /b 0\r\nexit /b 1')):
+            with self.subTest(gh=posix):
+                self.stub(b, "gh", posix, cmd)
+                out = self.run_pf(path=b)
+                self.assertIn("ok gh", out)
+                self.assertNotIn("gh: not authed", out)
 
     def test_a_read_only_git_dir(self):
         os.mkdir(os.path.join(self.proj, ".git"))

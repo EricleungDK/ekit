@@ -20,7 +20,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 ### Fixed
 
-- **preflight: no false `gh: not authed` in a cloud session**: `gh auth status` calls a cloud session's `GH_TOKEN` invalid (a stand-in its proxy swaps for the real token) while every `gh api` call works, so every session started with a warning to run `gh auth login`. preflight now also asks `gh api user`, only when `auth status` fails, and reports `ok gh` when it answers.
+- **preflight: no false `gh: not authed` in a cloud session**: `gh auth status` calls a cloud session's `GH_TOKEN` invalid (a stand-in its proxy swaps for the real token) while every `gh api` call works, so every session started with a warning to run `gh auth login`. preflight now also asks `gh api rate_limit` (any valid token, a GitHub App's too; gh refuses it with no token), only when `auth status` fails, and reports `ok gh` when it answers.
 
 ## 0.6.0
 
