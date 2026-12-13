@@ -45,10 +45,12 @@ class Context(unittest.TestCase):
             ss.main()
         return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
 
-    def test_the_python_the_hook_found_starts_every_printed_command(self):
+    def test_the_entry_command_is_the_only_command_line(self):
+        """#184: every skill runs kit tools through the entry command, so the Python and the runner have no line"""
         ctx = self.context()
-        self.assertIn("[ekit] Python: py -3", ctx)
-        self.assertIn(f"[ekit] Scenario runner: py -3 {launcher.shown(os.path.join(_kit.SCRIPTS, 'scenarios.py'))}", ctx)
+        self.assertNotIn("[ekit] Python:", ctx)
+        self.assertNotIn("[ekit] Scenario runner:", ctx)
+        self.assertNotIn("scenarios.py", ctx)
 
     def test_the_entry_command_is_printed_whole_with_the_python_the_hook_found(self):
         """#181: the one command every kit tool runs through, ready to run: no Python or kit path left to work out"""
