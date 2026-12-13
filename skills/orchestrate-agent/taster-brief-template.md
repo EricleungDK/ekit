@@ -7,7 +7,7 @@ Worktree: <absolute path of the implementer's worktree>, branch `<branch>` (HEAD
 Read list: <user-facing docs only: README sections, CLI `--help`, every existing `.ekit/scenarios/**/SCENARIO.md`>. Nothing else in the repo.
 Criteria: <acceptance criteria, id and text, as the user saw them>.
 Install: <steps as a user gets them: real install from the repo into a fresh temp dir, never the source tree, never global>.
-Kit: `ekit` below is <the entry command, copied whole from your `[ekit] Entry command:` session line>. A kit tool that refuses or fails ends with an `[ekit] Next:` line: do what it says.
+Kit: `ekit` below is <the entry command, whole: from your `[ekit] Entry command:` session line, else as the skill's entry.md names it>. A kit tool that refuses or fails ends with an `[ekit] Next:` line: do what it says.
 Runner: RUN = `ekit scenarios`. `RUN run <id>` while writing, then `RUN run`, then `RUN check`.
 `can-fail` baseline: <ref before this change>; `RUN can-fail <ref>` → `CAN-FAIL ✓` for every scenario covering these criteria.
 Commit scope: `.ekit/scenarios/**` only, on `<branch>`; commit message <owner's commit style, attribution trailer or none>. Other files stay untouched.

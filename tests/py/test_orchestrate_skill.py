@@ -463,6 +463,6 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
     def test_inline_review_has_a_checkable_bound_and_the_rest_keep_a_reviewer_subagent(self):
         s = self.relay()
         self.assertIn("Inline review, yours, with that brief's rules, only for a fix round whose diff from the last "
-                      "reviewed head (`git diff --numstat <reviewed head>..<head>`) touches test files (the repo's "
-                      "`--test-paths`) and docs (`*.md`) alone, 30 changed lines or fewer (added + removed)", s)
+                      "reviewed head (`git diff --numstat <reviewed head>..<head>`) touches test files (the `--test-paths` "
+                      "its `stack flags:` line names) and docs (`*.md`) alone, 30 changed lines or fewer (added + removed)", s)
         self.assertIn("a first review, or a round touching any other file, keeps reviewer subagents", s)

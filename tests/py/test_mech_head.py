@@ -8,6 +8,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import _kit
 
@@ -85,15 +86,22 @@ class TheNamedHead(Repo):
 
     def test_a_later_worktree_head_is_refused_and_no_result_printed(self):
         later = self.change(3, "a commit after the review request")
-        r = self.run_it()
+        with mock.patch.object(mh.cli, "main", side_effect=AssertionError("the checks ran for a refused head")):
+            r = self.run_it()  # refused before the checks run: a stale head costs no R1/R4 run
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn(f"refused: the worktree's head {later} is not the result's head {self.head}", r.stderr)
 
-    def test_a_head_that_names_no_commit_is_refused(self):
+    def test_a_head_that_names_no_commit_cannot_be_told(self):
         r = self.run_it(head="0" * 40)
-        self.assertNotIn(r.returncode, (0, 1))
+        self.assertEqual(r.returncode, 4, r.stderr)
         self.assertEqual(r.stdout, "")
+        self.assertIn(f"refused: --head {'0' * 40} names no commit", r.stderr)
+
+    def test_the_stack_flags_used_are_named(self):
+        r = self.run_it()
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . --test-paths 'checks/**' "
+                      "--protected-paths 'locked/**' --agent-prefix agent/", r.stderr)
 
     def test_a_fail_entry_is_exit_1_with_the_result(self):
         r = self.run_it("--test-paths", "elsewhere/**")  # R1: the changed test is outside test-paths
@@ -113,6 +121,14 @@ class ThePush(Repo):
         self.assertEqual(after.stdout, "")
         self.assertIn(f"refused: the remote tip of origin/claude/x {self.base} is not the result's head {self.head}",
                       after.stderr)
+
+    def test_a_remote_that_cannot_be_asked_cannot_be_told(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x")
+        git(self.wt, "remote", "set-url", "origin", os.path.join(self.tmp, "gone.git"))
+        r = self.run_it()
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("refused: cannot ask origin for claude/x's tip", r.stderr)
 
     def test_pushed_passes_once_the_tip_is_the_head(self):
         git(self.wt, "push", "-q", "-u", "origin", "claude/x")
@@ -147,7 +163,8 @@ class TheFlags(Repo):
     def test_only_a_uses_line_that_calls_mech_review_counts(self):
         for line in ("    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@v0",
                      "    uses: ./.github/workflows/mech-review.yml",
-                     "  - uses: 'EricleungDK/ekit/.github/workflows/mech-review.yml@main'"):
+                     "  - uses: 'EricleungDK/ekit/.github/workflows/mech-review.yml@main'",
+                     "    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@0123abc # v0.6.0"):
             with self.subTest(line=line):
                 self.assertTrue(mh.is_caller(line))
         for line in ("    uses: actions/checkout@v4", "    # uses: ./.github/workflows/mech-review.yml",
@@ -204,7 +221,7 @@ class NoCaller(Repo):
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, "")
         self.assertIn("mech-head: no result: stack auto", r.stderr)
-        self.assertIn("--stack", r.stderr)
+        self.assertNotIn("--stack S", r.stderr)  # never an invitation to guess a stack
 
     def test_a_base_that_names_no_commit_is_no_result(self):
         r = _kit.run_cli(["--repo", self.wt, "--base", "no-such-ref", "--head", self.head, "--stack", "python"],

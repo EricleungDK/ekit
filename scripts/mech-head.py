@@ -14,10 +14,14 @@ caller's value for that flag; any other word goes to `mech-review all` as given 
 `stack: auto` is settled as the workflow's stack job settles it (`mech-review resolve`); a stack plan with several
 stacks to run is refused, each one named with the flags of its own call.
 
-stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the verdict line.
+The head is checked first, so a stale one is refused before any check runs; the result's own head must be it too.
+
+stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the stack flags used, then
+the verdict line.
 exit: 0 verified, no fail entry; 1 verified, a fail entry (send the entries back); 2 no result (usage, a stack that
-cannot be settled, mech-review gave none); 3 refused: the result is not the named head's, or it cannot be told (the
-refusal names both commits, or why), and nothing is printed on stdout.
+cannot be settled, mech-review gave none); 3 refused: SHA is not the worktree's head or the remote tip is not it (both
+named); 4 cannot tell: SHA names no commit, the path is no git worktree, the remote cannot be asked (why named). On 3
+and 4 nothing is printed on stdout.
 """
 import argparse
 import contextlib
@@ -26,6 +30,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -37,12 +42,12 @@ from mech_review import cli, doctor  # noqa: E402 - imported after the sys.path 
 WORKFLOWS = os.path.join(".github", "workflows")
 # a caller of the reusable workflow: an adopter's `owner/repo/.github/workflows/mech-review.yml@ref`, or ekit's own
 # `./.github/workflows/mech-review.yml`
-USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?(?:\./|[\w.-]+/[\w.-]+/)\.github/workflows/mech-review\.yml(?:@\S*)?['\"]?\s*$")
+USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?(?:\./|[\w.-]+/[\w.-]+/)\.github/workflows/mech-review\.yml(?:@[^\s'\"#]*)?['\"]?\s*(?:#.*)?$")
 AUTO = "auto"
 # the workflow's defaults (.github/workflows/mech-review.yml) for the inputs read here
 DEFAULTS = {"stack": AUTO, "project-dir": ".", "test-paths": doctor.DEFAULT_TEST_PATHS,
             "protected-paths": ".github/**", "agent-branch-prefix": "agent/\nclaude/\ncodex/\ncopilot/\ncursor/"}
-NO_RESULT, REFUSED = 2, 3
+NO_RESULT, REFUSED, UNTOLD = 2, 3, 4
 
 
 def is_caller(line):
@@ -113,7 +118,7 @@ def settle(a, project_dir):
         calls = "; ".join(f"`--stack {s['stack']} --project-dir {s['project_dir']}`" for s in got["stacks"])
         return None, None, f"the stack plan runs {len(got['stacks'])} stacks: run this once per stack, with {calls}"
     if got.get("error") or not got.get("stack"):
-        return None, None, f"{got.get('error') or 'no stack'}, or name them here: --stack S --project-dir D"
+        return None, None, got.get("error") or "no stack"
     return got["stack"], got["project_dir"], None
 
 
@@ -124,8 +129,28 @@ def verified_commit():
     return mod
 
 
+def verdict(vc, head, a):
+    """0 when head is the named head, the worktree's and (as --pushed asks) the remote tip's; else REFUSED or UNTOLD.
+    The verdict line goes to stderr."""
+    check = argparse.Namespace(worktree=a.repo, expect=a.head, allow_behind=not a.pushed)
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            return REFUSED if vc.compare(head, check, vc.run_cmd) else 0
+        except vc.Refusal as e:
+            print(f"refused: {e}")
+            return UNTOLD
+
+
 def main(argv):
     a, rest = parse(argv)
+    vc = verified_commit()
+    head = git(a.repo, "rev-parse", "--verify", "-q", "--end-of-options", a.head + "^{commit}")
+    if not head:
+        print(f"refused: --head {a.head} names no commit in {a.repo}", file=sys.stderr)
+        return UNTOLD
+    same = verdict(vc, head, a)
+    if same:
+        return same
     _, inputs = caller(a.repo)
     got = {**DEFAULTS, **inputs}
     stack = a.stack or got["stack"]
@@ -142,9 +167,10 @@ def main(argv):
         for g in given if given is not None else lines(got[key]):
             flags += [flag, g]
     branch = git(a.repo, "symbolic-ref", "--short", "-q", "HEAD")
+    print("mech-head: stack flags: " + " ".join(shlex.quote(f) for f in flags), file=sys.stderr)
     if branch:
         flags += ["--head-branch", branch]
-    rc, out = engine(["all", "--repo", a.repo, "--base", a.base, "--head", a.head, *flags, *rest])
+    rc, out = engine(["all", "--repo", a.repo, "--base", a.base, "--head", head, *flags, *rest])
     try:
         result = json.loads(out) if rc in (0, 1) else None
     except ValueError:
@@ -152,15 +178,8 @@ def main(argv):
     if result is None:
         print(f"mech-head: no result: mech-review all exited {rc}", file=sys.stderr)
         return NO_RESULT
-    vc = verified_commit()
-    check = argparse.Namespace(worktree=a.repo, expect=a.head, allow_behind=not a.pushed)
-    with contextlib.redirect_stdout(sys.stderr):
-        try:
-            same = vc.compare(result["head"], check, vc.run_cmd)
-        except vc.Refusal as e:
-            print(f"refused: {e}")
-            same = 1
-    if same != 0:
+    if result.get("head") != head:  # the engine read --head as given: a result for another commit is never printed
+        print(f"refused: the result's head {result.get('head')} is not the named head {head}", file=sys.stderr)
         return REFUSED
     print(out, end="")
     return rc

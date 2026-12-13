@@ -203,6 +203,16 @@ def next_step(tool, args, rc, said=""):
             return ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
                     "whose review request named the head; review its next request, for the commit its worktree is at."
                     + pushed)
+        if rc == 4:
+            return ("the check could not tell which commit this is: the line above says why (a remote that cannot be "
+                    "asked, a head that names no commit, a path that is no git worktree). Fix that and run the same call "
+                    "again; until it passes, no review and no push. It is no fault of the agent's: never send it to the "
+                    "agent.")
+        if rc == 2 and "mech-head: no result" in said:
+            return ("no mech-review result: the line above says why. A stack plan with several stacks: one call per stack, "
+                    "with the flags it names. A project that `stack: auto` cannot settle: never pick one; ask the user, "
+                    "or have the repo's mech-review caller name its `stack` and `project-dir`. A stack without mech "
+                    "checks: list `mech-review: unsupported stack` as verification debt and go on to review.")
     return (f"{tool} exited {rc}: the lines above say why. Run any command they name; a red test or check: {TRIAGE}. "
             f"The same blocker three times (a missing tool, auth, a denied command): stop and tell the user the exact "
             f"command.")

@@ -242,8 +242,12 @@ class NextStep(unittest.TestCase):
             (call, 3, "refused: the worktree's head x is not the result's head y", [refused]),
             (call + ["--pushed"], 3, "refused: the remote tip of origin/x y is not the result's head z",
              [refused, "no push counts as verified"]),
+            (call, 4, "refused: cannot ask origin for x's tip: offline",
+             ["the check could not tell which commit this is", "no review and no push", "never send it to the agent"]),
             (call, 2, "mech-head: no result: the stack plan runs 2 stacks: ...",
-             ["mech-head exited 2: the lines above say why."]),
+             ["no mech-review result: the line above says why", "one call per stack, with the flags it names",
+              "never pick one", "`mech-review: unsupported stack` as verification debt"]),
+            (call, 2, "usage: mech-head [-h] ...", ["the words were refused"]),
         )
         for args, rc, said, want in rows:
             with self.subTest(args=args, rc=rc):
@@ -586,8 +590,8 @@ class OrchestrateAgentOnTheEntry(unittest.TestCase):
         """a subagent has no session line: the orchestrator fills the command in"""
         for name in ("brief-template.md", "taster-brief-template.md"):
             with self.subTest(name=name):
-                self.assertIn("Kit: `ekit` below is <the entry command, copied whole from your `[ekit] Entry command:` "
-                              "session line>.", self.text(name))
+                self.assertIn("Kit: `ekit` below is <the entry command, whole: from your `[ekit] Entry command:` "
+                              "session line, else as the skill's entry.md names it>.", self.text(name))
         self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`",
                       self.text("taster-brief-template.md"))
 
@@ -611,7 +615,8 @@ class SkillsCarryNoCommandRecipe(unittest.TestCase):
     for the Python or the kit's path) or carries the rule for picking a Python. entry.md, the hookless fallback, is
     the one place that names a Python, and it is a copy of ekit.FALLBACK (Hookless)."""
 
-    PLACEHOLDERS = re.compile(r"<(?:py|python|kit|kit-dir|kit path|ekit)>|\[ekit\] (?:Python|Scenario runner):")
+    PLACEHOLDERS = re.compile(r"<(?:py|python|kit|kit-dir|kit path|ekit)>|<[^<>\n]*>/scripts/|"
+                              r"\[ekit\] (?:Python|Scenario runner):")
     FALLBACK_RULE = re.compile(r"`py -3`|~/\.ekit\b|\$HOME/\.ekit|first 3\.9\+|else `python`")
 
     def offences(self, root):
@@ -641,6 +646,7 @@ class SkillsCarryNoCommandRecipe(unittest.TestCase):
             for rel, text in (
                     ("skills/a/SKILL.md", "Run `<py> -I <kit>/scripts/mech-review.py all`.\n"),
                     ("skills/a/brief.md", "Runner: RUN = <the `[ekit] Scenario runner:` command>.\n"),
+                    ("skills/a/z.md", "Run `<plugin root>/scripts/mech-review.py all`.\n"),
                     ("skills/b/deep/notes.md", "no such line → `python3`, else `py -3`; the kit is `~/.ekit`.\n"),
                     ("skills/b/entry.md", ekit.FALLBACK),  # the fallback's own copy names `py -3`: not an offence
                     ("skills/c/SKILL.md", "Run `ekit mech-head --repo <worktree>`; drive the CLI with `python3 app.py`.\n")):
@@ -650,6 +656,7 @@ class SkillsCarryNoCommandRecipe(unittest.TestCase):
             self.assertEqual(self.offences(root), [
                 (os.path.join("skills", "a", "SKILL.md"), "<py>"), (os.path.join("skills", "a", "SKILL.md"), "<kit>"),
                 (os.path.join("skills", "a", "brief.md"), "[ekit] Scenario runner:"),
+                (os.path.join("skills", "a", "z.md"), "<plugin root>/scripts/"),
                 (os.path.join("skills", "b", "deep", "notes.md"), "`py -3`"),
                 (os.path.join("skills", "b", "deep", "notes.md"), "~/.ekit")])
 
