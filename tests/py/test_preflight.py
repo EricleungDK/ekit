@@ -170,12 +170,23 @@ class Tools(Case):
 
     def test_gh_not_authed(self):
         b = self.fakebin("b8")
-        self.stub(b, "gh", '[ "$1" = auth ] && exit 1; exit 0', 'if "%1"=="auth" exit /b 1')
+        self.stub(b, "gh", '[ "$1" = auth ] && exit 1; [ "$1" = api ] && exit 4; exit 0',
+                  'if "%1"=="auth" exit /b 1\r\nif "%1"=="api" exit /b 4')
         out = self.run_pf(path=b)
         self.assertIn("gh: not authed → user runs: ! gh auth login", out)
         self.assertIn("gh issue view: always pass --json", out)
         self.stub(b, "gh", "exit 0")
         self.assertIn("ok gh", self.run_pf(path=b))
+
+    def test_gh_whose_token_auth_status_rejects_but_the_api_takes_is_authed(self):
+        """a cloud session: GH_TOKEN is a stand-in its proxy swaps for the real token, so `gh auth status` calls it
+        invalid while every `gh api` call works"""
+        b = self.fakebin("b8b")
+        self.stub(b, "gh", '[ "$1" = auth ] && exit 1; [ "$1 $2" = "api user" ] && exit 0; exit 3',
+                  'if "%1"=="auth" exit /b 1\r\nif "%1 %2"=="api user" exit /b 0\r\nexit /b 3')
+        out = self.run_pf(path=b)
+        self.assertIn("ok gh", out)
+        self.assertNotIn("gh: not authed", out)
 
     def test_a_read_only_git_dir(self):
         os.mkdir(os.path.join(self.proj, ".git"))

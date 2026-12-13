@@ -220,8 +220,11 @@ def checks(d, quiet=False):
             "playwright: no chromium in the ms-playwright cache or $CHROME_BIN → npx playwright install chromium")
 
     if have("gh"):
-        good("gh") if bounded([shutil.which("gh"), "auth", "status"])[0] == 0 else warn(
-            "gh: not authed → user runs: ! gh auth login")
+        gh = shutil.which("gh")
+        # `gh api user` too: a cloud session's GH_TOKEN is a stand-in its proxy swaps for the real token, so
+        # `auth status` calls it invalid while every API call works
+        authed = bounded([gh, "auth", "status"])[0] == 0 or bounded([gh, "api", "user"])[0] == 0
+        good("gh") if authed else warn("gh: not authed → user runs: ! gh auth login")
         if not quiet:
             lines.append("note gh issue view: always pass --json (plain output errors on Projects classic)")
 
