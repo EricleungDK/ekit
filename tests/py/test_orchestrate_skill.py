@@ -47,6 +47,7 @@ class TestPlanTimeGates(unittest.TestCase):
         self.assertIn("Needs-you row", s)
         self.assertIn("exact lines", s)
         self.assertIn("before dispatch", s)
+        self.assertIn("the owner makes it, never a unit", s)
 
     def test_protected_path_rule_is_its_own_bullet(self):
         s = section(read("SKILL.md"), "3. Acceptance checklist")

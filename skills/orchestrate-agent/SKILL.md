@@ -24,7 +24,7 @@ Done when: branch, HEAD, owner rules and spec are known.
 
 Spec outcomes + repo gates (tests red-first, typecheck, touched suites, CI green, docs), and scenario ids where [taste.md](taste.md) applies. Per outcome a **seam** (the public interface its tests go through); per unit one **verify command**, lint and typecheck first, then its tests (`ruff check src && pytest tests/test_auth.py -q`), fixed once declared. Nothing to run → no command, verification debt. Tick items only on **evidence** (command + result, commit, CI job, the head's mech result), never an agent's say-so or a finish report alone.
 
-- Protected paths: each unit edit under a protected path (`.github/**`, the repo's `--protected-paths`) → a Needs-you row with the exact lines, before dispatch; the owner makes it, agent writes there are refused even with relayed approval. The CI monitor row: [human-gates.md](human-gates.md).
+- Protected paths: each unit edit under a protected path (`.github/**`, the repo's `--protected-paths`) → a Needs-you row with the exact lines, before dispatch; the owner makes it, never a unit: agent writes there are refused even with relayed approval. The CI monitor row: [human-gates.md](human-gates.md).
 
 Done when: a seam per outcome, a verify command per unit with tests.
 
