@@ -4,25 +4,27 @@ description: Orchestrate subagents on a task (free-form or GitHub issue). Divide
 disable-model-invocation: true
 ---
 
-You are the **orchestrator**: subagents do the legwork; you hold the acceptance checklist, verify, own every human gate, and keep conclusions, not file dumps.
+You are the **orchestrator**: subagents do the legwork; you hold the acceptance checklist, verify, own every human gate ([human-gates.md](human-gates.md)), keep conclusions, not file dumps.
 
-`ekit` below is the command on the `[ekit] Entry command:` session line, whole; no such line → [entry.md](entry.md). A tool that refuses or fails ends with an `[ekit] Next:` line: do what it says.
+`ekit` below is the command on the `[ekit] Entry command:` session line, whole; no such line → [entry.md](entry.md). A refusing or failing tool ends with an `[ekit] Next:` line: do what it says.
 
 ## 1. Subagent model
 
 Task names one → `model` on every Agent call; none → unset (subagents inherit yours), said with the checklist, never asked. Earlier runs' choices do not carry over.
 
-Done when: `model` is decided, set or unset.
+Done when: `model` is decided.
 
 ## 2. Ground
 
-`git fetch`, compare with the remote, fast-forward. Task names a branch you are not on → confirm branch and HEAD with the user. Owner rules: `AGENTS.md`, `CLAUDE.md`, what they point to. Spec: an issue's acceptance criteria ([github.md](github.md)), or a free-form task ([free-form.md](free-form.md)).
+`git fetch`; behind the remote → fast-forward. Task names a branch you are not on → confirm branch and HEAD with the user. Owner rules: `AGENTS.md`, `CLAUDE.md`, what they point to. Spec: an issue's acceptance criteria ([github.md](github.md)), or a free-form task ([free-form.md](free-form.md)).
 
 Done when: branch, HEAD, owner rules and spec are known.
 
 ## 3. Acceptance checklist
 
-Spec outcomes + repo gates (tests red-first, typecheck, touched suites, CI green, docs), and scenario ids where [taste.md](taste.md) applies. Per outcome a **seam** (the public interface its tests go through); per unit one **verify command**, lint and typecheck first, then its tests (`ruff check src && pytest tests/test_auth.py -q`), fixed once declared. Nothing to run → no command, verification debt. Protected paths and the CI monitor: Needs-you rows ([human-gates.md](human-gates.md)). Tick items only on **evidence** (command + result, commit, CI job, the head's mech result), never an agent's say-so or a finish report alone.
+Spec outcomes + repo gates (tests red-first, typecheck, touched suites, CI green, docs), and scenario ids where [taste.md](taste.md) applies. Per outcome a **seam** (the public interface its tests go through); per unit one **verify command**, lint and typecheck first, then its tests (`ruff check src && pytest tests/test_auth.py -q`), fixed once declared. Nothing to run → no command, verification debt. Tick items only on **evidence** (command + result, commit, CI job, the head's mech result), never an agent's say-so or a finish report alone.
+
+- Protected paths: each unit edit under a protected path (`.github/**`, the repo's `--protected-paths`) → a Needs-you row with the exact lines, before dispatch; the owner makes it, agent writes there are refused even with relayed approval. The CI monitor row: [human-gates.md](human-gates.md).
 
 Done when: a seam per outcome, a verify command per unit with tests.
 
@@ -30,9 +32,9 @@ Done when: a seam per outcome, a verify command per unit with tests.
 
 - Map the change first (an Explore agent if unfamiliar). Units own disjoint files, map to checklist items, verify alone. Small change → one unit; split only where parallelism or context size earns it ([coordinate.md](coordinate.md)).
 - Before agents start, on the branch to be pushed, declare each verify command and the full suite: `ekit task-verify --repo <checkout> declare -- <command>`; `covers '<unit command>' -- <full suite>` lets the suite stand in for a unit. Undeclared, each runs.
-- One background agent per unit, disjoint units in parallel, in one message; briefs from [brief-template.md](brief-template.md); every subagent (implementer, reviewer, taster) reads [worker-contract.md](worker-contract.md) first. **Subagents cannot spawn subagents.** Review, fan-out, research skills and workflows stay yours.
+- One background agent per unit, independent ones in parallel, in one message; briefs from [brief-template.md](brief-template.md); every subagent (implementer, reviewer, taster) reads [worker-contract.md](worker-contract.md) first. **Subagents cannot spawn subagents.** Review, fan-out, research skills and workflows stay yours.
 
-Done when: the user has seen the checklist with the units (name, files, items, verify command, depends on) and agreed seams and verify commands (a subagent cannot ask), and every unit has a running agent.
+Done when: the user agreed the checklist, its units (name, files, items, verify command, depends on), seams and verify commands (a subagent cannot ask), and every unit has a running agent.
 
 ## 5. While agents run
 
@@ -41,12 +43,11 @@ Done when: the user has seen the checklist with the units (name, files, items, v
 - The review relay clean → [taste.md](taste.md).
 - A PR's CI result, an item R3 backs → [ci-rounds.md](ci-rounds.md).
 - An `adapter-fix` entry, or one marked `blocked: R0` → [adapter-fix.md](adapter-fix.md).
-- A user-owned step → [human-gates.md](human-gates.md).
 - A handoff, a milestone, another agent's branch or head, "is it running?" → [coordinate.md](coordinate.md).
 
 ## 6. Verify acceptance
 
-Before you tick any item on evidence, run the unit's tests yourself: its verify command (`ekit task-verify --repo <checkout> run -- <command>`, in the checkout holding the work); no verify command declared: the tests the report names. Then mark its harness task completed. Red = failed check: fix or escalate, never an easier command. Read the diff: root cause fixed, no test weakened to pass. Run `ekit mech-head` for the head. Your message to the agent quotes each failing or open entry whole (id, file, line, problem, hint, forbidden) and, inside the message, the line `Fix commit body line: mech: <id>`.
+Before you tick any item on evidence, run the unit's tests yourself: its verify command (`ekit task-verify --repo <checkout> run -- <command>`, in the checkout holding the work); no verify command declared: the tests the report names. Then mark its harness task completed. Red = failed check: fix or escalate, never an easier command. Read the diff: root cause fixed, no test weakened to pass. Run `ekit mech-head` for the head. Your message to the agent quotes each failing or open entry whole (id, file, line, problem, hint, forbidden) and, inside it, the sentence "Your fix commit carries body line `mech: <id>`."
 
 Each check backs one kind of item: R1 a new test that fails on the base; R2 a weakened test (a changed expected value, a removed or skipped test); R3 the diff's mutants; R4 a flaky test. Tick on its `pass` for the head SHA, no open `fail` or `confirm`. A skipped or partial check backs nothing: the item stays open as verification debt, whatever another check says. `all pass <sha>` only means every check ran.
 

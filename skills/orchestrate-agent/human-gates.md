@@ -6,7 +6,6 @@ Hand each over as a Needs-you block (finish skill, blocked branch), or the setti
 
 After the user acts, verify (`git status`, a count, the test) before moving on; hand edits may miss a line: check the file compiles and tests pass.
 
-Two gates go in the checklist, before dispatch:
+One gate goes in the checklist, before dispatch (protected paths: the router's step 3):
 
-- Protected paths: each unit edit under a protected path (`.github/**`, the repo's `--protected-paths`) → a Needs-you row with the exact lines, before dispatch. The owner makes it; agent writes there are refused even with relayed approval.
 - CI monitor: a harness forbidding CI polling (no `gh pr checks --watch`, no wake-up loops) wakes a PR's session only via its CI monitor (Auto-fix). Ask once: one Needs-you row covering every PR the run opens; an approval naming PRs does not cover a later one.
