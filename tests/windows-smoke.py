@@ -149,8 +149,8 @@ def hooks_in_plain_powershell(tmp):
         ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
     except ValueError:
         ctx = ""
-    check("SessionStart: context with the Python line, the runner and the OS",
-          rc == 0 and "[ekit] Python: " in ctx and "[ekit] Scenario runner: " in ctx and "os: Windows" in ctx,
+    check("SessionStart: context with the entry command and the OS",
+          rc == 0 and "[ekit] Entry command: " in ctx and "os: Windows" in ctx,
           (rc, out, err))
     check("UserPromptSubmit: arms, silent", hook("UserPromptSubmit", prompt="/ekit:orchestrate-agent x")[:2] == (0, ""))
     rc, out, err = hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": "jq .a x"},
@@ -190,7 +190,8 @@ def hooks_in_git_bash(tmp):
         return r.returncode, r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
 
     rc, out, err = hook("SessionStart", source="startup")
-    check("SessionStart in Git Bash: context with the Python line", rc == 0 and "[ekit] Python: " in out, (rc, out, err))
+    check("SessionStart in Git Bash: context with the entry command", rc == 0 and "[ekit] Entry command: " in out,
+          (rc, out, err))
     rc, out, err = hook("Stop", stop_hook_active=False)
     check("Stop in Git Bash: nothing changed → allowed", (rc, out) == (0, ""), (rc, out, err))
 

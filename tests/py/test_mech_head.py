@@ -1,0 +1,298 @@
+"""scripts/mech-head.py (#184): one call runs the mech checks for the head a review request names and refuses a result
+for any other commit. The stack flags come from the repo's mech-review caller, so the orchestrator spells none out.
+
+main(argv) in this process (R3's mutmut sees only in-process calls). git runs for real on throwaway repos; the engine
+runs for real on a one-file python project (R2 and R1 take about a second)."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import _kit
+
+mh = _kit.load("mech-head")
+
+CALLER = """name: mech-review
+on: pull_request
+jobs:
+  mech-review:
+    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@v0
+    with:
+      stack: python
+      test-paths: |
+        checks/**
+      protected-paths: 'locked/**'
+"""
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                           *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="\n") as f:
+        f.write(text)
+
+
+class Repo(unittest.TestCase):
+    """main: m.py and its test under checks/ (not the CLI's own tests/**), a caller naming checks/**; branch claude/x
+    changes f and its expected value: R1 runs it red-first, R2 asks to confirm the new value."""
+
+    caller = CALLER
+    test_dir = "checks"
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.tmp = os.path.realpath(t.name)
+        self.remote = os.path.join(self.tmp, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", self.remote], check=True)
+        self.wt = os.path.join(self.tmp, "wt")
+        os.makedirs(self.wt)
+        git(self.wt, "init", "-q", "-b", "main")
+        git(self.wt, "remote", "add", "origin", self.remote)
+        if self.caller is not None:
+            write(os.path.join(self.wt, ".github", "workflows", "mech.yml"), self.caller)
+        self.base = self.change(1, "base")
+        git(self.wt, "push", "-q", "origin", "main")
+        git(self.wt, "checkout", "-q", "-b", "claude/x")
+        self.head = self.change(2, "work")
+
+    def change(self, value, msg):
+        write(os.path.join(self.wt, "m.py"), f"def f():\n    return {value}\n")
+        write(os.path.join(self.wt, self.test_dir, "test_m.py"),
+              f"import sys, os\nsys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+              f"from m import f\n\n\ndef test_f():\n    assert f() == {value}\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", msg)
+        return git(self.wt, "rev-parse", "HEAD")
+
+    def run_it(self, *extra, head=None):
+        return _kit.run_cli(["--repo", self.wt, "--base", self.base, "--head", head or self.head, *extra], main=mh.main)
+
+
+class TheNamedHead(Repo):
+    def test_the_worktree_head_gets_its_result_printed_and_verified(self):
+        r = self.run_it()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertEqual(result["head"], self.head)
+        # checks/** from the caller: R1 finds the test (pass, or n/a on a python3 without pytest, as in CI)
+        self.assertIn(result["checks"]["R1"]["status"], ("pass", "n/a"), result["checks"]["R1"])
+        self.assertIn(f"verified: {self.head} is the review request's head and the worktree's head", r.stderr)
+
+    def test_a_later_worktree_head_is_refused_and_no_result_printed(self):
+        later = self.change(3, "a commit after the review request")
+        with mock.patch.object(mh.cli, "main", side_effect=AssertionError("the checks ran for a refused head")):
+            r = self.run_it()  # refused before the checks run: a stale head costs no R1/R4 run
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn(f"refused: the worktree's head {later} is not the result's head {self.head}", r.stderr)
+
+    def test_a_head_that_names_no_commit_cannot_be_told(self):
+        r = self.run_it(head="0" * 40)
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn(f"refused: --head {'0' * 40} names no commit", r.stderr)
+
+    def test_the_stack_flags_used_are_named(self):
+        r = self.run_it()
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . --test-paths 'checks/**' "
+                      "--protected-paths 'locked/**' --agent-prefix agent/", r.stderr)
+
+    def test_a_fail_entry_is_exit_1_with_the_result(self):
+        r = self.run_it("--test-paths", "elsewhere/**")  # R1: the changed test is outside test-paths
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual([e["check"] for e in json.loads(r.stdout)["entries"] if e["severity"] == "fail"], ["R1"])
+
+
+class ThePush(Repo):
+    def test_a_remote_tip_behind_the_head_passes_before_the_push_and_is_refused_after(self):
+        git(self.wt, "push", "-q", "-u", "origin", f"{self.base}:refs/heads/claude/x")
+        git(self.wt, "branch", "-q", "--set-upstream-to", "origin/claude/x")
+        before = self.run_it()
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.assertIn("is behind it (not pushed yet", before.stderr)
+        after = self.run_it("--pushed")
+        self.assertEqual(after.returncode, 3, after.stderr)
+        self.assertEqual(after.stdout, "")
+        self.assertIn(f"refused: the remote tip of origin/claude/x {self.base} is not the result's head {self.head}",
+                      after.stderr)
+
+    def test_a_remote_that_cannot_be_asked_cannot_be_told(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x")
+        git(self.wt, "remote", "set-url", "origin", os.path.join(self.tmp, "gone.git"))
+        r = self.run_it()
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("refused: cannot ask origin for claude/x's tip", r.stderr)
+
+    def test_pushed_passes_once_the_tip_is_the_head(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x")
+        r = self.run_it("--pushed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("and the remote tip of origin/claude/x", r.stderr)
+
+
+class TheFlags(Repo):
+    def test_a_flag_given_replaces_the_callers_value_and_other_words_go_to_all(self):
+        r = self.run_it("--test-paths", "checks/**", "--linked-issue", "7")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_it("--protected-paths", "m.py")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("m.py", [e["file"] for e in json.loads(r.stdout)["entries"] if e["severity"] == "fail"])
+
+    def test_the_callers_protected_paths_count(self):
+        write(os.path.join(self.wt, "locked", "x.txt"), "x\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "touch a protected path")
+        head = git(self.wt, "rev-parse", "HEAD")
+        r = self.run_it(head=head)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("locked/x.txt", [e["file"] for e in json.loads(r.stdout)["entries"]])
+
+
+    def test_ekits_own_caller_is_read(self):
+        os.remove(os.path.join(self.wt, ".github", "workflows", "mech.yml"))
+        shutil.copytree(os.path.join(_kit.ROOT, ".github", "workflows"), os.path.join(self.wt, ".github", "workflows"),
+                        dirs_exist_ok=True)
+        with mock.patch.object(mh, "engine", return_value=(2, "")):  # the flags line is printed before all runs
+            r = self.run_it()
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . ", r.stderr)
+        self.assertIn(" --test-paths 'tests/**' --test-paths '.ekit/scenarios/**' --protected-paths '.github/**' ",
+                      r.stderr)  # mech-review-self.yml's, not the workflow's defaults
+        self.assertNotIn("checks/**", r.stderr)
+
+    def test_only_a_uses_line_that_calls_mech_review_counts(self):
+        callers = ("    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@v0",
+                   "    uses: ./.github/workflows/mech-review.yml",
+                   "  - uses: 'EricleungDK/ekit/.github/workflows/mech-review.yml@main'",
+                   "    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@0123abc # v0.6.0")
+        others = ("    uses: actions/checkout@v4", "    # uses: ./.github/workflows/mech-review.yml",
+                  "    uses: ./.github/workflows/mech-review.yml.bak", "    run: echo mech-review.yml")
+        for line in callers + others:
+            with self.subTest(line=line):
+                write(os.path.join(self.wt, ".github", "workflows", "mech.yml"),
+                      f"jobs:\n  mech-review:\n{line}\n    with:\n      test-paths: checks/**\n")
+                with mock.patch.object(mh, "engine", return_value=(2, "")):
+                    r = self.run_it("--stack", "python")
+                self.assertEqual("--test-paths 'checks/**'" in r.stderr, line in callers, r.stderr)
+                self.assertEqual("--test-paths 'tests/**'" in r.stderr, line in others, r.stderr)  # the defaults
+
+
+class NoCaller(Repo):
+    """no caller: the workflow's defaults, tests/** among them"""
+
+    caller = None
+    test_dir = "tests"
+
+    def test_the_workflows_default_test_paths_apply(self):
+        r = self.run_it("--stack", "python")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r1 = json.loads(r.stdout)["checks"]["R1"]  # tests/test_m.py is in tests/**: pass, or n/a without pytest
+        self.assertIn(r1["status"], ("pass", "n/a"), r1)
+
+    def test_stack_auto_is_settled_from_the_tracked_manifests(self):
+        write(os.path.join(self.wt, "pyproject.toml"), "[project]\nname = 'm'\nversion = '0'\n")
+        head = self.change(3, "a manifest")
+        git(self.wt, "checkout", "-q", "main")
+        write(os.path.join(self.wt, "pyproject.toml"), "[project]\nname = 'm'\nversion = '0'\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "manifest on main")
+        base = git(self.wt, "rev-parse", "HEAD")
+        git(self.wt, "checkout", "-q", "claude/x")
+        r = _kit.run_cli(["--repo", self.wt, "--base", base, "--head", head], main=mh.main)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["head"], head)
+
+    def test_a_plan_of_several_stacks_names_one_call_per_stack(self):
+        git(self.wt, "checkout", "-q", "main")
+        for folder in ("api", "web"):
+            write(os.path.join(self.wt, folder, "pyproject.toml"), f"[project]\nname = '{folder}'\nversion = '0'\n")
+        write(os.path.join(self.wt, ".ekit", "stack-plan.toml"),
+              "".join(f'[[stack]]\nname = "{n}"\nfolder = "{n}"\nadapter = "python"\nstatus = "current"\n\n'
+                      for n in ("api", "web")))
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "two planned stacks")
+        base = git(self.wt, "rev-parse", "HEAD")
+        git(self.wt, "checkout", "-q", "claude/x")
+        git(self.wt, "merge", "-q", "--no-edit", "main")
+        head = git(self.wt, "rev-parse", "HEAD")
+        r = _kit.run_cli(["--repo", self.wt, "--base", base, "--head", head], main=mh.main)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("mech-head: no result: the stack plan runs 2 stacks: run this once per stack, with "
+                      "`--stack python --project-dir api`; `--stack python --project-dir web`", r.stderr)
+
+    def test_a_stack_auto_cannot_settle_is_no_result_naming_why(self):
+        r = self.run_it()  # no manifest: auto finds no project
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("mech-head: no result: stack auto", r.stderr)
+        self.assertNotIn("--stack S", r.stderr)  # never an invitation to guess a stack
+
+    def test_with_no_caller_the_workflows_defaults_are_the_flags(self):
+        with mock.patch.object(mh, "engine", return_value=(2, "")):
+            r = self.run_it("--stack", "python")
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . --test-paths 'tests/**' --protected-paths "
+                      "'.github/**' --agent-prefix agent/ --agent-prefix claude/ --agent-prefix codex/ --agent-prefix "
+                      "copilot/ --agent-prefix cursor/\n", r.stderr)
+
+    def test_the_workflow_states_those_defaults(self):
+        """the pin's other half: the reusable workflow's own `workflow_call` defaults are the ones mech-head uses"""
+        with open(os.path.join(_kit.ROOT, ".github", "workflows", "mech-review.yml"), encoding="utf-8") as f:
+            text = f.read()
+        rows = (
+            ("stack", r"\n      stack:\n(?:        .*\n)*?        default: auto\n"),
+            ("project-dir", r"\n      project-dir:\n(?:        .*\n)*?        default: \"\.\"\n"),
+            ("test-paths", r"\n      test-paths:\n(?:        .*\n)*?        default: \|\n          tests/\*\*\n      \S"),
+            ("protected-paths",
+             r"\n      protected-paths:\n(?:        .*\n)*?        default: \|\n          \.github/\*\*\n      \S"),
+            ("agent-branch-prefix", r"\n      agent-branch-prefix:\n(?:        .*\n)*?        default: \|\n          agent/\n"
+                                    r"          claude/\n          codex/\n          copilot/\n          cursor/\n      \S"),
+        )
+        for name, default in rows:
+            with self.subTest(input=name):
+                self.assertRegex(text, default)
+
+    def test_a_caller_after_a_workflow_that_is_not_text_is_read_from_a_yaml_file(self):
+        folder = os.path.join(self.wt, ".github", "workflows")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "a.yml"), "wb") as f:
+            f.write(b"\xff\xfe not utf-8\n")
+        write(os.path.join(folder, "b.yaml"), CALLER)
+        with mock.patch.object(mh, "engine", return_value=(2, "")):  # the flags line is printed before all runs
+            r = self.run_it()
+        self.assertIn("mech-head: stack flags: --stack python --project-dir . --test-paths 'checks/**' "
+                      "--protected-paths 'locked/**'", r.stderr)
+
+    def test_a_word_all_refuses_is_no_result_with_its_exit_code(self):
+        r = self.run_it("--stack", "python", "--no-such-flag")  # passed to all, whose argparse exits 2
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("mech-head: no result: mech-review all exited 2", r.stderr)
+
+    def test_the_repo_the_base_and_the_head_are_required(self):
+        given = {"--repo": self.wt, "--base": self.base, "--head": self.head}
+        for left_out in given:
+            with self.subTest(left_out=left_out):
+                argv = [w for k, v in given.items() if k != left_out for w in (k, v)]
+                r = _kit.run_cli(argv, main=mh.main)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(f"the following arguments are required: {left_out}", r.stderr)
+
+    def test_a_base_that_names_no_commit_is_no_result(self):
+        r = _kit.run_cli(["--repo", self.wt, "--base", "no-such-ref", "--head", self.head, "--stack", "python"],
+                         main=mh.main)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("mech-head: no result: mech-review all exited 2", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
