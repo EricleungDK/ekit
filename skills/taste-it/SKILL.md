@@ -76,7 +76,7 @@ A seeding task (§7) has its own bar (its scenarios fail by design). Done when: 
 ## 5. Verdicts
 
 One per finding:
-- **fix**: agent can repair. To implementer with failing scenario id + transcript (repro); then re-run the **full** set. Max 3 rounds; still red → **human** with the 3 transcripts.
+- **fix**: agent can repair. To implementer with failing scenario id + transcript (repro); then re-run the **full** set. Before each such round, run `ekit rounds --repo <checkout> --base <base> --source taste --finding <scenario id>` and do what it prints; `stop` → **human** with each round's transcript.
 - **human**: only when nothing the agent reaches (CI included) can run the check, or it needs human judgement (taste, visual, real account). Runnable check → never human: reclass fix, run it. Each = Needs-you block (finish skill): exact steps, expected result, why it matters, scenario's screenshot paths from results.json if any; criterion row 👤 human-only.
 
 ## 6. Bug from use

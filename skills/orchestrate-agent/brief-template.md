@@ -20,5 +20,5 @@ R3: `ekit r3-local --repo <checkout> --base <base> --stack <stack> --test-paths 
 Docs: <task log entry, report section, SOP rule if reusable>.
 Trailer: <the attribution trailer each commit message ends with>.
 Push: <yes / no>.
-Rounds left: <review n, taste n, CI n>.
+Rounds: `ekit rounds --repo <checkout> --base <the unit's base SHA>` decides each fix round (worker contract, task 9).
 ```

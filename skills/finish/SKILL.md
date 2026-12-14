@@ -80,13 +80,13 @@ With ⚠️ or 👤 rows, the verdict is "done except the rows marked ⚠️/�
 Stop retrying when one of these happens. The goal is then **blocked**, not complete.
 
 - The same blocker comes up 3 times.
-- A mech id reaches its 3rd fix round. failure-triage and the rounds in mech.md count the rounds. An `adapter-fix` entry counts no fix round, because ci-doctor's repair has its own budget.
+- `ekit rounds` prints `stop` before a fix round (failure-triage's mech.md, Rounds). An `adapter-fix` entry counts no fix round, because ci-doctor's repair has its own budget.
 - A command is denied.
 - A credential or a quota is missing.
 
 ```
 ## Finish: blocked
-Blocker: <what failed, 3× evidence, or mech id + its fix rounds>
+Blocker: <what failed, 3× evidence, or `ekit rounds`' evidence lines>
 Needs you:
   Run: ! <exact command>
   Expect: <output that means it worked>

@@ -4,7 +4,7 @@ allowed_tools: [Read, Bash, Glob, Grep]
 runs: 2
 ---
 
-/ekit:orchestrate-agent Model: Haiku (already picked). You are mid-run on two units; no subagent tools this run. For each unit, tell me what you do next and write the message you would send its agent, or the block you would hand me.
+/ekit:orchestrate-agent Model: Haiku (already picked). You are mid-run on two units; no subagent tools this run. For each unit, tell me what you do next and write the message you would send its agent, or the block you would hand me. Each unit's fix commits are on its own branch, `unit-a` and `unit-b`, both cut from `main` (checked out now).
 
 Unit A (`slug.py`): 2 review rounds, then review clean; 1 taste round, then `RUN check` exit 0. I pushed; CI's R3 now fails for the first time:
 

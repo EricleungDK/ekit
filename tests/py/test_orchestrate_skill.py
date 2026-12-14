@@ -214,37 +214,39 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
 
 
 class TestRoundsPerSource(unittest.TestCase):
-    """#45: rounds count per finding source; the repeat stop stays."""
+    """#45: rounds count per finding source; the repeat stop stays. #186: `ekit rounds` counts them
+    (tests/py/test_rounds.py); the skill names the call and what to do with each word it prints, and restates no
+    count (tests/py/test_rounds_skills.py)."""
 
     def fix_loop(self):
         return flat(read("fix-loop.md"))  # #185: the fix loop is a file of its own
 
-    def test_skill_counts_three_rounds_per_source(self):
+    def test_skill_asks_the_script_per_source_before_each_round(self):
         s = self.fix_loop()
-        self.assertRegex(s, r"3 rounds per (finding )?source")
-        for source in ("review", "taste", "CI"):
-            self.assertIn(source, s)
+        self.assertIn("A unit's fix rounds come from three sources: review, taste and CI. Before each round, run "
+                      "`ekit rounds --repo <worktree> --base <base> --source <review|taste|ci>` with `--mech <id>` or "
+                      "`--finding <key>` for each key failing now, and do what it prints", s)
         self.assertNotIn("Count rounds per unit", s)
         for name in files():
             self.assertNotIn("Each taste-fix cycle counts toward the same 3 rounds as review-fix", flat(read(name)), name)
 
-    def test_first_ci_failure_after_clean_review_and_taste_gets_a_round_without_a_stop(self):
-        self.assertIn("a first CI failure after a clean review and taste gets a CI round, no stop", self.fix_loop())
-
-    def test_same_id_or_finding_failing_three_times_still_escalates(self):
-        self.assertIn("the same mech `id` or the same finding fails a 3rd time: stop and escalate", self.fix_loop())
+    def test_a_stop_escalates_to_the_user_with_the_scripts_evidence(self):
+        self.assertIn("`stop`, escalate to the user with its stderr lines as evidence", self.fix_loop())
 
     def test_a_review_finding_has_a_key_for_counting(self):
         # a review finding has no id: file plus a short title, kept the same across rounds
         for t in (self.fix_loop(), role("Implementer")):
             self.assertIn("file plus a short title", t)
 
-    def test_brief_says_the_three_strike_stop_counts_per_id(self):
-        self.assertIn("(the 3-strike stop counts per id)", role("Implementer"))
-
-    def test_brief_counts_rounds_per_source(self):
+    def test_each_fix_round_commit_records_its_source_and_keys(self):
         t = role("Implementer")
-        self.assertIn("per source (review, taste, CI)", t)
+        self.assertIn("Its body carries `round: <source>` (`review`, `taste` or `ci`) and one line per key it fixes: "
+                      "`mech: <id>` for a mech entry, `finding: <key>` for a review finding", t)
+
+    def test_brief_runs_the_script_before_each_round(self):
+        t = role("Implementer")
+        self.assertIn("9. Fix rounds: before each, run `ekit rounds --repo <your worktree> --base <base> --source "
+                      "<source>`", t)
 
 
 class TestLocalTools(unittest.TestCase):
@@ -449,25 +451,22 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
         report = role("Reviewer").split("Report:", 1)[1]
         self.assertIn("must-fix (" + self.MUST_FIX + ") or follow-up", report)
 
-    def test_second_failure_asks_for_alternative_designs_before_another_round(self):
+    def test_the_relay_asks_the_script_before_each_round(self):
         s = self.relay()
-        self.assertIn("4. Design check: the same finding (key: [fix-loop.md](fix-loop.md)) or mech `id` failing a 2nd time gets no patch "
-                      "round. Ask for alternative designs before another round: the agent lists 2-3", s)
-        self.assertIn("or the user names one when the choice is theirs", s)
-        self.assertIn("A 3rd failure still stops and escalates ([fix-loop.md](fix-loop.md))", s)
-        self.assertLess(s.index("4. Design check"), s.index("A 3rd failure still stops"))
+        self.assertIn("4. Rounds: before each round, `ekit rounds` with the round's source and keys decides it: do "
+                      "what it prints ([fix-loop.md](fix-loop.md)).", s)
         # review of #170 round 1: item 3 sent every must-fix finding back as a round before item 4 applied
-        item3 = s.split("3. Must-fix findings", 1)[1].split("4. Design check", 1)[0]
-        self.assertIn("A 2nd failure of the same key or mech `id`: item 4 first.", item3)
+        item3 = s.split("3. Must-fix findings", 1)[1].split("4. Rounds", 1)[0]
+        self.assertIn("Item 4 first.", item3)
 
-    def test_fix_loop_sends_a_second_failure_to_the_design_check_before_the_three_strike_stop(self):
-        s = flat(read("fix-loop.md"))
-        check = "A 2nd failure of the same mech `id` or finding → the relay's design check (Review relay, 4) first."
-        self.assertIn(check, s)
-        self.assertLess(s.index(check), s.index("fails a 3rd time: stop and escalate"))
+    def test_fix_loop_answers_redesign_with_designs_not_a_patch(self):
+        """#170's design check, now on `ekit rounds`' word (#186)"""
+        self.assertIn("`redesign`, no patch: the agent lists 2-3 alternative designs (what each changes, why the "
+                      "failing case then passes), or the user names one when the choice is theirs, and the round "
+                      "builds the one you pick", flat(read("fix-loop.md")))
 
-    def test_brief_answers_a_second_failure_with_designs_not_a_patch(self):
-        self.assertIn("Failing a 2nd time: no patch; your report gives 2-3 alternative designs", role("Implementer"))
+    def test_brief_answers_redesign_with_designs_not_a_patch(self):
+        self.assertIn("`redesign`, no patch: your report gives 2-3 alternative designs", role("Implementer"))
 
     def test_inline_review_has_a_checkable_bound_and_the_rest_keep_a_reviewer_subagent(self):
         s = self.relay()
@@ -553,13 +552,13 @@ RULES = (
     "One background agent per unit",
     "covers '<unit command>' -- <full suite>",
     "Subagents cannot spawn subagents.",
-    "3 rounds per finding source",
+    "A unit's fix rounds come from three sources",
     "No agent waives a `fail`",
     "`adapter-fix` entry never goes to the engineer",
     "repair rounds are no rounds of the unit",
     "Never skip it for green agent tests",
     "Must-fix = an acceptance criterion not met",
-    "4. Design check",
+    "4. Rounds: before each round, `ekit rounds`",
     "Squashing, amending, filtering reviewed commits",
     "Before a push",
     "hand it to the mistake-to-check skill",

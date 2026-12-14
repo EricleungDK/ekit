@@ -45,11 +45,6 @@ Not failures in the R3 note: `N more caught only by the whole suite` (tested onl
 
 An `adapter-fix` entry counts no fix round here: its repair commits, on another branch, carry no `mech:` line.
 
-Fix rounds per id = commits on this branch whose body names it:
+Before each fix, run `ekit rounds --repo . --base <base> --mech <id>` and do what it prints: `continue`, fix; `redesign`, no patch: plan 2-3 alternative designs (what each changes, why the failing case then passes) for the user to pick; `stop`, no fix: Needs-you block `Blocker: <id> unresolved`, with its stderr line, the entry, its file, the decision needed. `<base>` = the envelope's `base` SHA; none → merge-base of the PR base branch and HEAD.
 
-`git log --fixed-strings --grep="mech: <id>" --format=%h <base>..HEAD | wc -l`
-
-`<base>` = the envelope's `base` SHA; none → merge-base of the PR base branch and HEAD.
-
-- Count ≥ 2, id still fails → **3rd round**: no fix. Needs-you block: `Blocker: <id> unresolved after 2 fix rounds`, with the entry, its file, the decision needed.
-- Else → fix; commit with the body line `mech: <id>` (every fix commit for an id).
+Commit each fix with the body line `mech: <id>`, and `round: <source>` when an orchestrator's brief names the round's source.
