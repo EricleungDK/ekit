@@ -476,7 +476,7 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
 
 
 BRANCHES = ("github.md", "review-relay.md", "fix-loop.md", "taste.md", "ci-rounds.md", "adapter-fix.md",
-            "human-gates.md", "coordinate.md", "close.md")
+            "human-gates.md", "coordinate.md", "close.md", "free-form.md")
 
 
 def router_words():
@@ -491,17 +491,29 @@ def files():
 class TestRouter(unittest.TestCase):
     """#185: SKILL.md is a router of about 600 words; each branch lives in a file of its own, opened at its moment."""
 
-    def test_the_router_is_under_a_third_of_the_skill_it_replaced(self):
-        """#185 asks for about 600 words; the rules the evals and the review showed the common path needs (the hand-
-        back, the verify-command shape, each step's Done when) hold it near 780: the bound is that, for the owner's
-        call, against 2,737 words before"""
-        self.assertLessEqual(len(router_words()), 800)
+    def test_the_router_is_about_600_words(self):
+        """#185 asks for about 600 words, against 2,737 before: within 50 of it"""
+        self.assertLessEqual(abs(len(router_words()) - 600), 50, len(router_words()))
 
-    def test_the_routers_table_names_the_moment_to_open_each_branch_file(self):
-        table = section(read("SKILL.md"), "When to open a file")
+    def test_the_router_names_the_moment_to_open_each_branch_file(self):
+        """each branch file is linked from the line of the step that reaches its moment, not from a list of files"""
+        lines = [line for line in read("SKILL.md").splitlines() if not line.startswith("#")]
         for name in BRANCHES:
             with self.subTest(name=name):
-                self.assertRegex(table, r"(?m)^\| [^|\n]+ \| \[" + re.escape(name) + r"\]")
+                where = [line for line in lines if f"[{name}]({name})" in line]
+                self.assertTrue(where, name)
+                for line in where:
+                    self.assertGreater(len(line.replace(f"[{name}]({name})", "").split()), 2, line)
+
+    def test_each_numbered_step_of_the_router_but_the_running_one_ends_on_a_done_when(self):
+        """the writing-for-agents rule; step 5 hands each moment to a branch file, which carries its own end"""
+        steps = re.split(r"(?m)^## ", read("SKILL.md"))[1:]
+        for step in steps:
+            title = step.splitlines()[0]
+            if title.startswith("5."):
+                continue
+            with self.subTest(step=title):
+                self.assertRegex(step.strip().splitlines()[-1], r"^Done when: ")
 
     def test_the_router_links_the_contract_and_the_implementer_brief(self):
         s = read("SKILL.md")
@@ -527,6 +539,8 @@ RULES = (
     "Handoff paths from another session",
     "REST only (`gh api",
     "Issues are the user's call, never a prerequisite",
+    "link the issue in every brief, commit and PR",
+    "Several units: shared files (config, shared types, docs index) → one owner unit",
     "Per outcome a **seam**",
     "Nothing to run → no command, verification debt",
     "Tick items only on **evidence**",
@@ -620,3 +634,9 @@ class TestTicks(unittest.TestCase):
         s = self.verify()
         self.assertIn("Before you tick any item on evidence, run the unit's tests yourself", s)
         self.assertIn("no verify command declared: the tests the report names", s)
+
+    def test_the_hand_back_names_the_mech_line_the_message_itself_carries(self):
+        """a run of orchestrate-mech-tick put `mech: <id>` in its heading, outside the message to the agent"""
+        s = self.verify()
+        self.assertIn("quotes each failing or open entry whole (id, file, line, problem, hint, forbidden) and, inside "
+                      "the message, the line `Fix commit body line: mech: <id>`", s)

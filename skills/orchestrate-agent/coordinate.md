@@ -1,5 +1,6 @@
 # Coordinate
 
+- Several units: shared files (config, shared types, docs index) → one owner unit, or you after units land. A dependent unit waits, or builds against a stated interface.
 - Handoff paths from another session (cloud `/tmp`, scratchpads): verify; missing → recover intent from the repo's task docs, say so.
 - An agent owns its branch: do not push to it or edit its files (its taster excepted: [taste.md](taste.md)). If you must, message it first: what changed, `git pull --ff-only` before its next commit.
 - A push cancels in-flight CI under `cancel-in-progress`: tell any agent watching CI.
