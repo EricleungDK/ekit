@@ -514,26 +514,27 @@ class TriageLabel(unittest.TestCase):
 
 class RoundsHold(unittest.TestCase):
     def test_orchestrate_starts_the_repair_and_never_hands_the_entry_over(self):
-        s = flat(read("orchestrate-agent"))
+        # #185: the detour is adapter-fix.md; the relay holds a blocked entry
+        s = flat(read("orchestrate-agent", "adapter-fix.md") + read("orchestrate-agent", "review-relay.md"))
         self.assertIn("`adapter-fix` entry never goes to the engineer", s)
         self.assertIn("ci-doctor's repair mode", s)
         self.assertIn("repair rounds are no rounds of the unit", s)
         self.assertIn("entries marked `blocked: R0` wait for that run too", s)
         self.assertIn("once a person waives the R0 entry, or the repair stops out of budget, they rejoin", s)
-        self.assertIn("an entry marked `blocked: R0` is held, not sent, and opens as `<id> → held: blocked by <R0 id>` "
-                      "(step 4)", s)
+        self.assertIn("an entry marked `blocked: R0` is held, not sent, and opens as `<id> → held: blocked by <R0 id>`",
+                      s)
 
     def test_with_no_agent_tool_the_orchestrator_still_starts_the_repair(self):
         """both eval runs with no subagent tools put the repair's start in the Needs-you block after 334df29 named
         that block in the same bullet"""
-        s = flat(read("orchestrate-agent"))
+        s = flat(read("orchestrate-agent", "adapter-fix.md"))
         self.assertIn("Starting the repair is yours, now: ci-doctor's repair mode as an agent of its own, or, with no "
                       "agent tool, as a run you make yourself", s)
         self.assertIn("the Needs-you block holds that merge and any waiver, while the start stays yours", s)
 
     def test_orchestrate_says_when_the_repair_pr_still_needs_a_waiver(self):
         """#136: the repair PR's own R0 proves its edited copy; a waiver only when that copy does not prove"""
-        s = flat(read("orchestrate-agent"))
+        s = flat(read("orchestrate-agent", "adapter-fix.md"))
         self.assertIn("changing only adapter files, their fixtures and the plan, it passes R0 with no waiver", s)
         self.assertIn("its R0 entry needs a person's waiver only when that copy does not prove in CI or the PR changes "
                       "anything else", s)

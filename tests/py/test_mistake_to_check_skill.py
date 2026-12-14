@@ -187,7 +187,7 @@ class TestEkitsOwnSkillsHandOver(unittest.TestCase):
         self.assertIn("after the class's own next action", s)
 
     def test_the_review_relay_hands_over_a_process_mistake(self):
-        s = flat(section(read("orchestrate-agent", "SKILL.md"), "Review relay"))
+        s = flat(read("orchestrate-agent", "review-relay.md"))  # #185: the relay is a file of its own
         self.assertIn("6. A refusal or finding that shows an agent's process mistake", s)
         self.assertIn("hand it to the mistake-to-check skill", s)
 

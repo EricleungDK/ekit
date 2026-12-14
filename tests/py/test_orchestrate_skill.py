@@ -29,17 +29,25 @@ def flat(text):
 
 
 BRIEFS = ("brief-template.md", "taster-brief-template.md", "review-brief-template.md")
+CONTRACT = "worker-contract.md"
+
+
+def role(name):
+    """one role's section of the worker contract (#185: the standing rules moved there from the briefs)"""
+    return flat(section(read(CONTRACT), name))
 
 
 class TestPlanTimeGates(unittest.TestCase):
     """#36: protected-path edits and worktree limits surface at plan time."""
 
     def test_checklist_lists_each_protected_path_edit_as_needs_you_row_with_exact_lines(self):
+        """#185: in the router's checklist step, which every run reaches: behind a pointer no run opened it"""
         s = flat(section(read("SKILL.md"), "3. Acceptance checklist"))
         self.assertIn("protected path", s)
         self.assertIn("Needs-you row", s)
         self.assertIn("exact lines", s)
         self.assertIn("before dispatch", s)
+        self.assertIn("the owner makes it, never a unit", s)
 
     def test_protected_path_rule_is_its_own_bullet(self):
         s = section(read("SKILL.md"), "3. Acceptance checklist")
@@ -47,55 +55,53 @@ class TestPlanTimeGates(unittest.TestCase):
 
     def test_brief_has_agent_work_in_its_worktree_by_absolute_path_from_its_first_write(self):
         # #119 reverses "enter it before your first write" (EnterWorktree): briefs work by absolute path
-        self.assertIn("work in it by absolute path from your first write", flat(read("brief-template.md")).lower())
+        # #185: the rule is the worker contract's, which every brief names first
+        self.assertIn("by absolute path from your first write",
+                      flat(read(CONTRACT)).lower())
 
     def test_worktree_work_names_the_path_and_no_cd_fallback(self):
         # #119: a subagent's EnterWorktree is refused ("not an isolated worktree"); it writes by absolute path instead
-        for name in ("brief-template.md", "taster-brief-template.md"):
-            t = flat(read(name))
-            self.assertIn("write only under `<", t, name)
-            self.assertNotIn("else `cd", t, name)
+        for name in ("brief-template.md", "taster-brief-template.md", CONTRACT):
+            self.assertNotIn("else `cd", flat(read(name)), name)
+        self.assertIn("In the repo, write only under that path", flat(read(CONTRACT)))
 
     def test_no_brief_template_asks_for_enter_worktree(self):
         # #119: all 6 subagents of a run were told to EnterWorktree and got "not an isolated worktree"
-        for name in BRIEFS:
+        for name in BRIEFS + (CONTRACT,):
             self.assertNotIn("EnterWorktree", read(name), name)
 
     def test_every_brief_writes_by_absolute_path_and_runs_commands_as_cd_worktree(self):
-        for name in BRIEFS:
-            t = flat(read(name))
-            self.assertIn("write only under", t, name)
-            self.assertRegex(t, r"run every command as `cd <[^`>]+> && …`", name)
+        t = flat(read(CONTRACT))
+        self.assertIn("write only under", t)
+        self.assertRegex(t, r"run every command as `cd <[^`>]+> && …`")
 
     def test_every_brief_puts_scratch_files_in_a_temp_dir_outside_the_repo(self):
         # review of #119 (F7): "write only under" read as a ban on the briefs' own temp-dir steps (install dir,
         # EKIT_STATE, a temp worktree); the limit is for the repo, scratch goes outside it
-        for name in BRIEFS:
-            t = flat(read(name))
-            self.assertIn("In the repo, write only under", t, name)
-            self.assertIn("scratch files go in a temp dir outside the repo; never write into another worktree or the "
-                          "main checkout.", t, name)
+        t = flat(read(CONTRACT))
+        self.assertIn("In the repo, write only under", t)
+        self.assertIn("scratch files go in a temp dir outside the repo; never write into another worktree or the "
+                      "main checkout.", t)
 
     def test_briefs_and_skill_say_the_brief_is_the_only_isolation(self):
         # #119: no hook ekit ships blocked any of those writes; the claim that one does is gone
-        for name in BRIEFS:
-            self.assertIn("This brief is your only isolation: no hook stops a write elsewhere.", flat(read(name)), name)
-        coordinate = flat(section(read("SKILL.md"), "5. Coordinate"))
+        self.assertIn("Your brief is your only isolation: no hook stops a write elsewhere.", flat(read(CONTRACT)))
+        coordinate = flat(read("coordinate.md"))
         self.assertIn("No hook blocks a write into another session's worktree: the briefs are the only isolation", coordinate)
-        for name in BRIEFS + ("SKILL.md",):
+        for name in files():
             t = flat(read(name))
             self.assertNotIn("A hook blocks writes", t, name)
             self.assertNotIn("write hook", t, name)
 
     def test_coordinate_verifies_foreign_head_in_scratch_worktree_and_own_checkout_stays(self):
-        s = flat(section(read("SKILL.md"), "5. Coordinate")).lower()
+        s = flat(read("coordinate.md")).lower()
         self.assertIn("scratch worktree", s)
         self.assertIn("build the commit in your own worktree and push it", s)
         self.assertIn("your own checkout stays on its branch", s)
 
     def test_scratch_worktrees_live_under_claude_worktrees_and_are_entered_by_path(self):
         # the orchestrator enters its scratch worktree by path; a reviewer (a subagent) works in it by path (#119)
-        coordinate, review = flat(section(read("SKILL.md"), "5. Coordinate")), flat(read("review-brief-template.md"))
+        coordinate, review = flat(read("coordinate.md")), role("Reviewer")
         for t in (coordinate, review):
             self.assertIn("<repo>/.claude/worktrees/<", t)
             self.assertNotIn("git worktree add <tmp>", t)
@@ -104,12 +110,13 @@ class TestPlanTimeGates(unittest.TestCase):
 
     def test_taster_brief_names_its_worktree_and_how_to_work_in_it(self):
         # #119 reverses "enter it before your first write" (EnterWorktree): the taster works by absolute path
-        t = flat(read("taster-brief-template.md"))
-        self.assertIn("Worktree: <absolute path of the implementer's worktree>", t)
-        self.assertIn("work in it by absolute path from your first write", t.lower())
+        self.assertIn("Worktree: <absolute path of the implementer's worktree>", flat(read("taster-brief-template.md")))
+        self.assertIn("by absolute path from your first write",
+                      flat(read(CONTRACT)).lower())
+        self.assertIn("you write scenarios in its worktree", role("Taster"))
 
     def test_taster_works_in_the_idle_implementers_worktree(self):
-        s = flat(section(read("SKILL.md"), "Taste"))
+        s = flat(read("taste.md"))
         self.assertIn("the implementer's worktree", s)
         self.assertIn("idle", s)
         self.assertIn("`git pull --ff-only` or re-checks HEAD before its taste fix", s)
@@ -127,10 +134,10 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
         self.assertNotIn("Model:", read("review-brief-template.md"))
 
     def test_review_rule_three_covers_any_removed_code(self):
-        self.assertIn("any code the range removes", flat(read("review-brief-template.md")))
+        self.assertIn("any code the range removes", role("Reviewer"))
 
     def test_review_brief_carries_the_standing_rules(self):
-        t = flat(read("review-brief-template.md"))
+        t = role("Reviewer")  # #185: the standing rules are the contract's
         for rule in (
             "malformed and degenerate input on every validator",
             "sample equivalence claims by applying the mutant",
@@ -143,7 +150,7 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
 
     def test_review_evidence_rule_runs_ekit_hooks_and_task_verify_against_a_temp_store(self):
         # #121: a reviewer's SessionStart run in a scratch worktree wrote into the main checkout's declared.json
-        rule5 = flat(read("review-brief-template.md").split("5. Evidence:", 1)[1].split("Report:", 1)[0])
+        rule5 = role("Reviewer").split("5. Evidence:", 1)[1].split("Report:", 1)[0]
         self.assertIn("Run every ekit hook and every task-verify call with `EKIT_STATE` set to a temp dir", rule5)
         self.assertIn('EKIT_STATE="$(mktemp -d)"', rule5)
         self.assertIn("keyed by the git common dir", rule5)
@@ -151,7 +158,7 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
     def test_review_evidence_rule_reuses_one_temp_store_and_names_both_live_stores(self):
         # review of #121: an inline EKIT_STATE per call gave each call a fresh store (F4: `check` exit 4, not 1);
         # the common-dir key is task-verify's only, the finish gate keeps a shared state dir (F5)
-        rule5 = flat(read("review-brief-template.md").split("5. Evidence:", 1)[1].split("Report:", 1)[0])
+        rule5 = role("Reviewer").split("5. Evidence:", 1)[1].split("Report:", 1)[0]
         self.assertIn('a temp dir, made once per reproduction and reused by each call (`export EKIT_STATE="$(mktemp -d)"` first)', rule5)
         self.assertNotIn('EKIT_STATE="$(mktemp -d)" <py>', rule5)
         self.assertIn("task-verify into the main checkout's git dir", rule5)
@@ -159,8 +166,9 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
 
     def test_taster_brief_carries_its_fields(self):
         t = flat(read("taster-brief-template.md"))
-        for field in ("Read list:", "Criteria:", "Install:", "Runner:", "`can-fail` baseline:", "Commit scope:"):
+        for field in ("Read list:", "Criteria:", "Install:", "`can-fail` baseline:", "Commit scope:"):
             self.assertIn(field, t)
+        self.assertIn("Runner: RUN = `ekit scenarios`", role("Taster"))  # #185: no fact to fill: the contract's
 
     def test_taster_brief_is_black_box(self):
         t = flat(read("taster-brief-template.md"))
@@ -168,7 +176,7 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
 
     def test_taster_runs_mech_review_on_its_commit_before_the_report(self):
         # #118: a taster committed scenarios that failed 4 mech entries; its commit's summary shows 0 fail first
-        t = flat(read("taster-brief-template.md"))
+        t = role("Taster")
         self.assertIn("Mech check:", t)
         self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`", t)
         self.assertNotIn("scripts/mech-review.py", t)  # #184: the kit tool, not the engine's path
@@ -178,24 +186,24 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
     def test_taster_mech_range_is_its_own_commits_only(self):
         # review of #118 (F1): from the can-fail baseline the range takes in the implementer's tests, and the
         # taster, who commits only scenarios, could never reach 0 fail
-        t = flat(read("taster-brief-template.md"))
+        t = role("Taster")
         self.assertIn("--base <the HEAD sha of the Worktree line>", t)
         self.assertNotIn("--base <the can-fail baseline ref>", t)
         self.assertIn("An entry in a file you did not change goes into your report, not your diff.", t)
 
     def test_taster_report_carries_the_mech_summary_with_0_fail(self):
-        report = flat(read("taster-brief-template.md")).split("Report:", 1)[1]
+        report = role("Taster").split("Report:", 1)[1]
         self.assertIn("the mech-review `summary` line of your commit, with 0 fail", report)
 
     def test_review_relay_and_taste_dispatch_fill_the_templates(self):
-        skill = read("SKILL.md")
-        self.assertIn("[review-brief-template.md](review-brief-template.md)", section(skill, "Review relay"))
-        self.assertIn("[taster-brief-template.md](taster-brief-template.md)", section(skill, "Taste"))
+        self.assertIn("[review-brief-template.md](review-brief-template.md)", read("review-relay.md"))
+        self.assertIn("[taster-brief-template.md](taster-brief-template.md)", read("taste.md"))
 
     def test_skill_links_the_templates_without_relisting_their_fields(self):
-        s = flat(read("SKILL.md"))
-        self.assertNotIn("(range, spec, the mech JSON", s)
-        self.assertNotIn("(black box: its worktree", s)
+        for name in files():
+            s = flat(read(name))
+            self.assertNotIn("(range, spec, the mech JSON", s, name)
+            self.assertNotIn("(black box: its worktree", s, name)
 
     def test_reviewer_rules_are_not_in_agents_md(self):
         """Guard: passes on base too; keeps the reviewer's rules out of AGENTS.md."""
@@ -208,33 +216,34 @@ class TestReviewAndTasterBriefs(unittest.TestCase):
 class TestRoundsPerSource(unittest.TestCase):
     """#45: rounds count per finding source; the repeat stop stays."""
 
-    def step4(self):
-        return flat(section(read("SKILL.md"), "4. Divide and dispatch"))
+    def fix_loop(self):
+        return flat(read("fix-loop.md"))  # #185: the fix loop is a file of its own
 
     def test_skill_counts_three_rounds_per_source(self):
-        s = self.step4()
+        s = self.fix_loop()
         self.assertRegex(s, r"3 rounds per (finding )?source")
         for source in ("review", "taste", "CI"):
             self.assertIn(source, s)
         self.assertNotIn("Count rounds per unit", s)
-        self.assertNotIn("Each taste-fix cycle counts toward the same 3 rounds as review-fix", flat(read("SKILL.md")))
+        for name in files():
+            self.assertNotIn("Each taste-fix cycle counts toward the same 3 rounds as review-fix", flat(read(name)), name)
 
     def test_first_ci_failure_after_clean_review_and_taste_gets_a_round_without_a_stop(self):
-        self.assertIn("a first CI failure after a clean review and taste gets a CI round, no stop", self.step4())
+        self.assertIn("a first CI failure after a clean review and taste gets a CI round, no stop", self.fix_loop())
 
     def test_same_id_or_finding_failing_three_times_still_escalates(self):
-        self.assertIn("the same mech `id` or the same finding fails a 3rd time: stop and escalate", self.step4())
+        self.assertIn("the same mech `id` or the same finding fails a 3rd time: stop and escalate", self.fix_loop())
 
     def test_a_review_finding_has_a_key_for_counting(self):
         # a review finding has no id: file plus a short title, kept the same across rounds
-        for t in (self.step4(), flat(read("brief-template.md"))):
+        for t in (self.fix_loop(), role("Implementer")):
             self.assertIn("file plus a short title", t)
 
     def test_brief_says_the_three_strike_stop_counts_per_id(self):
-        self.assertIn("(the 3-strike stop counts per id)", flat(read("brief-template.md")))
+        self.assertIn("(the 3-strike stop counts per id)", role("Implementer"))
 
     def test_brief_counts_rounds_per_source(self):
-        t = flat(read("brief-template.md"))
+        t = role("Implementer")
         self.assertIn("per source (review, taste, CI)", t)
 
 
@@ -243,17 +252,16 @@ class TestLocalTools(unittest.TestCase):
 
     def test_brief_verify_runs_r3_local_before_the_review_request(self):
         # owner, 2026-11-24: a local R3 is ~20-30 min; run it once, before the final review request
-        t = flat(read("brief-template.md"))
-        self.assertIn("`ekit r3-local --repo <checkout>", t)
+        self.assertIn("`ekit r3-local --repo <checkout>", flat(read("brief-template.md")))
+        t = role("Implementer")
         self.assertIn("once per unit, when the orchestrator says the review is clean, not after each fix round", t)
         self.assertIn("a MISSED on a changed line is fixed with a killing test in a new commit, and that commit is your final review request", t)
         self.assertNotIn("before the review request, R3", t)
         self.assertIn("after review passes and the R3 run of task 4", t)
 
     def test_local_r3_uses_ci_budget_with_shards_in_parallel(self):
-        t = flat(read("brief-template.md"))
-        self.assertIn("shards in parallel", t)
-        self.assertIn("<mutation budget, minutes>", t)
+        self.assertIn("shards in parallel", role("Implementer"))
+        self.assertIn("<mutation budget, minutes>", flat(read("brief-template.md")))
 
     def test_r3_local_call_names_stack_test_paths_and_budget(self):
         # r3-local's --test-paths default is only tests/**; --stack is required
@@ -262,7 +270,7 @@ class TestLocalTools(unittest.TestCase):
             self.assertIn(arg, t)
 
     def test_r3_local_runs_on_a_commit_and_on_posix(self):
-        t = flat(read("brief-template.md"))
+        t = role("Implementer")
         self.assertIn("commit first: it tests the head commit", t)
         self.assertIn("POSIX only (WSL on Windows)", t)
 
@@ -272,7 +280,7 @@ class TestLocalTools(unittest.TestCase):
         self.assertNotIn("CI runs `scripts/mech-summary.py`", log)
 
     def test_status_question_answered_with_orch_status(self):
-        s = flat(section(read("SKILL.md"), "5. Coordinate"))
+        s = flat(read("coordinate.md"))
         self.assertIn("`ekit orch-status <worktree>...`", s)
 
 
@@ -281,7 +289,7 @@ class TestUnconfirmedSurvivor(unittest.TestCase):
     RULE = "an `R3 unconfirmed survivor` entry is a missed mutant until a test kills it"
 
     def test_the_review_relay_hands_it_back_as_a_missed_mutant(self):
-        s = flat(section(read("SKILL.md"), "Review relay"))
+        s = flat(read("review-relay.md"))
         self.assertIn(self.RULE, s)
         self.assertIn("`fail` entries go back verbatim, and so do R3's unconfirmed survivors: " + self.RULE
                       + ", never confirmed or rejected", s)
@@ -294,7 +302,7 @@ class TestUnconfirmedSurvivor(unittest.TestCase):
 
     def test_the_brief_fixes_one_before_review(self):
         self.assertIn("final review request; an unconfirmed survivor is fixed the same way (`ekit r3-local` exits 1 on "
-                      "either)", flat(read("brief-template.md")))
+                      "either)", role("Implementer"))
 
 
 class TestCiMonitor(unittest.TestCase):
@@ -302,11 +310,11 @@ class TestCiMonitor(unittest.TestCase):
     owner approves that monitor once, at plan time, for every PR the run opens."""
 
     def test_checklist_asks_the_owner_once_for_every_prs_ci_monitor(self):
-        s = section(read("SKILL.md"), "3. Acceptance checklist")
+        s = read("human-gates.md")
         self.assertRegex(s, r"(?m)^- CI monitor: [^\n]*Needs-you row[^\n]*every PR the run opens")
 
     def test_brief_turns_the_monitor_on_after_opening_its_pr_instead_of_watching(self):
-        t = flat(read("brief-template.md"))
+        t = role("Implementer")
         self.assertIn("turn on its CI monitor (Auto-fix)", t)
         self.assertNotIn("gh pr checks <n> --watch", t)
 
@@ -346,7 +354,7 @@ class TestVerifiedCommit(unittest.TestCase):
     """#81: the review relay checks that the mech result's head is the worktree's head and the pushed tip."""
 
     def relay(self):
-        return flat(section(read("SKILL.md"), "Review relay"))
+        return flat(read("review-relay.md"))
 
     def test_relay_runs_verified_commit_before_the_review(self):
         s = self.relay()
@@ -374,12 +382,12 @@ class TestR3OneUnitAtATime(unittest.TestCase):
     of 204 mutants). Units' local R3 runs go one after another."""
 
     def test_the_skill_runs_units_r3_one_after_another(self):
-        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        s = flat(read("review-relay.md"))
         self.assertIn("Local R3 runs go one unit at a time, never in parallel: tell the next unit to run R3 only "
                       "once the one before has reported", s)
 
     def test_the_brief_runs_r3_only_on_the_orchestrators_go(self):
-        t = flat(read("brief-template.md"))
+        t = role("Implementer")
         self.assertIn("One unit at a time on a machine: run it only when the orchestrator says so", t)
         self.assertIn("exit 3, waited past `--wait-limit` for another run, is R3 not run, never a pass", t)
 
@@ -389,21 +397,21 @@ class TestRestForms(unittest.TestCase):
     rerun` are refused in Claude Code cloud sessions, and `--paginate` can stop after the first page there."""
 
     def test_github_reads_go_through_rest_paged_by_page_number(self):
-        s = flat(section(read("SKILL.md"), "2. Ground"))
-        self.assertIn("GitHub: REST only (`gh api 'repos/{owner}/{repo}/…'`", s)
+        s = flat(read("github.md"))
+        self.assertIn("REST only (`gh api 'repos/{owner}/{repo}/…'`", s)
         # review of #169 round 1: check-runs and status answer an object; counting it (2 or 7 keys) stops after page 1
         self.assertIn("Page every list `per_page=100&page=<p>`, p = 1, 2, … until a page's list (a plain list, or the "
                       "`.check_runs` / `.statuses` array) holds fewer than 100", s)
         self.assertIn("`--paginate` can stop after page 1", s)
 
     def test_issue_is_read_with_its_comments_over_rest_paged(self):
-        s = flat(section(read("SKILL.md"), "2. Ground"))
+        s = flat(read("github.md"))
         self.assertIn("`gh api 'repos/{owner}/{repo}/issues/<N>'`", s)
         self.assertIn("`gh api 'repos/{owner}/{repo}/issues/<N>/comments?per_page=100&page=<p>'`", s)
         self.assertNotIn("`gh issue view <N> --comments`", s)
 
     def test_pr_checks_are_listed_over_rest_both_kinds_paged(self):
-        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        s = flat(read("ci-rounds.md"))
         self.assertIn("`gh api 'repos/{owner}/{repo}/pulls/<n>' --jq .head.sha`", s)
         self.assertIn("`gh api 'repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100&page=<p>'`", s)
         self.assertIn("`gh api 'repos/{owner}/{repo}/commits/<sha>/status?per_page=100&page=<p>'`", s)
@@ -411,13 +419,14 @@ class TestRestForms(unittest.TestCase):
         self.assertNotIn("`gh pr checks`", s)
 
     def test_failed_jobs_are_rerun_over_rest(self):
-        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        s = flat(read("ci-rounds.md"))
         self.assertIn("`gh api -X POST 'repos/{owner}/{repo}/actions/runs/<run_id>/rerun-failed-jobs'`", s)
-        self.assertNotIn("`gh run rerun --failed`", flat(read("SKILL.md")))
+        for name in files():
+            self.assertNotIn("`gh run rerun --failed`", flat(read(name)), name)
 
     def test_rerun_names_where_the_run_id_comes_from(self):
         # review of #169 round 1: `<run_id>` had no source
-        s = flat(section(read("SKILL.md"), "6. Verify acceptance"))
+        s = flat(read("ci-rounds.md"))
         self.assertIn("`<run_id>` from the failing check run's `details_url` (`…/actions/runs/<run_id>/job/…`)", s)
 
 
@@ -428,7 +437,7 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
     MUST_FIX = "an acceptance criterion not met, a wrong result or a crash on real input, a test that would fail in CI"
 
     def relay(self):
-        return flat(section(read("SKILL.md"), "Review relay"))
+        return flat(read("review-relay.md"))
 
     def test_relay_sends_back_only_must_fix_findings_and_the_rest_are_follow_ups(self):
         s = self.relay()
@@ -437,33 +446,202 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
                       "report, never a round", s)
 
     def test_review_brief_marks_each_finding_must_fix_or_follow_up(self):
-        report = flat(read("review-brief-template.md")).split("Report:", 1)[1]
+        report = role("Reviewer").split("Report:", 1)[1]
         self.assertIn("must-fix (" + self.MUST_FIX + ") or follow-up", report)
 
     def test_second_failure_asks_for_alternative_designs_before_another_round(self):
         s = self.relay()
-        self.assertIn("4. Design check: the same finding (key: step 4's Fix loop) or mech `id` failing a 2nd time gets no patch "
+        self.assertIn("4. Design check: the same finding (key: [fix-loop.md](fix-loop.md)) or mech `id` failing a 2nd time gets no patch "
                       "round. Ask for alternative designs before another round: the agent lists 2-3", s)
         self.assertIn("or the user names one when the choice is theirs", s)
-        self.assertIn("A 3rd failure still stops and escalates (step 4)", s)
+        self.assertIn("A 3rd failure still stops and escalates ([fix-loop.md](fix-loop.md))", s)
         self.assertLess(s.index("4. Design check"), s.index("A 3rd failure still stops"))
         # review of #170 round 1: item 3 sent every must-fix finding back as a round before item 4 applied
         item3 = s.split("3. Must-fix findings", 1)[1].split("4. Design check", 1)[0]
         self.assertIn("A 2nd failure of the same key or mech `id`: item 4 first.", item3)
 
     def test_fix_loop_sends_a_second_failure_to_the_design_check_before_the_three_strike_stop(self):
-        s = flat(section(read("SKILL.md"), "4. Divide and dispatch"))
+        s = flat(read("fix-loop.md"))
         check = "A 2nd failure of the same mech `id` or finding → the relay's design check (Review relay, 4) first."
         self.assertIn(check, s)
         self.assertLess(s.index(check), s.index("fails a 3rd time: stop and escalate"))
 
     def test_brief_answers_a_second_failure_with_designs_not_a_patch(self):
-        self.assertIn("Failing a 2nd time: no patch; your report gives 2-3 alternative designs",
-                      flat(read("brief-template.md")))
+        self.assertIn("Failing a 2nd time: no patch; your report gives 2-3 alternative designs", role("Implementer"))
 
     def test_inline_review_has_a_checkable_bound_and_the_rest_keep_a_reviewer_subagent(self):
         s = self.relay()
-        self.assertIn("Inline review, yours, with that brief's rules, only for a fix round whose diff from the last "
+        self.assertIn("Inline review, yours, with the worker contract's reviewer rules, only for a fix round whose diff from the last "
                       "reviewed head (`git diff --numstat <reviewed head>..<head>`) touches test files (the `--test-paths` "
                       "its `stack flags:` line names) and docs (`*.md`) alone, 30 changed lines or fewer (added + removed)", s)
         self.assertIn("a first review, or a round touching any other file, keeps reviewer subagents", s)
+
+
+BRANCHES = ("github.md", "review-relay.md", "fix-loop.md", "taste.md", "ci-rounds.md", "adapter-fix.md",
+            "human-gates.md", "coordinate.md", "close.md", "free-form.md")
+
+
+def router_words():
+    """the router's words, less its front matter: tokens with a letter or digit, so a table's pipes are no words"""
+    return [w for w in read("SKILL.md").split("---\n", 2)[2].split() if re.search(r"\w", w)]
+
+
+def files():
+    return sorted(n for n in os.listdir(SKILL_DIR) if n.endswith(".md") and n != "entry.md")
+
+
+class TestRouter(unittest.TestCase):
+    """#185: SKILL.md is a router of about 600 words; each branch lives in a file of its own, opened at its moment."""
+
+    def test_the_router_is_about_600_words(self):
+        """#185 asks for about 600 words, against 2,737 before: within an eighth of it. The floor is the rules every
+        run reaches (the protected-path row, the hand-back, the verify-command shape): behind a pointer, evals showed
+        no run opening them"""
+        self.assertLessEqual(abs(len(router_words()) - 600), 75, len(router_words()))
+
+    def test_the_router_names_the_moment_to_open_each_branch_file(self):
+        """each branch file is linked from the line of the step that reaches its moment, not from a list of files"""
+        lines = [line for line in read("SKILL.md").splitlines() if not line.startswith("#")]
+        for name in BRANCHES:
+            with self.subTest(name=name):
+                where = [line for line in lines if f"[{name}]({name})" in line]
+                self.assertTrue(where, name)
+                for line in where:
+                    self.assertGreater(len(line.replace(f"[{name}]({name})", "").split()), 2, line)
+
+    def test_each_numbered_step_of_the_router_but_the_running_one_ends_on_a_done_when(self):
+        """the writing-for-agents rule; step 5 hands each moment to a branch file, which carries its own end"""
+        steps = re.split(r"(?m)^## ", read("SKILL.md"))[1:]
+        for step in steps:
+            title = step.splitlines()[0]
+            if title.startswith("5."):
+                continue
+            with self.subTest(step=title):
+                self.assertRegex(step.strip().splitlines()[-1], r"^Done when: ")
+
+    def test_the_router_links_the_contract_and_the_implementer_brief(self):
+        s = read("SKILL.md")
+        for name in (CONTRACT, "brief-template.md"):
+            with self.subTest(name=name):
+                self.assertIn(f"[{name}]({name})", s)
+
+    def test_every_file_of_the_skill_is_the_router_a_branch_the_contract_or_a_brief(self):
+        self.assertEqual(files(), sorted(("SKILL.md", "worker-contract.md") + BRANCHES + BRIEFS))
+
+    def test_each_rule_is_in_exactly_one_file(self):
+        """every rule of the skill before #185 is in the router or in one branch file: a sentence of each, found once"""
+        for rule in RULES:
+            with self.subTest(rule=rule):
+                where = [n for n in files() if rule in flat(read(n))]
+                self.assertEqual(len(where), 1, where)
+
+
+# one sentence of each rule of the skill as it stood before #185, as each now reads
+RULES = (
+    "Earlier runs' choices do not carry over",
+    "Task names a branch you are not on → confirm branch and HEAD with the user",
+    "Handoff paths from another session",
+    "REST only (`gh api",
+    "Issues are the user's call, never a prerequisite",
+    "link the issue in every brief, commit and PR",
+    "Several units: shared files (config, shared types, docs index) → one owner unit",
+    "Per outcome a **seam**",
+    "Nothing to run → no command, verification debt",
+    "Tick items only on **evidence**",
+    "Units own disjoint files",
+    "Small change → one unit",
+    "One background agent per unit",
+    "covers '<unit command>' -- <full suite>",
+    "Subagents cannot spawn subagents.",
+    "3 rounds per finding source",
+    "No agent waives a `fail`",
+    "`adapter-fix` entry never goes to the engineer",
+    "repair rounds are no rounds of the unit",
+    "Never skip it for green agent tests",
+    "Must-fix = an acceptance criterion not met",
+    "4. Design check",
+    "Squashing, amending, filtering reviewed commits",
+    "Before a push",
+    "hand it to the mistake-to-check skill",
+    "Several requests at once",
+    "You own taste-it",
+    "`RUN check` exits 0",
+    "An agent owns its branch",
+    "A push cancels in-flight CI under `cancel-in-progress`",
+    "Your own parallel work: a separate worktree",
+    "No hook blocks a write into another session's worktree",
+    "`ekit orch-status <worktree>...`",
+    "no test weakened to pass",
+    "Red = failed check",
+    "`all pass <sha>` only means every check ran",
+    "check runs and commit statuses, both",
+    "Never leave a non-green check unexplained to the user",
+    "User-owned steps: owner approvals",
+    "A `!` command runs only typed as the first character",
+    "After the user acts, verify",
+    "Protected paths: each unit edit under a protected path",
+    "CI monitor: a harness forbidding CI polling",
+    "Merge only with the user's explicit approval",
+    "passes from before later units' edits no longer count",
+    "The Stop gate reads its first line, `## Finish: done` or `## Finish: blocked`",
+)
+
+
+class TestWorkerContract(unittest.TestCase):
+    """#185: every subagent reads one fixed worker contract first; the brief the orchestrator fills holds only the
+    unit's facts."""
+
+    def test_the_contract_says_the_briefs_bar_is_the_whole_bar(self):
+        t = flat(read("worker-contract.md"))
+        self.assertIn("The bar in your brief is the whole bar: no check, gate or review round above it.", t)
+        self.assertIn("one line in your report, never in your diff", t)
+
+    def test_every_brief_points_its_agent_at_the_contract_first(self):
+        for name in BRIEFS:
+            with self.subTest(name=name):
+                block = read(name).split("```", 2)[1]
+                first = block.strip().splitlines()[0]
+                self.assertIn("Worker contract: read <the absolute path of this skill's worker-contract.md> first, "
+                              "whole", first)
+                self.assertRegex(first, r"Role: (implementer|reviewer|taster)\.")
+
+    def test_a_filled_brief_holds_only_the_units_facts(self):
+        """each line of a brief is one field the orchestrator fills; the standing rules are the contract's"""
+        for name in BRIEFS:
+            block = read(name).split("```", 2)[1].strip().splitlines()
+            for line in block:
+                with self.subTest(name=name, line=line[:40]):
+                    self.assertRegex(line, r"^[`A-Z][\w `-]*: ")
+                    self.assertIn("<", line)
+
+    def test_the_router_sends_every_subagent_to_the_contract(self):
+        s = flat(section(read("SKILL.md"), "4. Divide and dispatch"))
+        self.assertIn("every subagent (implementer, reviewer, taster) reads [worker-contract.md](worker-contract.md) "
+                      "first", s)
+
+
+class TestTicks(unittest.TestCase):
+    """#185: the #179 baseline of orchestrate-mech-tick: 2 of 4 runs blamed R3 for "No flaky test added", 2 of 4 ran
+    no test before ticking."""
+
+    def verify(self):
+        return flat(section(read("SKILL.md"), "6. Verify acceptance"))
+
+    def test_the_skill_names_which_check_backs_which_kind_of_item(self):
+        s = self.verify()
+        self.assertIn("R1 a new test that fails on the base; R2 a weakened test (a changed expected value, a removed or "
+                      "skipped test); R3 the diff's mutants; R4 a flaky test", s)
+        self.assertIn("A skipped or partial check backs nothing: the item stays open as verification debt, whatever "
+                      "another check says", s)
+
+    def test_the_orchestrator_runs_the_units_tests_itself_before_any_tick(self):
+        s = self.verify()
+        self.assertIn("Before you tick any item on evidence, run the unit's tests yourself", s)
+        self.assertIn("no verify command declared: the tests the report names", s)
+
+    def test_the_hand_back_names_the_mech_line_the_message_itself_carries(self):
+        """a run of orchestrate-mech-tick put `mech: <id>` in its heading, outside the message to the agent; a label
+        before the line (`Fix commit body line: mech: <id>`) went into the commit line in an orchestrate-ci-round run"""
+        s = self.verify()
+        self.assertIn("quotes each failing or open entry whole (id, file, line, problem, hint, forbidden) and, inside "
+                      "it, the sentence \"Your fix commit carries body line `mech: <id>`.\"", s)

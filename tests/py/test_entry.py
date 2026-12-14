@@ -574,7 +574,9 @@ class OrchestrateAgentOnTheEntry(unittest.TestCase):
     """#184: orchestrate-agent and its three brief templates reach the kit through the entry command; one call runs
     the mech checks and the verified-commit check for the head a review request names."""
 
-    FILES = ("SKILL.md", "brief-template.md", "review-brief-template.md", "taster-brief-template.md")
+    # #185: the router, its branch files, the worker contract and the briefs; entry.md is the fallback's copy
+    FILES = tuple(sorted(n for n in os.listdir(os.path.join(_kit.ROOT, "skills", "orchestrate-agent"))
+                         if n.endswith(".md") and n != "entry.md"))
 
     def text(self, name):
         with open(os.path.join(_kit.ROOT, "skills", "orchestrate-agent", name), encoding="utf-8") as f:
@@ -589,14 +591,14 @@ class OrchestrateAgentOnTheEntry(unittest.TestCase):
                     self.assertNotIn(gone, self.text(name))
 
     def test_one_call_runs_the_mech_checks_for_the_named_head_and_lists_no_exit_code(self):
-        text = self.text("SKILL.md")
         self.assertIn("orchestrate-agent", ekit.on_entry(_kit.ROOT))
-        self.assertIn("`[ekit] Entry command:`", text)
+        self.assertIn("`[ekit] Entry command:`", self.text("SKILL.md"))
         self.assertIn("`ekit mech-head --repo <worktree> --base <base> --head <head>`; `<head>` is the head SHA the "
-                      "agent's review request names", text)
-        for gone in ("exit 0: result head", "1: another commit, both named", "2: no answer", "Non-zero stops the push"):
-            with self.subTest(gone=gone):
-                self.assertNotIn(gone, text)
+                      "agent's review request names", self.text("review-relay.md"))  # #185: the relay's own file
+        for name in self.FILES:
+            for gone in ("exit 0: result head", "1: another commit, both named", "2: no answer", "Non-zero stops the push"):
+                with self.subTest(name=name, gone=gone):
+                    self.assertNotIn(gone, self.text(name))
         for tool in ("mech-head", "task-verify", "r3-local", "orch-status", "mech-summary", "scenarios"):
             self.assertIn(tool, ekit.tools())
 
@@ -607,7 +609,7 @@ class OrchestrateAgentOnTheEntry(unittest.TestCase):
                 self.assertIn("Kit: `ekit` below is <the entry command, whole: from your `[ekit] Entry command:` "
                               "session line, else as the skill's entry.md names it>.", self.text(name))
         self.assertIn("`ekit mech-head --repo <that path> --base <the HEAD sha of the Worktree line> --head HEAD`",
-                      self.text("taster-brief-template.md"))
+                      self.text("worker-contract.md"))  # #185: the taster's rules are the worker contract's
 
     def test_the_declare_graders_count_the_entry_form_and_the_script_form(self):
         """orchestrate-verify-declare graded `task-verify.py declare`: the skill now writes `ekit task-verify ...`"""
