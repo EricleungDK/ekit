@@ -224,7 +224,8 @@ class TestRoundsPerSource(unittest.TestCase):
     def test_skill_asks_the_script_per_source_before_each_round(self):
         s = self.fix_loop()
         self.assertIn("A unit's fix rounds come from three sources: review, taste and CI. Before each round, run "
-                      "`ekit rounds --repo <worktree> --base <base> --source <review|taste|ci>` with `--mech <id>` or "
+                      "`ekit rounds --repo <worktree> --base <base> --head <the unit's head> --source "
+                      "<review|taste|ci>` with `--mech <id>` or "
                       "`--finding <key>` for each key failing now, and do what it prints", s)
         self.assertNotIn("Count rounds per unit", s)
         for name in files():
@@ -453,8 +454,9 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
 
     def test_the_relay_asks_the_script_before_each_round(self):
         s = self.relay()
-        self.assertIn("4. Rounds: before each round, `ekit rounds` with the round's source and keys decides it: do "
-                      "what it prints ([fix-loop.md](fix-loop.md)).", s)
+        self.assertIn("4. Rounds: before each round, `ekit rounds` with `--head <head>` (the head SHA the review "
+                      "request names), the round's source and keys decides it: do what it prints "
+                      "([fix-loop.md](fix-loop.md)).", s)
         # review of #170 round 1: item 3 sent every must-fix finding back as a round before item 4 applied
         item3 = s.split("3. Must-fix findings", 1)[1].split("4. Rounds", 1)[0]
         self.assertIn("Item 4 first.", item3)

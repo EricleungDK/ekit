@@ -71,6 +71,21 @@ class NoSkillRestatesTheRule(unittest.TestCase):
         triage = flat(os.path.join(SKILLS, "failure-triage", "mech.md"))
         self.assertIn("Commit each fix with the body line `mech: <id>`, and `round: <source>`", triage)
 
+    def test_the_round_that_builds_a_picked_design_asks_no_second_time(self):
+        """after `redesign` no fix commit has landed, so a second call would print `redesign` again: a loop"""
+        for skill, name in (("orchestrate-agent", "fix-loop.md"), ("orchestrate-agent", "worker-contract.md"),
+                            ("failure-triage", "mech.md")):
+            with self.subTest(skill=skill, file=name):
+                self.assertIn("picked design runs no new call" if skill != "failure-triage" else
+                              "the fix that builds the picked one runs no new call",
+                              flat(os.path.join(SKILLS, skill, name)))
+
+    def test_the_orchestrator_names_the_head_it_judges(self):
+        """its checkout need not have the unit's branch checked out"""
+        for name, head in (("fix-loop.md", "--head <the unit's head>"), ("review-relay.md", "`--head <head>`")):
+            with self.subTest(file=name):
+                self.assertIn(head, flat(os.path.join(SKILLS, "orchestrate-agent", name)))
+
     def test_other_budgets_are_not_the_rule(self):
         """ci-doctor's repair budget reads as before: the patterns above leave it alone"""
         repair = flat(os.path.join(SKILLS, "ci-doctor", "repair.md"))

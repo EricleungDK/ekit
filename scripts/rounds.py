@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """rounds: may the next fix round run? One word from the branch's fix commits (#186).
 
-usage: python3 -I scripts/rounds.py --repo <checkout> --base <base> [--source review|taste|ci] [--mech <id>]...
-                                    [--finding <key>]...
+usage: python3 -I scripts/rounds.py --repo <checkout> --base <base> [--head <head>] [--source review|taste|ci]
+                                    [--mech <id>]... [--finding <key>]...
 
 The record: each fix round is one commit whose body carries `round: <source>` and one line per key it fixes,
 `mech: <id>` for a mech entry, `finding: <key>` for a review finding (file plus a short title) or a taste failure (its
 scenario id). A commit with a `mech: <id>` line and no `round:` line (failure-triage outside an orchestrated run) still
-counts for its id. A line matches only whole: `mech: R2-1` is no line of `mech: R2-10`.
+counts for its id. The body is the message less its first line, so a key line right under the subject counts. A line
+matches only whole, spaces around it aside: `mech: R2-1` is no line of `mech: R2-10`.
 
-Asked before the round that would fix the keys failing now, it reads the commit bodies in <base>..HEAD. Per key, the
-earlier commits naming it: 2 or more → stop (this is its 3rd failure); 1 → redesign (its 2nd); none → continue.
-Per source, the commits carrying `round: <source>`: 3 or more → stop (this would be its 4th round). stop beats
-redesign, redesign beats continue.
+Asked before the round that would fix the keys failing now, it reads the commit bodies in <base>..<head> (<head>:
+HEAD unless given). Per key, the earlier commits naming it: 2 or more → stop (this is its 3rd failure); 1 → redesign
+(its 2nd); none → continue. Per source, the commits carrying `round: <source>`: 3 or more → stop (this would be its
+4th round). stop beats redesign, redesign beats continue.
 
 stdout: the one word. stderr: one evidence line per key (mech ids, then findings), then one for the source: the count
 and the short SHAs, oldest first, e.g. `mech: R2-41d0b3f2: 2 fix commits (a1b2c3d, e4f5a6b): stop, failure 3`.
-exit: 0 with a verdict; 2 on a usage error, a repo that is not a git repo, or a base that names no commit.
+exit: 0 with a verdict; 2, nothing on stdout, on a usage error (an empty key, one with a line break), a repo that is
+not a git repo, a base or head that names no commit, or a range that holds no branch commit: a base that is the head
+or no ancestor of it (most often the wrong branch checked out: pass --head).
 """
 import argparse
 import subprocess
@@ -32,15 +35,30 @@ def git(repo, *args):
     return p.returncode, p.stdout
 
 
-def bodies(repo, base):
-    """[(short SHA, set of the body's lines)] of the commits in base..HEAD, oldest first"""
-    _, out = git(repo, "log", "--reverse", "-z", "--format=%h%n%b", f"{base}..HEAD")
+def bodies(repo, base, head):
+    """[(short SHA, set of its body lines, stripped)] of the commits in base..head, oldest first; None when git fails.
+    The body is the message less its first line: `-m "fix<newline>mech: <id>"` has no blank line under the subject."""
+    rc, out = git(repo, "log", "--reverse", "-z", "--format=%h%n%B", f"{base}..{head}")
+    if rc:
+        return None
     commits = []
     for record in out.split("\0"):
         if record.strip():
-            sha, _, body = record.partition("\n")
-            commits.append((sha, {line.strip() for line in body.splitlines()}))
+            sha, _, message = record.partition("\n")
+            body = message.split("\n", 1)[1:]
+            commits.append((sha, {line.strip() for line in "".join(body).splitlines()}))
     return commits
+
+
+def commit_of(repo, ref):
+    """the full SHA ref names, None when it names no commit"""
+    rc, out = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return None if rc else out.strip()
+
+
+def refuse(text):
+    print(f"rounds: {text}", file=sys.stderr)
+    return 2
 
 
 def key_line(line, found):
@@ -64,21 +82,36 @@ def main(argv):
     p = argparse.ArgumentParser(prog="rounds.py", description="may the next fix round run? (#186)")
     p.add_argument("--repo", required=True)
     p.add_argument("--base", required=True)
+    p.add_argument("--head", default="HEAD")
     p.add_argument("--source", choices=SOURCES)
     p.add_argument("--mech", action="append", default=[], metavar="ID")
     p.add_argument("--finding", action="append", default=[], metavar="KEY")
     a = p.parse_args(argv)
-    if not (a.source or a.mech or a.finding):
+    keys = [("mech", k.strip()) for k in a.mech] + [("finding", k.strip()) for k in a.finding]
+    if not (a.source or keys):
         p.error("name the round's --source or a key it fixes (--mech, --finding)")
+    for kind, key in keys:
+        if not key:
+            p.error(f"--{kind}: an empty key names nothing")
+        if "\n" in key or "\r" in key:
+            p.error(f"--{kind} {key!r}: a key is one line, with no line break")
     if git(a.repo, "rev-parse", "--git-dir")[0]:
-        print(f"rounds: {a.repo} is not a git repo", file=sys.stderr)
-        return 2
-    if git(a.repo, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")[0]:
-        print(f"rounds: --base {a.base} names no commit in {a.repo}", file=sys.stderr)
-        return 2
-    commits = bodies(a.repo, a.base)
+        return refuse(f"{a.repo} is not a git repo")
+    base, head = commit_of(a.repo, a.base), commit_of(a.repo, a.head)
+    if not base:
+        return refuse(f"--base {a.base} names no commit in {a.repo}")
+    if not head:
+        return refuse(f"--head {a.head} names no commit in {a.repo} (an unborn branch checked out?): pass --head "
+                      f"<the branch or SHA judged>")
+    if base == head or git(a.repo, "merge-base", "--is-ancestor", base, head)[0]:
+        return refuse(f"{a.base}..{a.head} holds no commit of the branch judged (the base is the head or no ancestor "
+                      f"of it): most often the wrong branch is checked out; pass --head <the branch or SHA judged>")
+    commits = bodies(a.repo, base, head)
+    if commits is None:
+        return refuse(f"git log {a.base}..{a.head} failed in {a.repo}: pass --head <the branch or SHA judged>")
     checks = []
-    for line in [f"mech: {k}" for k in a.mech] + [f"finding: {k}" for k in a.finding]:
+    for kind, key in keys:
+        line = f"{kind}: {key}"
         checks.append(key_line(line, [sha for sha, lines in commits if line in lines]))
     if a.source:
         line = f"round: {a.source}"

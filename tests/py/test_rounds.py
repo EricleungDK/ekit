@@ -8,6 +8,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import _kit
 
@@ -16,7 +17,7 @@ ekit = _kit.load("ekit")
 
 
 class Repo:
-    """a repo with one commit on main and a branch `unit` cut from it; base is main's commit"""
+    """a repo with one commit on main and a branch `unit` cut from it with one work commit; base is main's commit"""
 
     def __init__(self, test):
         tmp = tempfile.TemporaryDirectory()
@@ -26,6 +27,7 @@ class Repo:
         self.git("init", "-q", "-b", "main")
         self.base = self.commit("base")
         self.git("checkout", "-q", "-b", "unit")
+        self.commit("work")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.path, "-c", "user.email=t@t", "-c", "user.name=t",
@@ -36,6 +38,11 @@ class Repo:
         """an empty commit with this subject and these body lines; its short SHA"""
         msg = ["-m", subject] + (["-m", "\n".join(body)] if body else [])
         self.git("commit", "-q", "--allow-empty", *msg)
+        return self.git("rev-parse", "--short", "HEAD")
+
+    def commit_message(self, message):
+        """an empty commit with this message as given (one -m: no blank line after the subject); its short SHA"""
+        self.git("commit", "-q", "--allow-empty", "-m", message)
         return self.git("rev-parse", "--short", "HEAD")
 
     def rounds(self, *args):
@@ -82,6 +89,10 @@ class Verdict(unittest.TestCase):
              ["--mech", "R2-41d0b3f2"], "continue"),
             ("a finding line is not a mech line", [["finding: R2-41d0b3f2"]] * 2, ["--mech", "R2-41d0b3f2"],
              "continue"),
+            ("an indented body line counts", [["  round: review", "\tmech: R2-41d0b3f2"]] * 2,
+             ["--mech", "R2-41d0b3f2"], "stop"),
+            ("an asked key is stripped before matching", [["mech: R2-41d0b3f2"]],
+             ["--mech", " R2-41d0b3f2 "], "redesign"),
             ("one commit naming a key twice is one failure", [["mech: R2-41d0b3f2", "mech: R2-41d0b3f2"]],
              ["--mech", "R2-41d0b3f2"], "redesign"),
         )
@@ -100,12 +111,31 @@ class Verdict(unittest.TestCase):
         r = repo.rounds("--mech", "R2-41d0b3f2")
         self.assertEqual((r.returncode, r.stdout), (0, "continue\n"), r.stderr)
 
+    def test_a_message_with_no_blank_line_after_the_subject_still_counts(self):
+        """`git commit -m "fix<newline>mech: <id>"`: git's %s holds the whole first paragraph, %b nothing"""
+        repo = Repo(self)
+        repo.commit_message("fix: wait for ack\nmech: R4-7a8b9c0d")
+        repo.commit_message("fix: reset server\nround: ci\nmech: R4-7a8b9c0d")
+        r = repo.rounds("--source", "ci", "--mech", "R4-7a8b9c0d")
+        self.assertEqual((r.returncode, r.stdout), (0, "stop\n"), r.stderr)
+        self.assertIn("round: ci: 1 round (", r.stderr)
+
+    def test_head_names_the_branch_judged_whatever_is_checked_out(self):
+        """an orchestrator's checkout has main checked out; the unit's branch is named with --head"""
+        repo = Repo(self)
+        repo.commit("fix 1", "round: review", "mech: R2-41d0b3f2")
+        repo.commit("fix 2", "round: review", "mech: R2-41d0b3f2")
+        repo.git("checkout", "-q", "main")
+        r = repo.rounds("--head", "unit", "--source", "review", "--mech", "R2-41d0b3f2")
+        self.assertEqual((r.returncode, r.stdout), (0, "stop\n"), r.stderr)
+
     def test_commits_before_the_base_are_not_counted(self):
         repo = Repo(self)
         repo.commit("old fix", "round: review", "mech: R2-41d0b3f2")
         repo.commit("old fix", "round: review", "mech: R2-41d0b3f2")
         repo.commit("old fix", "round: review", "finding: x")
         repo.base = repo.git("rev-parse", "HEAD")
+        repo.commit("work after the base")
         r = repo.rounds("--source", "review", "--mech", "R2-41d0b3f2")
         self.assertEqual((r.returncode, r.stdout), (0, "continue\n"), r.stderr)
 
@@ -139,6 +169,15 @@ class Evidence(unittest.TestCase):
         ])
 
 
+    def test_a_source_with_no_round_or_one_round(self):
+        repo = Repo(self)
+        r = repo.rounds("--source", "ci")
+        self.assertEqual((r.stdout, r.stderr), ("continue\n", "round: ci: 0 rounds: continue, round 1\n"))
+        sha = repo.commit("fix", "round: ci", "mech: R3-7c2e91aa")
+        r = repo.rounds("--source", "ci")
+        self.assertEqual((r.stdout, r.stderr), ("continue\n", f"round: ci: 1 round ({sha}): continue, round 2\n"))
+
+
 class Refusals(unittest.TestCase):
     """exit 2 with the reason on stderr and nothing on stdout; through the entry, an `[ekit] Next:` line follows"""
 
@@ -153,6 +192,16 @@ class Refusals(unittest.TestCase):
             ("not a git repo", ["--repo", outside.name, "--base", "HEAD", "--mech", "R2-1"], "not a git repo"),
             ("a base that names no commit", ["--repo", repo.path, "--base", "no-such-ref", "--mech", "R2-1"],
              "names no commit"),
+            ("a base that is a tree", ["--repo", repo.path, "--base", repo.git("rev-parse", "HEAD^{tree}"), "--mech",
+                                       "R2-1"], "names no commit"),
+            ("a head that names no commit", ["--repo", repo.path, "--base", repo.base, "--head", "no-such-ref",
+                                             "--mech", "R2-1"], "names no commit"),
+            ("an empty mech id", ["--repo", repo.path, "--base", repo.base, "--mech", ""], "empty"),
+            ("a blank finding key", ["--repo", repo.path, "--base", repo.base, "--finding", "  "], "empty"),
+            ("a key with a line break", ["--repo", repo.path, "--base", repo.base, "--finding", "a.py: x\nmech: y"],
+             "line break"),
+            ("a key with a carriage return", ["--repo", repo.path, "--base", repo.base, "--mech", "R2-1\rR2-2"],
+             "line break"),
         )
         for name, argv, said in cases:
             with self.subTest(name=name):
@@ -162,6 +211,54 @@ class Refusals(unittest.TestCase):
                 r = _kit.run_cli(["rounds", *argv], main=ekit.main)
                 self.assertEqual((r.returncode, r.stdout), (2, ""))
                 self.assertIn("[ekit] Next:", r.stderr.splitlines()[-1])
+
+    def test_a_range_that_holds_no_branch_commit_is_refused(self):
+        """an empty or reversed range, or a head the base is no ancestor of, judges no branch: likely the wrong head"""
+
+        def tip_as_base(repo):
+            return ["--base", repo.git("rev-parse", "HEAD")]
+
+        def swapped(repo):
+            return ["--base", repo.git("rev-parse", "HEAD"), "--head", repo.base]
+
+        def main_checked_out(repo):
+            repo.git("checkout", "-q", "main")
+            return ["--base", repo.base]
+
+        def orphan(repo):
+            repo.git("checkout", "-q", "--orphan", "lone")
+            repo.commit("lone")
+            return ["--base", repo.base]
+
+        def unborn(repo):
+            repo.git("checkout", "-q", "--orphan", "lone")
+            return ["--base", repo.base]
+
+        for setup in (tip_as_base, swapped, main_checked_out, orphan, unborn):
+            with self.subTest(case=setup.__name__):
+                repo = Repo(self)
+                argv = ["--repo", repo.path, *setup(repo), "--mech", "R2-1"]
+                r = _kit.run_cli(argv, main=rounds.main)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertIn("--head", r.stderr)
+                r = _kit.run_cli(["rounds", *argv], main=ekit.main)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("[ekit] Next:", r.stderr.splitlines()[-1])
+
+    def test_a_failing_git_log_is_refused_not_read_as_no_commits(self):
+        """the range checks pass first, so git log fails only on a broken repo: faked at the git boundary (exit 128,
+        no output, as git exits on a missing object)"""
+        repo = Repo(self)
+        real = rounds.git
+
+        def git(path, *args):
+            return (128, "") if args[0] == "log" else real(path, *args)
+
+        with mock.patch.object(rounds, "git", git):
+            r = repo.rounds("--mech", "R2-1")
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("git log", r.stderr)
+        self.assertIn("--head", r.stderr)
 
     def test_the_entry_runs_it_as_a_tool(self):
         repo = Repo(self)
