@@ -514,7 +514,8 @@ class TriageLabel(unittest.TestCase):
 
 class RoundsHold(unittest.TestCase):
     def test_orchestrate_starts_the_repair_and_never_hands_the_entry_over(self):
-        s = flat(read("orchestrate-agent", "adapter-fix.md"))  # #185: the adapter-fix detour is a file of its own
+        # #185: the detour is adapter-fix.md; the relay holds a blocked entry
+        s = flat(read("orchestrate-agent", "adapter-fix.md") + read("orchestrate-agent", "review-relay.md"))
         self.assertIn("`adapter-fix` entry never goes to the engineer", s)
         self.assertIn("ci-doctor's repair mode", s)
         self.assertIn("repair rounds are no rounds of the unit", s)

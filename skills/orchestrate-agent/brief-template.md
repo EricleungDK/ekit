@@ -11,7 +11,6 @@ Unit: <name>; you own: <paths>; do not edit: <other units' files>; depends on: <
 Read first: <AGENTS.md, repo docs index, the specific docs/reports for this area>.
 Owner rules: <commit style, docs to update>. Testing standard: <link from the repo's testing doc>.
 Seams: <the public interfaces this unit's tests go through, as the user saw them: function, CLI, endpoint>.
-Skills: <the TDD and bug-diagnosis skills this install lists, or none>.
 Work: <outcome to build (behaviour, interface, acceptance) / the exact failure: assertion, CI run and job id, command that shows it / or the failing mech-review entries verbatim: id, file, line, problem, hint, forbidden>.
 Scenarios: <ids this unit must keep green, or none; failing scenario id + transcript as repro on fix rounds>.
 Known context: <recent commits that may be involved, suspects, what was ruled out>.

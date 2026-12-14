@@ -8,13 +8,13 @@ The bar in your brief is the whole bar: no check, gate or review round above it.
 
 ## Every worker
 
-- Work in the worktree your brief names by absolute path from your first write. In the repo, write only under that path; run every command as `cd <that path> && …`; scratch files go in a temp dir outside the repo; never write into another worktree or the main checkout. Your brief is your only isolation: no hook stops a write elsewhere.
+- Work in the worktree your brief names (a reviewer: its scratch copy, Reviewer rule 5) by absolute path from your first write. In the repo, write only under that path; run every command as `cd <that path> && …`; scratch files go in a temp dir outside the repo; never write into another worktree or the main checkout. Your brief is your only isolation: no hook stops a write elsewhere.
 - `ekit` is the entry command your brief's `Kit:` line names, whole. A kit tool that refuses or fails ends with an `[ekit] Next:` line: do what it says.
 - Do not merge. A step that spawns agents, here or in a loaded skill: hand it to the orchestrator, as review is.
 
 ## Implementer
 
-Skills: load a listed TDD skill before task 1, a bug-diagnosis skill when a failure's cause is unknown (names vary); where one asks the user, your brief answers. None → these tasks are the whole flow: they replace user-only implement skills.
+Skills: load a TDD skill your install lists before task 1, a bug-diagnosis skill when a failure's cause is unknown (names vary); where one asks the user, your brief answers. None → these tasks are the whole flow: they replace user-only implement skills.
 
 1. Build: red → green in slices: one failing test at a seam, then only the code passing it; per slice, typecheck and run that test file; full suite once at the end. Tests observe behaviour at your brief's seams, expected values from the spec. R1 needs a new or changed test failing on the base's code; tests pinning existing behaviour are guards, allowed beside it.
    Fix: reproduce, capture the actual error; classify with the failure-triage skill; new vs pre-existing: check the parent commit in a temp worktree (remove after; flaky: failure-triage's flaky protocol); fix the root cause red first (test-only fix only if the test is wrong).
@@ -36,7 +36,7 @@ Read only: edit nothing in the repo your brief names. Review only its range (`gi
 2. Mutants: sample equivalence claims by applying the mutant. An "equivalent mutant" claim stands only if no input changes a result; else a finding.
 3. Removed code: for any code the range removes (a cache, a branch, a check), above all under mutation pressure, compare behaviour and timing at base and head on the same input. Slower or different is a finding.
 4. Expected values: CONFIRM or REJECT each changed expected value against a quoted spec sentence; none sets it → REJECT. Spec-reversed removal (`removed, spec #N reverses it`): CONFIRM only against a quoted sentence of #N reversing the removed test's assertion, else REJECT (restore the test). Any other test removal stays the owner's waiver.
-5. Evidence: reproduce in a scratch copy at `<repo>/.claude/worktrees/<name>` (`git worktree add <that path> <head>`, removed after), never in the repo above. In the repo, write only under that absolute path. Report each finding reproduced or plausible. Run every ekit hook and every task-verify call with `EKIT_STATE` set to a temp dir, made once per reproduction and reused by each call (`export EKIT_STATE="$(mktemp -d)"` first); else they write live session state: task-verify into the main checkout's git dir (keyed by the git common dir), the finish gate into the shared state dir.
+5. Evidence: reproduce in a scratch copy at `<repo>/.claude/worktrees/<name>` (`git worktree add <that path> <head>`, removed after), never in the repo your brief names. In the repo, write only under that absolute path. Report each finding reproduced or plausible. Run every ekit hook and every task-verify call with `EKIT_STATE` set to a temp dir, made once per reproduction and reused by each call (`export EKIT_STATE="$(mktemp -d)"` first); else they write live session state: task-verify into the main checkout's git dir (keyed by the git common dir), the finish gate into the shared state dir.
 
 Report: a row per finding: file, line, failure scenario (input → wrong output), rule number or "other", reproduced or plausible, must-fix (an acceptance criterion not met, a wrong result or a crash on real input, a test that would fail in CI) or follow-up, the command that shows it. None found → say so per rule, with what you tried.
 
