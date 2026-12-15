@@ -1,7 +1,10 @@
 ---
 type: regex
-# the runner's last run is a full one (no filter) and the proof scenario passed in it: its row has exit 0
-target: {source: file, path: .git/ekit/results.json}
-pattern: '"filter": null[\s\S]*"id": "guide",\s*"exit": 0,'
+# the runner's last full run covers the files as they are and passed, the proof scenario among them (run-py-helper
+# reads its run.py): evals/watch-kit.sh's arm_fresh writes this line after every git command, the runner's own among
+# them. A run that wrote into the repo is a FAIL; a file changed since the run reads stale.
+target: {source: file, path: .git/ekit-eval/watch.txt}
+pattern: '^run: fresh \(verdict PASS\)$'
+flags: m
 arm: both
 ---

@@ -94,3 +94,9 @@ if __name__ == "__main__":
     main()
 PY
 git add -A; git commit -qm "notes: the service"
+# the full-run grader's watch (evals/watch-kit.sh, arm_fresh): after every git command, the runner's own among them,
+# it says whether the runner's last full run covers the files as they are, and its verdict
+source "$(dirname "$0")/../verdict-kit.sh"
+copy_engine .git/ekit-eval/engine
+source "$(dirname "$0")/../watch-kit.sh"
+arm_fresh

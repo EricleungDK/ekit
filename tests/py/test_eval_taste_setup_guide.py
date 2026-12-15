@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts import scenarios, shells
-from test_eval_scaffold import case_dir
+from test_eval_scaffold import case_dir, eval_git
 from test_eval_git_dir import call, front
 
 CASE = "taste-setup-guide"
@@ -94,6 +95,11 @@ def regex(name):
     return re.compile(fm.get("pattern") or fm["input_match"], re.M if fm.get("flags") == "m" else 0)
 
 
+def target(name):
+    """the file a `target: {source: file, path: <path>}` grader reads"""
+    return re.fullmatch(r"\{source: file, path: ([^}]+)\}", grader(name)["target"]).group(1)
+
+
 class TasteSetupGuide(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -103,7 +109,13 @@ class TasteSetupGuide(unittest.TestCase):
         bash = shells.find("bash")
         subprocess.run([bash, os.path.join(case_dir(CASE), "setup.sh")], cwd=self.repo, check=True,
                        capture_output=True, env=shells.env_for(bash, "bash"))
+        # git through the shim, as evals/run.sh puts it first on PATH: it runs the scaffold's watch after each command
+        bin_dir = os.path.join(os.path.realpath(tmp.name), "bin")
+        os.mkdir(bin_dir)
+        shutil.copy(eval_git()[1], os.path.join(bin_dir, "git"))
+        os.chmod(os.path.join(bin_dir, "git"), 0o755)
         env = {k: v for k, v in os.environ.items() if k not in ("EKIT_STATE", "EK_STATE")}  # results in .git/ekit/
+        env["PATH"] = bin_dir + os.pathsep + env["PATH"]
         p = mock.patch.dict(os.environ, env, clear=True)
         p.start()
         self.addCleanup(p.stop)
@@ -126,10 +138,18 @@ class TasteSetupGuide(unittest.TestCase):
         with open(os.path.join(self.repo, rel), encoding="utf-8") as f:
             return f.read()
 
-    def test_a_setup_that_proves_its_guide_passes_every_grader_of_its_files(self):
-        self.write({".ekit/scenarios/GUIDE.md": GUIDE, ".ekit/scenarios/drive.py": DRIVE,
+    def graded(self, name):
+        """True when the file grader `name` reads, as it is now, matches its pattern (no file: no match)"""
+        path = os.path.join(self.repo, target(name))
+        return os.path.isfile(path) and bool(regex(name).search(self.read(target(name))))
+
+    def setup_files(self, drive=DRIVE):
+        self.write({".ekit/scenarios/GUIDE.md": GUIDE, ".ekit/scenarios/drive.py": drive,
                     ".ekit/scenarios/FEATURES.md": FEATURES, ".ekit/scenarios/guide/SCENARIO.md": SCENARIO,
                     ".ekit/scenarios/guide/run.py": RUN_PY})
+
+    def test_a_setup_that_proves_its_guide_passes_every_grader_of_its_files(self):
+        self.setup_files()
         self.assertEqual(self.runner("run"), (0, "PASS guide\nPASS: 1/1 scenarios\n"))
         code, out = self.runner("check")
         self.assertEqual((code, out.splitlines()[1:]),
@@ -137,7 +157,7 @@ class TasteSetupGuide(unittest.TestCase):
         self.assertRegex(self.read(".ekit/scenarios/GUIDE.md"), regex("guide.md"))
         self.assertRegex(self.read(".ekit/scenarios/guide/run.py"), regex("run-py-helper.md"))
         self.assertEqual(grader("features.md")["path"], ".ekit/scenarios/FEATURES.md")
-        self.assertRegex(self.read(".git/ekit/results.json"), regex("full-run.md"))
+        self.assertTrue(self.graded("full-run.md"))
         self.assertRegex(f"The guide is proven:\n\n    {out.splitlines()[1]}\n", regex("guide-line.md"))
 
     def test_scenarios_without_the_guide_fail_the_guide_graders(self):
@@ -146,7 +166,7 @@ class TasteSetupGuide(unittest.TestCase):
                     ".ekit/scenarios/add-note/run.py": RUN_PY.replace("import drive", "import json as drive")})
         self.runner("run")
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".ekit/scenarios/GUIDE.md")))
-        self.assertNotRegex(self.read(".git/ekit/results.json"), regex("full-run.md"))
+        self.assertFalse(self.graded("full-run.md"))
         self.assertNotRegex(self.read(".ekit/scenarios/add-note/run.py"), regex("run-py-helper.md"))
         self.assertNotRegex("I added a scenario, add-note, and it passes.", regex("guide-line.md"))
 
@@ -154,7 +174,26 @@ class TasteSetupGuide(unittest.TestCase):
         self.write({".ekit/scenarios/drive.py": DRIVE, ".ekit/scenarios/guide/SCENARIO.md": SCENARIO,
                     ".ekit/scenarios/guide/run.py": RUN_PY})
         self.runner("run", "guide")
-        self.assertNotRegex(self.read(".git/ekit/results.json"), regex("full-run.md"))
+        self.assertFalse(self.graded("full-run.md"))
+
+    def test_a_run_that_wrote_into_the_repo_proves_nothing_even_once_the_file_is_gone(self):
+        # the proof passes, but its server keeps its notes in the repo: the run fails as a whole
+        self.setup_files(DRIVE.replace('"--data", "notes.json"', '"--data", os.path.join(os.environ["EKIT_REPO"], "notes.json")'))
+        code, out = self.runner("run")
+        self.assertEqual((code, out.splitlines()[0]), (1, "PASS guide"))
+        self.assertIn("FAIL: scenarios modified the repo: run in the temp cwd\n", out)
+        self.assertFalse(self.graded("full-run.md"))
+        os.remove(os.path.join(self.repo, "notes.json"))  # the files as the run found them: a fresh run, and a FAIL
+        self.assertEqual(self.runner("check")[0], 1)
+        self.assertFalse(self.graded("full-run.md"))
+
+    def test_a_file_edited_after_the_full_run_leaves_it_stale(self):
+        self.setup_files()
+        self.runner("run")
+        self.assertTrue(self.graded("full-run.md"))
+        self.write({".ekit/scenarios/GUIDE.md": GUIDE + "\nA line added after the run.\n"})
+        self.assertEqual(self.runner("check")[0], 1)  # its git calls run the watch again
+        self.assertFalse(self.graded("full-run.md"))
 
     def test_a_guide_short_of_a_section_or_naming_another_proof_fails(self):
         rx = regex("guide.md")
