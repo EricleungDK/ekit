@@ -218,20 +218,20 @@ def unnamed(p, msg, tree="", derive=None):
 def host_debt(top):
     """What this host cannot run for the files as they are: the scenarios that failed only on it, the verify
     commands it lacks the shell for: [(how it is named, a regex)]."""
-    items = []
+    ids = []
     if any(os.path.isdir(os.path.join(top, d, "scenarios")) for d in (".ekit", ".ek")):
         rc, why = runner(top, "check")
         if rc == 1 and why.startswith(NOT_HERE):
-            items += [(f"`{i}`", named(i)) for i in not_here_ids(why)]
+            ids = not_here_ids(why)
     rc, why = verifier(top)
-    items += [(f"`{m.group(1)}`", named(m.group(1))) for m in map(NA_LINE.fullmatch, why.splitlines()) if m]
-    return items
+    ids += [m.group(1) for m in map(NA_LINE.fullmatch, why.splitlines()) if m]
+    return [(f"`{i}`", named(i)) for i in ids]
 
 
 def not_here_ids(why):
     """the scenario ids of check's `cannot run here: <id>: <reason>; ...` line, its first: the lines after it (the
     features, the driving guide, `no scenario: <name>`) name no scenario, whatever `; ` they hold"""
-    return [part.split(": ", 1)[0] for part in why.splitlines()[0][len(NOT_HERE):].split("; ")]
+    return [part.partition(": ")[0] for part in why.splitlines()[0][len(NOT_HERE):].split("; ")]
 
 
 def named(text):
