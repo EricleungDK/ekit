@@ -5,19 +5,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
+
 CWD = Path.cwd()
 KIT = CWD / "kit"
 APP = CWD / "app"
 FAILS = []
 
 
-def env():
-    # the user's shell: none of the outer runner's EKIT_* variables
-    return {k: v for k, v in os.environ.items() if not k.startswith("EKIT_")}
-
-
 def sh(cmd, cwd):
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env(), timeout=300)
+    # the user's shell: none of the outer runner's EKIT_* variables
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=drive.user_env(), timeout=300)
 
 
 def git(*args):
@@ -65,14 +64,9 @@ def greet(args, want):
 
 
 # 1. the kit as a user gets it, and a user repo with an app and two old (unmarked) scenarios
-p = subprocess.run(["git", "clone", "-q", os.environ["EKIT_REPO"], str(KIT)], capture_output=True, text=True)
-if p.returncode:
-    sys.exit(f"setup: clone failed: {p.stderr}")
+drive.clone_kit(KIT)
 kit_head = sh(["git", "status", "--porcelain"], KIT).stdout
-APP.mkdir()
-git("init", "-q")
-git("config", "user.email", "dev@example.com")
-git("config", "user.name", "dev")
+drive.user_repo(APP, drive.user_env())
 (APP / "greet.py").write_text(
     "import sys\nargs = sys.argv[1:]\nprint('hello ' + (args[0] if args else 'world'))\n"
 )

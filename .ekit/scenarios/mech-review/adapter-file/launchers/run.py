@@ -5,17 +5,15 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
+
 KIT = os.environ["EKIT_REPO"]
 MR = os.path.join(KIT, "scripts", "mech-review.py")
 FIX = os.path.join(os.environ["EKIT_PARENT_DIR"], "fixtures")
 HERE = os.getcwd()
-os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, HOME=os.path.join(HERE, "home"),
-                  GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-os.makedirs(os.environ["HOME"])
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+os.environ.update(drive.isolated_env(state=False, home=True))
+fail = drive.fail
 
 
 def git(*args):

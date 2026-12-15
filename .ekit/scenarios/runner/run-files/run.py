@@ -1,8 +1,10 @@
 """runner/run-files: a folder with two or more run files is an error naming them all; none of them runs."""
 import os
-import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
 
 if os.name == "nt":
     sys.exit("CANNOT CHECK: native Windows finds Git Bash beside git.exe whatever PATH says; run this on Linux, macOS or WSL.")
@@ -13,17 +15,10 @@ SAMPLE = os.path.join(HERE, "sample")
 MARKS = os.path.join(HERE, "marks")
 BIN = os.path.join(HERE, "bin")  # only Python and git: no bash, no sh, no PowerShell
 os.makedirs(MARKS)
-os.makedirs(BIN)
-for name, exe in (("python3", sys.executable), ("git", shutil.which("git"))):
-    os.symlink(os.path.realpath(exe), os.path.join(BIN, name))
-BASE_ENV = dict(os.environ, EKIT_STATE=os.path.join(HERE, "state"), GIT_CONFIG_GLOBAL=os.devnull,
-                GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+drive.python_and_git_only(BIN)
+BASE_ENV = drive.isolated_env()
 NO_BASH = dict(BASE_ENV, PATH=BIN)
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+fail = drive.fail
 
 
 def sh(args, env=BASE_ENV, **kw):
@@ -31,7 +26,7 @@ def sh(args, env=BASE_ENV, **kw):
 
 
 # the kit as a user gets it: a git clone (of the tree under test)
-sh(["git", "clone", "-q", os.environ["EKIT_REPO"], KIT])
+drive.clone_kit(KIT, BASE_ENV)
 RUNNER = os.path.join(KIT, "scripts", "scenarios.py")
 kit_status = sh(["git", "-C", KIT, "status", "--porcelain"]).stdout
 

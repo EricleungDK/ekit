@@ -9,3 +9,4 @@
   4. From base, add a new test and run again. Expect exit 0 and summary `pass <head sha> (0 fail, 0 confirm; ran: R2; skipped: R1 R3 R4)`; never `all pass` while R1/R3/R4 are skipped.
 - expected: exit codes and JSON fields as above; nothing written into the kit repo.
 - children: adapter-file, spec-reversed
+- feature: mech-review checks

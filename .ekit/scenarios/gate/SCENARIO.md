@@ -16,3 +16,4 @@
   8. The installed settings register no SubagentStop gate.
 - expected: block JSON `{"decision":"block"...}` only in steps 3, 3b (empty list), 5 and 6.
 - children: stale-after-edit, failing-scenario
+- feature: finish gate
