@@ -11,3 +11,4 @@
   6. Owner posts the copied line with a reason → exit 0, "Waived: <id> by `owner`: <reason>", no placeholder left, one sticky comment.
   7. `mech-rerun.py --pr 1` → exit 0, one call: POST .../actions/jobs/<report job>/rerun. The run in progress → exit 0, no call, says in_progress.
 - expected: exit codes and comment text as above; nothing written into the kit repo.
+- feature: waivers

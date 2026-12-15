@@ -14,3 +14,4 @@
   9. `plan` on a docs-only change: expect `run` false, and the stub never invoked by the baseline step.
 - expected: exit codes and summaries as above; the caller checkout is untouched (HEAD and status unchanged).
 - children: shard-count
+- feature: mutation testing

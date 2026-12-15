@@ -13,3 +13,4 @@
   8. Run twice on a repo with uncommitted changes and an untracked file: expect identical bytes, a trial at HEAD, and git state unchanged.
 - expected: exit codes and JSON as above; no leftover worktree or temp dir.
 - children: not-a-repo, bad-project-dir, trial-failure, workflow-crash, workflow-forms, caller-test-paths, broken-mutation-tool, interrupted, sandbox
+- feature: mech-review doctor

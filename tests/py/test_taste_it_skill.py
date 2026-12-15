@@ -1,5 +1,5 @@
 """taste-it and finish skill text is behaviour for agents: each test pins one outcome of #60 (seed scenarios from what
-the user asked for; the finish report's features line)."""
+the user asked for; the finish report's features line) or #187 (the driving guide, the feature list, the author rules)."""
 import os
 import re
 import unittest
@@ -39,13 +39,108 @@ def seed():
     return flat(section(read("taste-it", "SKILL.md"), "7. Seed from what the user asked for"))
 
 
+def field_list():
+    fields = section(read("taste-it", "SKILL.md"), "2. Scenarios")
+    fields = fields[fields.index("`SCENARIO.md` fields:"):]
+    return fields[: fields.index("\n\n")]
+
+
+def setup():
+    """the setup step, in setup.md: SKILL.md's §8 only points there"""
+    return flat(read("taste-it", "setup.md"))
+
+
 class TestFeatureField(unittest.TestCase):
     def test_the_scenario_md_field_list_has_the_feature_marker_as_the_runner_reads_it(self):
-        fields = section(read("taste-it", "SKILL.md"), "2. Scenarios")
-        fields = fields[fields.index("`SCENARIO.md` fields:"):]
-        fields = fields[: fields.index("\n\n")]
+        fields = field_list()
         self.assertRegex(fields, r"(?m)^- \*\*feature\*\*: .*`- feature: <name>`")
         self.assertIn("seeded", flat(fields))
+
+    def test_any_scenario_may_carry_the_feature_marker(self):
+        # #187: check's `no scenario: <name>` reads the marker on every scenario, seeded or not
+        self.assertIn("any scenario may carry it", flat(field_list()))
+
+
+class TestDrivingGuide(unittest.TestCase):
+    """#187: a setup step writes the driving guide, its shared helper and the feature list, and proves the guide with
+    one run of its proof scenario; tasters and scenario authors start from it."""
+
+    def test_the_description_holds_no_setup_trigger(self):
+        # #187 eval comparison: a setup trigger in the description, first or last in its `Use when` list, left taste-it
+        # unloaded in more bug-report runs (80% loaded against 95%); a setup request names taste-it, and the setup case
+        # loaded it every time without one
+        head = flat(read("taste-it", "SKILL.md").split("---")[1])
+        self.assertNotIn("setting taste-it up", head)
+        self.assertNotIn("set up", head)
+
+    def test_the_guide_has_the_five_sections_and_the_proof_line(self):
+        s = setup()
+        self.assertIn("`.ekit/scenarios/GUIDE.md`", s)
+        for heading in ("Launch", "Ready", "Doctor", "Drive", "Cleanup"):
+            self.assertIn(f"`## {heading}`", s)
+        self.assertIn("`- proof: guide`", s)
+        self.assertIn("this instance is worth driving", s)
+
+    def test_the_helper_holds_the_install_and_launch_code_and_the_guide_names_its_functions(self):
+        s = setup()
+        self.assertIn("`.ekit/scenarios/drive.py` (`lib.sh` for shell run files)", s)
+        self.assertIn("install and launch code scenarios repeat", s)
+        self.assertIn("`## Launch` and `## Ready` name the helper's functions", s)
+
+    def test_the_feature_list_is_one_top_level_bullet_per_feature(self):
+        self.assertIn("`.ekit/scenarios/FEATURES.md`: one top-level `- <name>` per user-facing feature", setup())
+
+    def test_the_proof_scenario_imports_the_helper(self):
+        s = read("taste-it", "setup.md")
+        self.assertRegex(s, re.escape('sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))')
+                         + r"\n\s*import drive\n")
+        self.assertIn("proof scenario `guide`", flat(s))
+
+    def test_one_full_run_proves_the_guide_and_a_guide_never_proven_is_a_draft(self):
+        s = setup()
+        self.assertIn("full `RUN run`, then `RUN check`", s)
+        self.assertIn("`driving guide: proven by guide`", s)
+        self.assertIn("report the guide as a draft, quoting the runner's `driving guide: draft (...)` line", s)
+
+    def test_the_report_lists_the_features_no_scenario_covers(self):
+        self.assertIn("each `no scenario: <name>` line", setup())
+
+    def test_the_taster_brief_and_new_scenarios_start_from_the_guide_when_the_repo_has_one(self):
+        brief = flat(section(read("taste-it", "SKILL.md"), "1. Brief the taster"))
+        self.assertIn("the driving guide (`.ekit/scenarios/GUIDE.md`), if the repo has one", brief)
+        scen = flat(section(read("taste-it", "SKILL.md"), "2. Scenarios"))
+        self.assertIn("With a driving guide, new scenarios install and launch through its helper", scen)
+
+    def test_only_a_setup_request_runs_the_setup_step(self):
+        # the eval comparison of #187: seeding runs wrote GUIDE.md, drive.py and FEATURES.md nobody asked for
+        s = setup()
+        self.assertIn("Only when the user asks to set taste-it up for a repo, or to write or prove its driving guide",
+                      s)
+        self.assertNotIn("No `.ekit/scenarios/GUIDE.md` yet", s)
+
+    def test_skill_md_only_points_to_the_setup_step(self):
+        # #187 eval comparison: the setup steps in SKILL.md itself lowered the act cases (bug report, can't-fail,
+        # reuse) on tasks that never set a repo up; in setup.md they no longer did
+        s = flat(section(read("taste-it", "SKILL.md"), "8. Set up a repo: the driving guide")).strip()
+        self.assertEqual(s, "Only when the user asks to set taste-it up for a repo, or to write or prove its driving "
+                            "guide: follow [setup.md](setup.md).")
+
+    def test_a_task_in_a_repo_with_no_guide_writes_none(self):
+        text = read("taste-it", "SKILL.md")
+        self.assertNotIn("§8 first", flat(section(text, "1. Brief the taster")))
+        self.assertIn("No guide: install as [drivers.md](drivers.md) says, and write no guide, helper or FEATURES.md "
+                      "unasked; the report may say the repo has no driving guide yet",
+                      flat(section(text, "2. Scenarios")))
+        for heading in ("6. Bug from use", "7. Seed from what the user asked for"):
+            self.assertNotIn("§8", section(text, heading), heading)
+
+
+class TestAuthorRules(unittest.TestCase):
+    def test_the_three_author_rules(self):
+        s = flat(section(read("taste-it", "SKILL.md"), "2. Scenarios"))
+        for rule in ("**Stop only what you started**", "**Cleanup keeps the evidence**",
+                     "**When the safe path is a dry-run, observe what it really skips**"):
+            self.assertIn(rule, s)
 
 
 class TestSeeding(unittest.TestCase):

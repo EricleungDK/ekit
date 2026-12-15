@@ -11,6 +11,10 @@ seeded: the same read of ID and its children on the files as they are (a seeded 
 works); 2 also for a scenario with no `- feature:` line in its SCENARIO.md.
 A `- feature: <name>` line marks a scenario's feature: `run` (unfiltered) and `check` (fresh, full run) end with
 `N of M features working`, N the marked features whose scenarios all PASS; no line when none is marked.
+After it `check` says, on every verdict, whether the driving guide (.ekit/scenarios/GUIDE.md) is proven: `driving
+guide: proven by <id>` when the last full run on the files as they are has a PASS for its `- proof: <id>` scenario,
+else `driving guide: draft (<reason>)`; then `no scenario: <name>` for each `- <name>` of .ekit/scenarios/FEATURES.md
+that no scenario's feature line names (#187). Neither file: no line.
 
 Runs .ekit/scenarios/<slug>/run.py (the Python running this runner), run.sh (bash) or run.ps1 (PowerShell) in fresh
 temp dirs; evidence goes to <git dir>/ekit/ (or $EKIT_STATE/scenarios/<repo key>/).
@@ -345,7 +349,33 @@ FEATURE = re.compile(r"^-[^\S\n]+feature[^\S\n]*:[^\S\n]*(.*?)[^\S\n]*$")
 FIELD_KEY = re.compile(r"^-[^\S\n]*([^:\n]*):")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 COMMENT_OPEN = re.compile(r"^\s*<!--")
+COMMENT_SHUT = re.compile(r"^\s*<!.*-->")  # after COMMENT_OPEN: a `-->` from its `--` on (`<!-->` too) closes it
 EMPTY = "SCENARIO.md feature line `- feature:` is empty"  # marks nothing in run (as no line); seeded names it
+
+
+def blocks(text):
+    """(rows, left_open) of Markdown text, a BOM before its first line dropped: rows [(kind, line)], kind "text" for a
+    line outside fenced blocks and HTML comments, "in" for a line that opens one or sits in one, "close" for the line
+    that closes one; left_open the fence or `<!--` of a block never closed, else "". A fence closes at a fence of its
+    kind, no shorter; a comment opens only where `<!--` starts a line (CommonMark's HTML block) and closes at the line
+    that holds its `-->`."""
+    rows, inside = [], ""
+    for line in text.removeprefix("\ufeff").splitlines():
+        m = FENCE.match(line)
+        if inside == "<!--":
+            kind = "close" if "-->" in line else "in"
+        elif inside:
+            kind = "close" if m and inside in m.group(1) else "in"
+        elif COMMENT_OPEN.match(line):
+            kind, inside = "in", "" if COMMENT_SHUT.match(line) else "<!--"
+        elif m:
+            kind, inside = "in", m.group(1)
+        else:
+            kind = "text"
+        if kind == "close":
+            inside = ""
+        rows.append((kind, line))
+    return rows, inside
 
 
 def is_feature_field(line):
@@ -366,31 +396,15 @@ def marker(repo, sid):
             text = f.read()
     except OSError as e:  # a file the runner cannot read is named, never a crash after the scenarios ran
         return None, f"SCENARIO.md cannot be read: {e.strerror or e}"
-    found, fence, hidden, comment = [], None, [], False
-    for line in text.lstrip("\ufeff").splitlines():
-        m = FENCE.match(line)
-        if fence:  # inside a fenced block: text, until a fence of its kind, no shorter, closes it
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
-                fence, hidden = None, []
-            elif is_feature_field(line):
-                hidden.append(line.rstrip())
-            continue
-        if comment:  # inside an HTML comment: text, up to the line that holds its -->
-            if "-->" in line:
-                comment, hidden = False, []
-            elif is_feature_field(line):
-                hidden.append(line.rstrip())
-            continue
-        c = COMMENT_OPEN.match(line)
-        if c:  # a comment opens only where `<!--` starts a line (CommonMark's HTML block); `<!-->` is one too
-            comment = "-->" not in line[c.end() - 2:]
-            continue
-        if m:
-            fence = m.group(1)
+    found, hidden = [], []
+    rows, left_open = blocks(text)
+    for kind, line in rows:
+        if kind == "close":
+            hidden = []
         elif is_feature_field(line):
-            found.append(line.rstrip())
-    if (fence or comment) and hidden:  # an unclosed fence or comment would hide the marker: named, not dropped
-        what = f"{fence} fence" if fence else "<!-- comment"
+            (found if kind == "text" else hidden).append(line.rstrip())
+    if left_open and hidden:  # an unclosed fence or comment would hide the marker: named, not dropped
+        what = "<!-- comment" if left_open == "<!--" else f"{left_open} fence"
         return None, f"SCENARIO.md: the {what} opened above `{hidden[0]}` is never closed"
     if len(found) > 1:
         names = ", ".join(x.split(":", 1)[1].strip() for x in found)
@@ -413,9 +427,67 @@ def features_line(results, valid=True):
     for r in results:
         name = r.get("feature") if isinstance(r, dict) else None
         if isinstance(name, str) and name.split():
-            key = " ".join(name.split()).casefold()
+            key = name_key(name)
             works[key] = works.get(key, True) and valid and not r.get("reason")
     return f"{sum(works.values())} of {len(works)} features working" if works else None
+
+
+GUIDE, FEATURES_LIST = "GUIDE.md", "FEATURES.md"  # beside the scenarios (#187)
+BULLET = re.compile(r"^-[^\S\n]+(.*?)\s*$")  # a top-level `- <text>` line: FEATURES.md's feature
+PROOF = re.compile(r"^-[^\S\n]+proof[^\S\n]*:[^\S\n]*(.*?)\s*$")  # GUIDE.md's `- proof: <scenario id>`
+
+
+def fields(path):
+    """The lines of `path` outside fenced blocks and HTML comments (blocks(), as marker() reads SCENARIO.md); bytes
+    that are not UTF-8 read as U+FFFD. None when there is no such file or it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    return [line for kind, line in blocks(data.decode(errors="replace"))[0] if kind == "text"]
+
+
+def name_key(name):
+    """a feature name as features_line compares it: its words, case folded"""
+    return tuple(name.casefold().split())
+
+
+def guide_line(repo, proven):
+    """`driving guide: ...` of GUIDE.md, None without one. proven(id): the last full run on the files as they are has
+    a PASS for scenario `id`; None: there is no run."""
+    lines = fields(os.path.join(root(repo), GUIDE))
+    if lines is None:
+        return None
+    ids = [m.group(1) for m in map(PROOF.match, lines) if m]
+    if not ids or not ids[0]:
+        return "driving guide: draft (no `- proof:` line)"
+    if ids[0] not in find(repo):
+        return f"driving guide: draft (proof scenario '{ids[0]}' does not exist)"
+    if proven is None or not proven(ids[0]):
+        return f"driving guide: draft (proof scenario '{ids[0]}' has no PASS in a full run on the files as they are)"
+    return f"driving guide: proven by {ids[0]}"
+
+
+def uncovered(repo):
+    """`no scenario: <name>` for each FEATURES.md feature no scenario's `- feature:` marker names, in list order"""
+    lines = fields(os.path.join(root(repo), FEATURES_LIST))
+    if lines is None:
+        return []
+    covered = {name_key(n) for n, _ in (marker(repo, sid) for sid in find(repo)) if n}
+    out, seen = [], set()
+    for m in map(BULLET.match, lines):
+        if m and m.group(1) and name_key(m.group(1)) not in covered | seen:
+            seen.add(name_key(m.group(1)))
+            out.append(f"no scenario: {m.group(1)}")
+    return out
+
+
+def guide_and_features(repo, proven):
+    """check's lines after its features line: the guide's state, then each feature no scenario covers"""
+    line = guide_line(repo, proven)
+    for text in ([line] if line else []) + uncovered(repo):
+        print(text)
 
 
 def cmd_run(repo, only=None, by=None):
@@ -642,12 +714,14 @@ def cmd_check(repo):
         print(backing(rec))
         if rec.get("features"):
             print(rec["features"])
+        guide_and_features(repo, lambda sid: True)  # every scenario of these files passed
         return 0
     try:
         with open(os.path.join(outdir(repo), "results.json")) as f:
             res = json.load(f)
     except (OSError, ValueError):
         print("no results: run scenarios")
+        guide_and_features(repo, None)
         return 1
     ran = [r for r in res.get("scenarios") or [] if isinstance(r, dict)]
     failed = [r for r in ran if r.get("reason")]
@@ -673,6 +747,9 @@ def cmd_check(repo):
     line = features_line(ran, valid=not res.get("reason"))
     if line and fresh():  # after the verdict line, which the Stop gate reads first
         print(line)
+    # a run that modified the repo proves no scenario
+    guide_and_features(repo, lambda sid: not res.get("reason") and fresh() and any(
+        r.get("id") == sid and not r.get("reason") for r in ran))
     if rc and env_only and fresh():
         say_next("the last full run failed only on what this machine lacks: install it and run every scenario again "
                  "(`run`), or give a blocked report (`## Finish: blocked`) that names each scenario as verification "

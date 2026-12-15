@@ -4,6 +4,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
+
 if os.name == "nt":  # checked nothing: a FAIL that says why, never a PASS
     sys.exit("CANNOT CHECK: native Windows has no host to make without the shells: the runner finds Git Bash beside "
              "git.exe whatever PATH says, and Windows PowerShell under SystemRoot. Run this scenario on Linux, macOS "
@@ -13,18 +16,10 @@ KIT = os.environ["EKIT_REPO"]
 RUNNER = os.path.join(KIT, "scripts", "scenarios.py")
 HERE = os.getcwd()
 SAMPLE = os.path.join(HERE, "sample")
-BIN = os.path.join(HERE, "bin")  # only Python and git: no bash, no sh, no PowerShell
-os.makedirs(BIN)
-for name, exe in (("python3", sys.executable), ("git", shutil.which("git"))):
-    os.symlink(os.path.realpath(exe), os.path.join(BIN, name))
-ENV = dict(os.environ, PATH=BIN, EKIT_STATE=os.path.join(HERE, "state"), GIT_CONFIG_GLOBAL=os.devnull,
-           GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-           GIT_COMMITTER_EMAIL="t@t")
+BIN = drive.python_and_git_only(os.path.join(HERE, "bin"))  # no bash, no sh, no PowerShell
+ENV = dict(drive.isolated_env(), PATH=BIN)
 no_ps = not (shutil.which("pwsh") or shutil.which("powershell"))  # this host, whatever PATH the runner gets
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+fail = drive.fail
 
 
 def git(*args):

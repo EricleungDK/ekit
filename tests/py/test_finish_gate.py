@@ -407,6 +407,35 @@ class TestScenarios(GateCase):
                          "[ekit] A blocked report names its verification debt: `c`. Name them, then stop.")
         self.assertIsNone(self.stop(BLOCKED + "\nVerification debt: a/b and c"))
 
+    def test_the_debt_ids_come_from_checks_first_line_only(self):
+        """#187: check prints the driving guide and `no scenario: <name>` lines after its verdict; a `; ` in a feature
+        name or a proof id there names no scenario"""
+        self.scenarios()
+        self.start()
+        self.runner.tree, self.runner.check = (0, "T1"), (
+            1, "cannot run here: win: PowerShell is not on this machine (env)\n0 of 1 features working\n"
+               "driving guide: draft (proof scenario 'a; b' does not exist)\nno scenario: import; export")
+        self.stop(DONE)
+        self.assertEqual(self.stop(BLOCKED)["reason"],
+                         "[ekit] A blocked report names its verification debt: `win`. Name them, then stop.")
+        self.runner.tree = (0, "T2")  # a file touched: the debt is found again (host_debt), from the first line too
+        self.assertEqual(self.stop(BLOCKED)["reason"],
+                         "[ekit] A blocked report names its verification debt: `win`. Name them, then stop.")
+        self.assertIsNone(self.stop(BLOCKED + "\nVerification debt: win → no PowerShell → a host with pwsh"))
+
+    def test_debt_found_again_names_each_scenario_and_each_verify_command_this_host_cannot_run(self):
+        """a reason holding `: ` stays out of its scenario's id; host_debt keeps the scenarios and the commands alike"""
+        self.scenarios()
+        self.start()
+        self.runner.tree, self.runner.check = (0, "T1"), (
+            1, "cannot run here: a/b: bash: not found (env); c: PowerShell is not on this machine (env)")
+        self.verifier.result = (1, "`pytest -q`: n/a (env): its shell zsh is not on this machine")
+        self.stop(DONE)
+        self.runner.tree = (0, "T2")  # a file touched: the debt is found again, scenarios and commands together
+        self.assertEqual(self.stop(BLOCKED)["reason"], "[ekit] A blocked report names its verification debt: `a/b`, "
+                                                       "`c`, `pytest -q`. Name them, then stop.")
+        self.assertIsNone(self.stop(BLOCKED + "\nVerification debt: a/b, c and pytest -q → no shells → elsewhere"))
+
     def test_a_check_error_is_a_runner_error_not_a_red_scenario(self):
         self.scenarios()
         self.start()

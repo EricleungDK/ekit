@@ -5,16 +5,15 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
+
 KIT = os.environ["EKIT_REPO"]
 RUNNER = os.path.join(KIT, "scripts", "scenarios.py")
 HERE = os.getcwd()  # the runner's fresh temp cwd
-os.environ.update(EKIT_STATE=os.path.join(HERE, "state"), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-                  GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+os.environ.update(drive.isolated_env())
 SAMPLE = os.path.join(HERE, "sample")
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+fail = drive.fail
 
 
 def git(*args):

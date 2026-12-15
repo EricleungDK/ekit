@@ -8,3 +8,4 @@
   3. Second branch from base where `fresh` passes on the base's code too. Expect exit 1, R1 entry naming `fresh` as passing on the base's code, class agent-fixable.
   4. Same second branch without the stub and `--test-cmd ekit-no-such-toolchain test`. Expect exit 0, R1 and R4 `n/a`, summary `... ; n/a: R1 R4)`, never `all pass`.
 - expected: exit codes and summaries as above; the caller checkout is untouched (HEAD and status unchanged).
+- feature: mech-review checks

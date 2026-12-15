@@ -11,3 +11,4 @@
   6. `tree-hash` prints a hash that changes with the edit.
 - expected: exit codes and PASS/FAIL lines as above; nothing written into the kit repo.
 - children: filter, timeout, no-layout, undocumented
+- feature: scenario runner

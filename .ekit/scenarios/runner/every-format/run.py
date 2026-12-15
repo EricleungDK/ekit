@@ -2,9 +2,11 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
 
 if os.name == "nt":
     sys.exit("CANNOT CHECK: needs bash and a PATH without it; run this on Linux, macOS or WSL.")
@@ -13,17 +15,10 @@ HERE = os.getcwd()
 KIT = os.path.join(HERE, "kit")
 SAMPLE = os.path.join(HERE, "sample")
 STATE = os.path.join(HERE, "state")
-BIN = os.path.join(HERE, "bin")  # only Python and git
-os.makedirs(BIN)
-for name, exe in (("python3", sys.executable), ("git", shutil.which("git"))):
-    os.symlink(os.path.realpath(exe), os.path.join(BIN, name))
-ENV = dict(os.environ, EKIT_STATE=STATE, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+BIN = drive.python_and_git_only(os.path.join(HERE, "bin"))
+ENV = drive.isolated_env()  # its EKIT_STATE is STATE
 NO_BASH = dict(ENV, PATH=BIN)
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+fail = drive.fail
 
 
 def sh(args, env=ENV):
@@ -34,7 +29,7 @@ def git(*args):
     return sh(["git", "-C", SAMPLE, *args]).stdout
 
 
-sh(["git", "clone", "-q", os.environ["EKIT_REPO"], KIT])
+drive.clone_kit(KIT, ENV)
 RUNNER = os.path.join(KIT, "scripts", "scenarios.py")
 
 

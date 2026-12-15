@@ -11,3 +11,4 @@
   6. The gate route: `verified-commit.py` with a result for the incident's commit while the worktree is at a later head: exit 1 naming both; with the head's result: exit 0.
   7. The result line: the skill's `ekit rule-line` command records `Rule added: behaviour-docs ...` for the sample repo's branch, and `ekit report` prints it.
 - expected: as above; the skill's `r0` and `rule-line` command lines run as written, through the kit's entry command; no traceback; nothing written into the kit repo. That an agent given a mistake picks the right route is the eval's job (`evals/mistake-to-check-*`), not checked here.
+- feature: mistake-to-check skill

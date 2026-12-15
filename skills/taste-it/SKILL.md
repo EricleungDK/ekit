@@ -7,7 +7,7 @@ Tests green ≠ "works": a **taster** (subagent, never the implementer) uses the
 
 ## 1. Brief the taster
 
-Black-box brief: only acceptance criteria + install/launch steps as a user gets them; no source, diff, implementer reasoning. Taster:
+Black-box brief: only acceptance criteria + the driving guide (`.ekit/scenarios/GUIDE.md`), if the repo has one, + install/launch steps as a user gets them; no source, diff, implementer reasoning. Taster:
 - **Real install** from the repo into the temp dir ([drivers.md](drivers.md)); never the source tree (editable), never global.
 - **Fresh temp dir** every run.
 - **Act as a user**: ordinary tools only.
@@ -32,9 +32,14 @@ Layout, committed in the repo:
 - **covers**: acceptance criteria ids/text
 - **steps**: what the user does
 - **expected**: observable result
-- **feature**: seeded scenario (§7) only: asked-for feature it proves, `- feature: <name>`; shared by that feature's scenarios
+- **feature**: user-facing feature it proves, `- feature: <name>` (a FEATURES.md name, if any); any scenario may carry it, every seeded one (§7) does; shared by that feature's scenarios
 
-Write the run file as `run.py` (hooks' Python, any OS). Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (`pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones still run where their shell exists. One run file per folder. `run.ps1` exit: its `exit N`, else 1 on a stopping error, else last native command's code; one handling a native command's failure ends `exit 0`. Scenario authors: write to the temp cwd only (a write into `EKIT_REPO` fails the run), and put files for a person (screenshots first) in `EKIT_ARTIFACT_DIR`. Runner:
+Write the run file as `run.py` (hooks' Python, any OS). Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (`pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones still run where their shell exists. One run file per folder. `run.ps1` exit: its `exit N`, else 1 on a stopping error, else last native command's code; one handling a native command's failure ends `exit 0`. Scenario authors: write to the temp cwd only (a write into `EKIT_REPO` fails the run), and put files for a person (screenshots first) in `EKIT_ARTIFACT_DIR`. With a driving guide, new scenarios install and launch through its helper; code a second scenario would repeat goes into the helper. No guide: install as [drivers.md](drivers.md) says, and write no guide, helper or FEATURES.md unasked; the report may say the repo has no driving guide yet. Three rules:
+- **Stop only what you started**: stop the process by the handle your launch returned, never by name or port.
+- **Cleanup keeps the evidence**: logs and output go to `EKIT_ARTIFACT_DIR` before teardown removes them.
+- **When the safe path is a dry-run, observe what it really skips**: assert the action did not happen (file still there, nothing sent), not only what it prints.
+
+Runner:
 - nothing under `fixtures/` is a scenario, even with its own run file
 - cwd: fresh temp dir; env `EKIT_REPO`, `EKIT_SCENARIO_DIR`, `EKIT_ARTIFACT_DIR`, `EKIT_PARENT_DIR` (child reuses parent's setup, fixtures)
 - sets `PYTHONDONTWRITEBYTECODE=1` (a bytecode-caching test must unset it: `unset`, `os.environ.pop`); drops caller's `PYTHONOPTIMIZE`, `PYTHONSAFEPATH`, `PYTHONINSPECT`
@@ -108,3 +113,7 @@ New app, or features described before their code: seed user-level scenarios firs
 6. Full `RUN run`, then `RUN check`. A seeding task (scenarios written, no feature built) reports with the finish skill's Done branch, by the §4 seeding bar: each proposal (written as proposed, as reworded, or rejected: not written), each written one's `RUN seeded` line, the `N of M features working` line `RUN check` printed.
 
 Seeded scenarios stay red until their feature works; `RUN run` and `RUN check` count them in `N of M features working`.
+
+## 8. Set up a repo: the driving guide
+
+Only when the user asks to set taste-it up for a repo, or to write or prove its driving guide: follow [setup.md](setup.md).

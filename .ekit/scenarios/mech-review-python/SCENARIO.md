@@ -10,3 +10,4 @@
   5. Run `plan --stack python` on head 3. Expect `{"run":true}`.
 - expected: exit codes and summaries as above; the caller checkout is untouched (HEAD and status unchanged); nothing written into the kit repo.
 - children: real-mutmut
+- feature: python and typescript stacks
