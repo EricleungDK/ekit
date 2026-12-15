@@ -99,11 +99,27 @@ class TestDrivingGuide(unittest.TestCase):
     def test_the_report_lists_the_features_no_scenario_covers(self):
         self.assertIn("each `no scenario: <name>` line", setup())
 
-    def test_the_taster_brief_and_new_scenarios_start_from_the_guide(self):
+    def test_the_taster_brief_and_new_scenarios_start_from_the_guide_when_the_repo_has_one(self):
         brief = flat(section(read("taste-it", "SKILL.md"), "1. Brief the taster"))
-        self.assertIn("the driving guide (`.ekit/scenarios/GUIDE.md`; none yet: §8 first)", brief)
+        self.assertIn("the driving guide (`.ekit/scenarios/GUIDE.md`), if the repo has one", brief)
         scen = flat(section(read("taste-it", "SKILL.md"), "2. Scenarios"))
-        self.assertIn("New scenarios install and launch through the guide's helper", scen)
+        self.assertIn("With a driving guide, new scenarios install and launch through its helper", scen)
+
+    def test_only_a_setup_request_runs_the_setup_step(self):
+        # the eval comparison of #187: seeding runs wrote GUIDE.md, drive.py and FEATURES.md nobody asked for
+        s = setup()
+        self.assertIn("Only when the user asks to set taste-it up for a repo, or to write or prove its driving guide",
+                      s)
+        self.assertNotIn("No `.ekit/scenarios/GUIDE.md` yet", s)
+
+    def test_a_task_in_a_repo_with_no_guide_writes_none(self):
+        text = read("taste-it", "SKILL.md")
+        self.assertNotIn("§8 first", flat(section(text, "1. Brief the taster")))
+        self.assertIn("No guide: install as [drivers.md](drivers.md) says, and write no guide, helper or FEATURES.md "
+                      "unasked; the report may say the repo has no driving guide yet",
+                      flat(section(text, "2. Scenarios")))
+        for heading in ("6. Bug from use", "7. Seed from what the user asked for"):
+            self.assertNotIn("§8", section(text, heading), heading)
 
 
 class TestAuthorRules(unittest.TestCase):
