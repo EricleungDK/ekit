@@ -1,9 +1,7 @@
 # Fix loop
 
-Each unit gets **3 rounds per finding source: review, taste, CI**, counted apart (round = one fix cycle for that source). CI-only checks report last: a first CI failure after a clean review and taste gets a CI round, no stop.
+A unit's fix rounds come from three sources: review, taste and CI. Before each round, run `ekit rounds --repo <worktree> --base <base> --head <the unit's head> --source <review|taste|ci>` with `--mech <id>` or `--finding <key>` for each key failing now, and do what it prints: `continue`, the round; `redesign`, no patch: the agent lists 2-3 alternative designs (what each changes, why the failing case then passes), or the user names one when the choice is theirs, and the round builds the one you pick; `stop`, escalate to the user with its stderr lines as evidence. The round that builds a picked design runs no new call.
 
-- A 2nd failure of the same mech `id` or finding → the relay's design check (Review relay, 4) first.
-- Whatever the counts, the same mech `id` or the same finding fails a 3rd time: stop and escalate to the user with evidence; so does a source's 4th round.
-- Review/taste finding key: file plus a short title, fixed across rounds.
+- Finding key: a review finding's is file plus a short title, fixed across rounds; a taste failure's is its scenario id.
 - Failing or open entries go to the engineer as the router's step 6 says, brief or relay alike. No agent waives a `fail`.
 - An `adapter-fix` entry, and one marked `blocked: R0`, take no round: [adapter-fix.md](adapter-fix.md).

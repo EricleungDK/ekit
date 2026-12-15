@@ -100,6 +100,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - preflight's gh check in a cloud session: `gh api rate_limit` answering counts as logged in when `gh auth status` rejects the proxy's stand-in `GH_TOKEN`, so no false `gh: not authed` line ([CI doc](mech-review-ci.md#developer-machine)).
 
+- Fix rounds from commit bodies (#186): `ekit rounds` prints continue, redesign or stop from `round:`, `mech:` and `finding:` lines in `<base>..HEAD`; no skill restates the count; [CI doc](mech-review-ci.md#reading-a-run).
+
 ## Contents
 
 1. [Good test](#1-good-test)

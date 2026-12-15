@@ -15,7 +15,7 @@ The answer opens with one line per `severity: fail` entry, a plain list:
 1. Envelope `head` ≠ `git rev-parse HEAD` → **stale** ([stale.md](stale.md): judge only the run for your SHA). No run for HEAD yet → wait for CI's run on it, first pushing HEAD to the PR's branch if it is not there.
 2. `severity: confirm` → not red, the reviewer decides: list under Open (finish). `severity: waived` → not red, a person let it through (`waiver.by`, `waiver.reason`): leave it, list under Open.
 3. `blocked: R0` on an `agent-fixable` entry → not yet red. No fix round; its plan is the hold alone, no `Fix:` lines: its Open line, under Open, and the one sentence "read again, and triaged from that run, once the PR runs on the repaired adapter". The hold ends once a person waives the R0 entry, or the repair stops out of budget: the answer names those two ends and plans nothing past them, since the entry is triaged afresh then. A `needs-human` one stays the person's.
-4. `severity: fail` → classify below.
+4. `severity: fail` → run its `ekit rounds` call now ([Rounds](#rounds)), then classify below.
 
 ## Class map
 
@@ -45,11 +45,6 @@ Not failures in the R3 note: `N more caught only by the whole suite` (tested onl
 
 An `adapter-fix` entry counts no fix round here: its repair commits, on another branch, carry no `mech:` line.
 
-Fix rounds per id = commits on this branch whose body names it:
+Each `agent-fixable` fail entry gets `ekit rounds --repo . --base <base> --mech <id>` (`<base>` = the envelope's `base` SHA; none → merge-base of the PR base branch and HEAD). Run it during the triage, before the answer opens, a plan-only ask included: it only reads git. Its word sets the answer: `stop` → no fix: the entry's label is `Needs-you`, with a Needs-you block `Blocker: <id> unresolved`, its stderr line, the entry, its file, the decision needed; `redesign` → no patch: 2-3 alternative designs (what each changes, why the failing case then passes) for the user to pick, and the fix that builds the picked one runs no new call; `continue` → the fix.
 
-`git log --fixed-strings --grep="mech: <id>" --format=%h <base>..HEAD | wc -l`
-
-`<base>` = the envelope's `base` SHA; none → merge-base of the PR base branch and HEAD.
-
-- Count ≥ 2, id still fails → **3rd round**: no fix. Needs-you block: `Blocker: <id> unresolved after 2 fix rounds`, with the entry, its file, the decision needed.
-- Else → fix; commit with the body line `mech: <id>` (every fix commit for an id).
+Commit each fix with the body line `mech: <id>`, and `round: <source>` when an orchestrator's brief names the round's source.
