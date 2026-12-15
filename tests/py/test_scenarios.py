@@ -1424,6 +1424,21 @@ class TestFeatures(unittest.TestCase):
 GUIDE = "## Launch\ndrive.launch()\n## Ready\ndrive.ready()\n## Doctor\n## Drive\n## Cleanup\n- proof: guide\n"
 
 
+class TestBlocks(unittest.TestCase):
+    """blocks(): each line's kind, as its docstring names them, and the block left open"""
+
+    def test_each_line_is_text_in_or_close_and_an_unclosed_block_is_named(self):
+        cases = (
+            ("﻿a\n<!-- c\nx\n-->\n```\ny\n```\nb\n<!-- one -->\n",
+             ([("text", "a"), ("in", "<!-- c"), ("in", "x"), ("close", "-->"), ("in", "```"), ("in", "y"),
+               ("close", "```"), ("text", "b"), ("in", "<!-- one -->")], "")),
+            ("~~~~\nz\n~~~\n", ([("in", "~~~~"), ("in", "z"), ("in", "~~~")], "~~~~")),
+        )
+        for text, want in cases:
+            with self.subTest(text=text):
+                self.assertEqual(scenarios.blocks(text), want)
+
+
 class TestGuideAndFeatures(unittest.TestCase):
     """#187: `check` says whether the driving guide (.ekit/scenarios/GUIDE.md) is proven by a run of its proof scenario,
     and names each feature of .ekit/scenarios/FEATURES.md that no scenario marks, after the features line."""
