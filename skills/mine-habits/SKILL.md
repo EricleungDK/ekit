@@ -14,7 +14,7 @@ Claude Code keeps each session as `<config>/projects/<slug>/<session id>.jsonl`:
 - `<config>`: `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Try both; use the first that has the folder.
 - `<slug>`: the working directory's absolute path, each character not a letter or digit replaced by `-` (`/home/me/my.app` → `-home-me-my-app`).
 
-Read that folder only. Never another workspace's folder, and never the whole `projects/` folder (no `grep -r` over it). No folder, or no session in it → say so and stop.
+List its files by absolute path, `ls -d "$HOME/.claude/projects/<slug>"/*.jsonl` (or `$CLAUDE_CONFIG_DIR`'s): the shell expands `$HOME`, never you. Read that folder only. Never another workspace's folder, and never the whole `projects/` folder (no `grep -r` over it). No folder, or no session in it → say so and stop.
 
 Each line is one JSON record. A `"type":"user"` record whose content is a string is what the user typed; `timestamp` dates it.
 
@@ -22,7 +22,7 @@ Each line is one JSON record. A `"type":"user"` record whose content is a string
 
 Date each session by its first `timestamp`. One slice per calendar month; all in one month → one per week; more than 8 slices → merge neighbours down to 8.
 
-Brief one subagent per slice, in parallel, with its files' paths only (absolute, as the shell printed them; never `~` expanded by hand), however small the files; never read them yourself. Each reads its slice blind to the others, so a repeat across slices is not one reader's bias. It writes nothing. It returns each moment the user corrected the agent: the user's words quoted, what the agent had done, what the user wanted instead, the file. A new request, praise or a question is not a correction.
+Brief one subagent per slice, in parallel, with its files' paths only, copied from that list, however small the files; never read them yourself. Each reads its slice blind to the others, so a repeat across slices is not one reader's bias. It writes nothing. It returns each moment the user corrected the agent: the user's words quoted, what the agent had done, what the user wanted instead, the file. A new request, praise or a question is not a correction.
 
 ## 3. Keep what repeats
 
