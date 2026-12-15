@@ -22,7 +22,7 @@ Each line is one JSON record. A `"type":"user"` record whose content is a string
 
 Date each session by its first `timestamp`. One slice per calendar month; all in one month → one per week; more than 8 slices → merge neighbours down to 8.
 
-Brief one subagent per slice, in parallel, with its files' paths only, however small the files: each reads its slice blind to the others, so a repeat across slices is not one reader's bias. It reads them and writes nothing. It returns each moment the user corrected the agent: the user's words quoted, what the agent had done, what the user wanted instead, the file. A new request, praise or a question is not a correction.
+Brief one subagent per slice, in parallel, with its files' paths only (absolute, as the shell printed them; never `~` expanded by hand), however small the files: each reads its slice blind to the others, so a repeat across slices is not one reader's bias. It reads them and writes nothing. It returns each moment the user corrected the agent: the user's words quoted, what the agent had done, what the user wanted instead, the file. A new request, praise or a question is not a correction.
 
 ## 3. Keep what repeats
 
