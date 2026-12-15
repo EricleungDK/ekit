@@ -102,6 +102,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Fix rounds from commit bodies (#186): `ekit rounds` prints continue, redesign or stop from `round:`, `mech:` and `finding:` lines in `<base>..HEAD`; no skill restates the count; [CI doc](mech-review-ci.md#reading-a-run).
 
+- Driving guide and feature list (#187): `scenarios.py check` says `driving guide: proven by <id>` or `draft (<reason>)` for `.ekit/scenarios/GUIDE.md` and `no scenario: <name>` per uncovered `.ekit/scenarios/FEATURES.md` feature; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)

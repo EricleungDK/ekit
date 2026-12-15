@@ -1,13 +1,13 @@
 ---
 name: taste-it
-description: Verify a deliverable by using it as a real user, via black-box scenarios in .ekit/scenarios/. Use when acceptance criteria need a user run, when adding or changing scenarios, when a scenario fails, when a user reports a bug or the agent finds one in use, when a new app's features are described (seed scenarios before the code), or before calling a feature done in a repo with .ekit/scenarios/. Not /code-review (that reads code; this uses the result).
+description: Verify a deliverable by using it as a real user, via black-box scenarios in .ekit/scenarios/. Use when setting taste-it up for a repo, when acceptance criteria need a user run, when adding or changing scenarios, when a scenario fails, when a user reports a bug or the agent finds one in use, when a new app's features are described (seed scenarios before the code), or before calling a feature done in a repo with .ekit/scenarios/. Not /code-review (that reads code; this uses the result).
 ---
 
 Tests green ≠ "works": a **taster** (subagent, never the implementer) uses the deliverable as a real user; **scenarios** make that run repeatable. Separate gate from /code-review: review asks "is the code right", taste asks "does it work in use".
 
 ## 1. Brief the taster
 
-Black-box brief: only acceptance criteria + install/launch steps as a user gets them; no source, diff, implementer reasoning. Taster:
+Black-box brief: only acceptance criteria + the driving guide (`.ekit/scenarios/GUIDE.md`; none yet: §8 first) + install/launch steps as a user gets them; no source, diff, implementer reasoning. Taster:
 - **Real install** from the repo into the temp dir ([drivers.md](drivers.md)); never the source tree (editable), never global.
 - **Fresh temp dir** every run.
 - **Act as a user**: ordinary tools only.
@@ -32,9 +32,14 @@ Layout, committed in the repo:
 - **covers**: acceptance criteria ids/text
 - **steps**: what the user does
 - **expected**: observable result
-- **feature**: seeded scenario (§7) only: asked-for feature it proves, `- feature: <name>`; shared by that feature's scenarios
+- **feature**: user-facing feature it proves, `- feature: <name>` (a FEATURES.md name, §8); any scenario may carry it, every seeded one (§7) does; shared by that feature's scenarios
 
-Write the run file as `run.py` (hooks' Python, any OS). Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (`pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones still run where their shell exists. One run file per folder. `run.ps1` exit: its `exit N`, else 1 on a stopping error, else last native command's code; one handling a native command's failure ends `exit 0`. Scenario authors: write to the temp cwd only (a write into `EKIT_REPO` fails the run), and put files for a person (screenshots first) in `EKIT_ARTIFACT_DIR`. Runner:
+Write the run file as `run.py` (hooks' Python, any OS). Write `run.sh` (bash; Git Bash on Windows) or `run.ps1` (`pwsh`, else Windows PowerShell) only when the user asks for that shell; existing ones still run where their shell exists. One run file per folder. `run.ps1` exit: its `exit N`, else 1 on a stopping error, else last native command's code; one handling a native command's failure ends `exit 0`. Scenario authors: write to the temp cwd only (a write into `EKIT_REPO` fails the run), and put files for a person (screenshots first) in `EKIT_ARTIFACT_DIR`. New scenarios install and launch through the guide's helper (§8); code a second scenario would repeat goes into the helper. Three rules:
+- **Stop only what you started**: stop the process by the handle your launch returned, never by name or port.
+- **Cleanup keeps the evidence**: logs and output go to `EKIT_ARTIFACT_DIR` before teardown removes them.
+- **When the safe path is a dry-run, observe what it really skips**: assert the action did not happen (file still there, nothing sent), not only what it prints.
+
+Runner:
 - nothing under `fixtures/` is a scenario, even with its own run file
 - cwd: fresh temp dir; env `EKIT_REPO`, `EKIT_SCENARIO_DIR`, `EKIT_ARTIFACT_DIR`, `EKIT_PARENT_DIR` (child reuses parent's setup, fixtures)
 - sets `PYTHONDONTWRITEBYTECODE=1` (a bytecode-caching test must unset it: `unset`, `os.environ.pop`); drops caller's `PYTHONOPTIMIZE`, `PYTHONSAFEPATH`, `PYTHONINSPECT`
@@ -108,3 +113,20 @@ New app, or features described before their code: seed user-level scenarios firs
 6. Full `RUN run`, then `RUN check`. A seeding task (scenarios written, no feature built) reports with the finish skill's Done branch, by the §4 seeding bar: each proposal (written as proposed, as reworded, or rejected: not written), each written one's `RUN seeded` line, the `N of M features working` line `RUN check` printed.
 
 Seeded scenarios stay red until their feature works; `RUN run` and `RUN check` count them in `N of M features working`.
+
+## 8. Set up a repo: the driving guide
+
+No `.ekit/scenarios/GUIDE.md` yet, or the user asks to set taste-it up. Write beside the scenarios:
+
+1. **Helper** `.ekit/scenarios/drive.py` (`lib.sh` for shell run files): the install and launch code scenarios repeat, as functions: real install into the temp cwd ([drivers.md](drivers.md)), launch, wait until ready, stop what launch started.
+2. **Guide** `.ekit/scenarios/GUIDE.md`: `## Launch`, `## Ready`, `## Doctor` (how to tell this instance is worth driving: version, config, health), `## Drive` (what a user does with it), `## Cleanup`, then the field line `- proof: guide`. `## Launch` and `## Ready` name the helper's functions.
+3. **Features** `.ekit/scenarios/FEATURES.md`: one top-level `- <name>` per user-facing feature, the name alone.
+4. **Proof**: the proof scenario `guide`, SCENARIO.md + run.py that follows the guide end to end through the helper (launch, ready, doctor, one drive step, cleanup). Its run.py imports the helper:
+   ```python
+   import os, sys
+   sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+   import drive
+   ```
+5. **Prove** it: full `RUN run`, then `RUN check`. `FAIL guide`: fix guide, helper or scenario; run both again.
+
+Report the guide line `RUN check` printed: `driving guide: proven by guide` is the proof; otherwise report the guide as a draft, quoting the runner's `driving guide: draft (...)` line. Also each `no scenario: <name>` line: features no scenario's `- feature:` covers yet.

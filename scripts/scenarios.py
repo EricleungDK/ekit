@@ -11,6 +11,10 @@ seeded: the same read of ID and its children on the files as they are (a seeded 
 works); 2 also for a scenario with no `- feature:` line in its SCENARIO.md.
 A `- feature: <name>` line marks a scenario's feature: `run` (unfiltered) and `check` (fresh, full run) end with
 `N of M features working`, N the marked features whose scenarios all PASS; no line when none is marked.
+After it `check` says, on every verdict, whether the driving guide (.ekit/scenarios/GUIDE.md) is proven: `driving
+guide: proven by <id>` when the last full run on the files as they are has a PASS for its `- proof: <id>` scenario,
+else `driving guide: draft (<reason>)`; then `no scenario: <name>` for each `- <name>` of .ekit/scenarios/FEATURES.md
+that no scenario's feature line names (#187). Neither file: no line.
 
 Runs .ekit/scenarios/<slug>/run.py (the Python running this runner), run.sh (bash) or run.ps1 (PowerShell) in fresh
 temp dirs; evidence goes to <git dir>/ekit/ (or $EKIT_STATE/scenarios/<repo key>/).
@@ -413,9 +417,81 @@ def features_line(results, valid=True):
     for r in results:
         name = r.get("feature") if isinstance(r, dict) else None
         if isinstance(name, str) and name.split():
-            key = " ".join(name.split()).casefold()
+            key = name_key(name)
             works[key] = works.get(key, True) and valid and not r.get("reason")
     return f"{sum(works.values())} of {len(works)} features working" if works else None
+
+
+GUIDE, FEATURES_LIST = "GUIDE.md", "FEATURES.md"  # beside the scenarios (#187)
+BULLET = re.compile(r"^-[^\S\n]+(.*?)\s*$")  # a top-level `- <text>` line: FEATURES.md's feature
+PROOF = re.compile(r"^-[^\S\n]+proof[^\S\n]*:[^\S\n]*(.*?)\s*$")  # GUIDE.md's `- proof: <scenario id>`
+
+
+def fields(path):
+    """The lines of `path` outside fenced blocks and HTML comments (read as marker() reads SCENARIO.md); None when
+    there is no such file or it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    out, fence, comment = [], None, False
+    for line in text.lstrip("\ufeff").splitlines():
+        m = FENCE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+        elif comment:
+            comment = "-->" not in line
+        elif COMMENT_OPEN.match(line):  # opened where `<!--` starts a line; `<!-->` closes it there too
+            comment = "-->" not in line[line.index("<!--") + 2:]
+        elif m:
+            fence = m.group(1)
+        else:
+            out.append(line)
+    return out
+
+
+def name_key(name):
+    """a feature name as features_line compares it: spacing collapsed, case folded"""
+    return " ".join(name.split()).casefold()
+
+
+def guide_line(repo, proven):
+    """`driving guide: ...` of GUIDE.md, None without one. proven(id): the last full run on the files as they are has
+    a PASS for scenario `id`."""
+    lines = fields(os.path.join(root(repo), GUIDE))
+    if lines is None:
+        return None
+    ids = [m.group(1) for m in map(PROOF.match, lines) if m]
+    if not ids or not ids[0]:
+        return "driving guide: draft (no `- proof:` line)"
+    if ids[0] not in find(repo):
+        return f"driving guide: draft (proof scenario '{ids[0]}' does not exist)"
+    if not proven(ids[0]):
+        return f"driving guide: draft (proof scenario '{ids[0]}' has no PASS in a full run on the files as they are)"
+    return f"driving guide: proven by {ids[0]}"
+
+
+def uncovered(repo):
+    """`no scenario: <name>` for each FEATURES.md feature no scenario's `- feature:` marker names, in list order"""
+    lines = fields(os.path.join(root(repo), FEATURES_LIST))
+    if lines is None:
+        return []
+    covered = {name_key(n) for n, _ in (marker(repo, sid) for sid in find(repo)) if n}
+    out, seen = [], set()
+    for m in map(BULLET.match, lines):
+        if m and m.group(1) and name_key(m.group(1)) not in covered | seen:
+            seen.add(name_key(m.group(1)))
+            out.append(f"no scenario: {m.group(1)}")
+    return out
+
+
+def guide_and_features(repo, proven):
+    """check's lines after its features line: the guide's state, then each feature no scenario covers"""
+    line = guide_line(repo, proven)
+    for text in ([line] if line else []) + uncovered(repo):
+        print(text)
 
 
 def cmd_run(repo, only=None, by=None):
@@ -642,12 +718,14 @@ def cmd_check(repo):
         print(backing(rec))
         if rec.get("features"):
             print(rec["features"])
+        guide_and_features(repo, lambda sid: True)  # every scenario of these files passed
         return 0
     try:
         with open(os.path.join(outdir(repo), "results.json")) as f:
             res = json.load(f)
     except (OSError, ValueError):
         print("no results: run scenarios")
+        guide_and_features(repo, lambda sid: False)
         return 1
     ran = [r for r in res.get("scenarios") or [] if isinstance(r, dict)]
     failed = [r for r in ran if r.get("reason")]
@@ -673,6 +751,9 @@ def cmd_check(repo):
     line = features_line(ran, valid=not res.get("reason"))
     if line and fresh():  # after the verdict line, which the Stop gate reads first
         print(line)
+    # a run that modified the repo proves no scenario
+    guide_and_features(repo, lambda sid: not res.get("reason") and fresh() and any(
+        r.get("id") == sid and not r.get("reason") for r in ran))
     if rc and env_only and fresh():
         say_next("the last full run failed only on what this machine lacks: install it and run every scenario again "
                  "(`run`), or give a blocked report (`## Finish: blocked`) that names each scenario as verification "
