@@ -666,9 +666,9 @@ class TestDecisionLog(unittest.TestCase):
         self.assertIn("Evidence is a pointer that resolves", t)
 
     def test_each_moment_names_its_row_where_it_happens(self):
-        """the router line every run reaches, and the branch files of the moments themselves"""
+        """the router line at dispatch, before any agent runs, and the branch files of the moments themselves"""
         link = "[decision-log.md](decision-log.md)"
-        self.assertIn(link, section(read("SKILL.md"), "5. While agents run"))
+        self.assertIn(link, section(read("SKILL.md"), "4. Divide and dispatch"))
         item3 = flat(read("review-relay.md")).split("3. Must-fix findings", 1)[1].split("4. Rounds", 1)[0]
         self.assertIn(link, item3)
         self.assertIn(link, read("fix-loop.md"))

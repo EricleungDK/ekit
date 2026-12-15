@@ -33,12 +33,12 @@ Done when: a seam per outcome, a verify command per unit with tests.
 - Map the change first (Explore agent if unfamiliar). Units own disjoint files, map to checklist items, verify alone. Small change → one unit; split only where parallelism or context size earns it ([coordinate.md](coordinate.md)).
 - Before agents start, on the branch to be pushed, declare each verify command and the full suite: `ekit task-verify --repo <checkout> declare -- <command>`; `covers '<unit command>' -- <full suite>` lets the suite stand in for a unit. Undeclared, each runs.
 - One background agent per unit, independent ones in parallel, in one message; briefs from [brief-template.md](brief-template.md); every subagent (implementer, reviewer, taster) reads [worker-contract.md](worker-contract.md) first. **Subagents cannot spawn subagents.** Review, fan-out, research skills and workflows stay yours.
+- Dispatch, verdict, dropped finding, escalation → a row in [decision-log.md](decision-log.md).
 
-Done when: the user agreed the checklist, its units (name, files, items, verify command, depends on) and seams, and every unit has a running agent.
+Done when: the user agreed the checklist, its units (name, files, items, verify command, depends on), seams and verify commands, and every unit has a running agent.
 
 ## 5. While agents run
 
-- Each dispatch, review verdict, dropped finding, escalation → a row in [decision-log.md](decision-log.md).
 - A review request, a unit done without one, a push → [review-relay.md](review-relay.md).
 - A finding or failing entry → [fix-loop.md](fix-loop.md).
 - The review relay clean → [taste.md](taste.md).

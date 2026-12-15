@@ -14,7 +14,7 @@ Claude Code keeps each session as `<config>/projects/<slug>/<session id>.jsonl`:
 - `<config>`: `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Try both; use the first that has the folder.
 - `<slug>`: the working directory's absolute path, each character not a letter or digit replaced by `-` (`/home/me/my.app` → `-home-me-my-app`).
 
-List its files by absolute path, `ls -d "$HOME/.claude/projects/<slug>"/*.jsonl` (or `$CLAUDE_CONFIG_DIR`'s): the shell expands `$HOME`, never you. Read that folder only. Never another workspace's folder, and never the whole `projects/` folder (no `grep -r` over it). No folder, or no session in it → say so and stop.
+List its files by absolute path, `ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>"/*.jsonl`, else the same with `$HOME/.claude`: the shell expands the variables, never you. Read that folder only. Never another workspace's folder, and never the whole `projects/` folder (no `grep -r` over it). No folder, or no session in it → say so and stop.
 
 Each line is one JSON record. A `"type":"user"` record whose content is a string is what the user typed; `timestamp` dates it.
 
@@ -33,7 +33,7 @@ Group the corrections by what the user wanted, whatever the wording. A pattern c
 Ask mistake-to-check's first question of each pattern: can a machine decide it, yes or no, from files, the diff or an exit code, with no judgment?
 
 - **Yes: a check.** It goes to mistake-to-check, one pattern per run. Its sessions are the evidence; its second slice is the second example.
-- **No: a preference.** One imperative line in the user's own `<name>-mode` skill (`~/.claude/skills/<name>-mode/SKILL.md`, made if missing), outside this kit and the repo. Keep that skill short: a line per preference.
+- **No: a preference.** One imperative line in the user's own `<name>-mode` skill (`<config>/skills/<name>-mode/SKILL.md`, made if missing), outside this kit and the repo. Keep that skill short: a line per preference.
 
 ## 5. Confirm, then write
 
