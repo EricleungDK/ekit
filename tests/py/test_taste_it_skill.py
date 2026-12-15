@@ -65,16 +65,13 @@ class TestDrivingGuide(unittest.TestCase):
     """#187: a setup step writes the driving guide, its shared helper and the feature list, and proves the guide with
     one run of its proof scenario; tasters and scenario authors start from it."""
 
-    def test_the_description_says_when_to_set_up(self):
-        self.assertIn("setting taste-it up for a repo", read("taste-it", "SKILL.md").split("---")[1])
-
-    def test_the_setup_trigger_comes_after_the_triggers_that_were_there_before_it(self):
-        # #187 eval comparison: opening the description's `Use when` list with the setup trigger left taste-it unloaded
-        # in more bug-report runs; last in the list it was loaded as often as before, and the setup case still loaded it
+    def test_the_description_holds_no_setup_trigger(self):
+        # #187 eval comparison: a setup trigger in the description, first or last in its `Use when` list, left taste-it
+        # unloaded in more bug-report runs (80% loaded against 95%); a setup request names taste-it, and the setup case
+        # loaded it every time without one
         head = flat(read("taste-it", "SKILL.md").split("---")[1])
-        self.assertIn("Use when acceptance criteria need a user run, when adding or changing scenarios", head)
-        self.assertLess(head.index("when a user reports a bug"), head.index("when setting taste-it up for a repo"))
-        self.assertLess(head.index("before calling a feature done"), head.index("when setting taste-it up for a repo"))
+        self.assertNotIn("setting taste-it up", head)
+        self.assertNotIn("set up", head)
 
     def test_the_guide_has_the_five_sections_and_the_proof_line(self):
         s = setup()

@@ -1,6 +1,6 @@
 ---
 name: taste-it
-description: Verify a deliverable by using it as a real user, via black-box scenarios in .ekit/scenarios/. Use when acceptance criteria need a user run, when adding or changing scenarios, when a scenario fails, when a user reports a bug or the agent finds one in use, when a new app's features are described (seed scenarios before the code), before calling a feature done in a repo with .ekit/scenarios/, or when setting taste-it up for a repo. Not /code-review (that reads code; this uses the result).
+description: Verify a deliverable by using it as a real user, via black-box scenarios in .ekit/scenarios/. Use when acceptance criteria need a user run, when adding or changing scenarios, when a scenario fails, when a user reports a bug or the agent finds one in use, when a new app's features are described (seed scenarios before the code), or before calling a feature done in a repo with .ekit/scenarios/. Not /code-review (that reads code; this uses the result).
 ---
 
 Tests green ≠ "works": a **taster** (subagent, never the implementer) uses the deliverable as a real user; **scenarios** make that run repeatable. Separate gate from /code-review: review asks "is the code right", taste asks "does it work in use".
