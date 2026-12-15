@@ -12,3 +12,4 @@
   7. Which plan judges: a setup PR (base has manifests and no plan; the PR adds the plan and an adapter file only) exit 0; a PR adding `cli/Cargo.toml` with its entry exit 1 naming only `cli/Cargo.toml` (also with no plan on base); the entry first (plan-only PR, exit 0), then the manifest (exit 0, its checks start); a PR that only fixes an adapter file's `manifests` exit 0; the same fix with a new manifest exit 1.
 - expected: exit codes, entries and messages as above; no traceback; nothing written into the kit repo.
 - children: malformed, retiring-age, waive, target-os, session-start
+- feature: stack plan

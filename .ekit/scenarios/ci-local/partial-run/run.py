@@ -5,21 +5,18 @@ import stat
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
+
 HERE = os.getcwd()
 KIT = os.path.join(HERE, "kit")
 BIN = os.path.join(HERE, "bin")
-ENV = dict(os.environ, EKIT_STATE=os.path.join(HERE, "state"), GIT_CONFIG_GLOBAL=os.devnull,
-           GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", HOME=os.path.join(HERE, "home"))
-os.makedirs(ENV["HOME"], exist_ok=True)
+ENV = drive.isolated_env(home=True)
 LINE = "not run here for this base: "
 TAIL = " (left out by --step; a change under scripts/ runs every step: verification debt)"
 STEPS = ("mech", "suite", "r3", "scenarios")  # CI's order
 VERDICT = re.compile(r"^(mech|suite|r3|scenarios): (passed|failed|not run here): ")
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+fail = drive.fail
 
 
 def sh(*args):
@@ -93,7 +90,7 @@ def derived(label, rc, out, steps, unrunnable_ok=False):
 
 
 # step 1: a developer's checkout, with one quick scenario in place of the real set
-subprocess.run(["git", "clone", "-q", os.environ["EKIT_REPO"], KIT], env=ENV, check=True, timeout=300)
+drive.clone_kit(KIT, ENV)
 sh("git", "checkout", "-q", "-b", "base")
 sh("git", "rm", "-rq", ".ekit/scenarios")
 write(".ekit/scenarios/ok/run.py", "print('ok')\n")

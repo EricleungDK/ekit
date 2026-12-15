@@ -5,15 +5,13 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))
+import drive  # noqa: E402 - the sys.path line above has to run first
+
 HERE = os.getcwd()
 KIT = os.path.join(HERE, "kit")
-ENV = dict(os.environ, EKIT_STATE=os.path.join(HERE, "state"), GIT_CONFIG_GLOBAL=os.devnull,
-           GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-
-
-def fail(msg):
-    sys.exit(f"ASSERT FAILED: {msg}")
+ENV = drive.isolated_env()
+fail = drive.fail
 
 
 def run(args, cwd=None):
@@ -36,7 +34,7 @@ def section(text, heading):
     return rest[: end.start()] if end else rest
 
 
-sh(["git", "clone", "-q", os.environ["EKIT_REPO"], KIT])
+drive.clone_kit(KIT, ENV)
 skill_path = os.path.join(KIT, "skills", "mistake-to-check", "SKILL.md")
 if not os.path.isfile(skill_path):
     fail("the kit ships no skills/mistake-to-check/SKILL.md")

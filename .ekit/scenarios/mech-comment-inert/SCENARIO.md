@@ -9,3 +9,4 @@
   4. `mech-comment.py --pr 1 --head <sha> --envelope r2=... --envelope mutants=...` against the kit's fake GitHub.
 - expected: exit 1; above the JSON block, no line's text outside code spans holds `@octocat`, `<img`, `<!--`, `](`, `www.`, `https://` or `Owned`; no heading but `## mech-review`, no list item; three entry rows of 5 cells each, the two hostile file names shown as code; one `Did not run:` line naming R3, at most 300 characters; no raw U+202E or U+200B, their `\u` escapes shown.
 - children: plain
+- feature: mech-review comment
