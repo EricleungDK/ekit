@@ -485,7 +485,7 @@ class TestMustFixNeedsAFailingRun(unittest.TestCase):
     def test_reviewer_gives_the_command_and_its_output_with_each_must_fix_finding(self):
         report = role("Reviewer").split("Report:", 1)[1]
         self.assertIn("Each must-fix finding carries the command that shows the failure and that command's output, "
-                      "copied from your run; a finding without both is a follow-up", report)
+                      "copied from your run; a finding without both, a plausible one too, is a follow-up", report)
 
     def test_reviewer_is_told_no_findings_is_a_valid_result(self):
         report = role("Reviewer").split("Report:", 1)[1]
