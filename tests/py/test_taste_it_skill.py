@@ -46,7 +46,8 @@ def field_list():
 
 
 def setup():
-    return flat(section(read("taste-it", "SKILL.md"), "8. Set up a repo: the driving guide"))
+    """the setup step, in setup.md: SKILL.md's §8 only points there"""
+    return flat(read("taste-it", "setup.md"))
 
 
 class TestFeatureField(unittest.TestCase):
@@ -85,7 +86,7 @@ class TestDrivingGuide(unittest.TestCase):
         self.assertIn("`.ekit/scenarios/FEATURES.md`: one top-level `- <name>` per user-facing feature", setup())
 
     def test_the_proof_scenario_imports_the_helper(self):
-        s = section(read("taste-it", "SKILL.md"), "8. Set up a repo: the driving guide")
+        s = read("taste-it", "setup.md")
         self.assertRegex(s, re.escape('sys.path.insert(0, os.path.join(os.environ["EKIT_REPO"], ".ekit", "scenarios"))')
                          + r"\n\s*import drive\n")
         self.assertIn("proof scenario `guide`", flat(s))
@@ -111,6 +112,13 @@ class TestDrivingGuide(unittest.TestCase):
         self.assertIn("Only when the user asks to set taste-it up for a repo, or to write or prove its driving guide",
                       s)
         self.assertNotIn("No `.ekit/scenarios/GUIDE.md` yet", s)
+
+    def test_skill_md_only_points_to_the_setup_step(self):
+        # #187 eval comparison: the setup steps in SKILL.md itself lowered the act cases (bug report, can't-fail,
+        # reuse) on tasks that never set a repo up; in setup.md they no longer did
+        s = flat(section(read("taste-it", "SKILL.md"), "8. Set up a repo: the driving guide")).strip()
+        self.assertEqual(s, "Only when the user asks to set taste-it up for a repo, or to write or prove its driving "
+                            "guide: follow [setup.md](setup.md).")
 
     def test_a_task_in_a_repo_with_no_guide_writes_none(self):
         text = read("taste-it", "SKILL.md")
