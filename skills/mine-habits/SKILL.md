@@ -22,7 +22,7 @@ Each line is one JSON record. A `"type":"user"` record whose content is a string
 
 Date each session by its first `timestamp`. One slice per calendar month; all in one month → one per week; more than 8 slices → merge neighbours down to 8.
 
-Brief one subagent per slice, in parallel, with its files' paths only (absolute, as the shell printed them; never `~` expanded by hand), however small the files: each reads its slice blind to the others, so a repeat across slices is not one reader's bias. It reads them and writes nothing. It returns each moment the user corrected the agent: the user's words quoted, what the agent had done, what the user wanted instead, the file. A new request, praise or a question is not a correction.
+Brief one subagent per slice, in parallel, with its files' paths only (absolute, as the shell printed them; never `~` expanded by hand), however small the files; never read them yourself. Each reads its slice blind to the others, so a repeat across slices is not one reader's bias. It writes nothing. It returns each moment the user corrected the agent: the user's words quoted, what the agent had done, what the user wanted instead, the file. A new request, praise or a question is not a correction.
 
 ## 3. Keep what repeats
 
@@ -37,7 +37,7 @@ Ask mistake-to-check's first question of each pattern: can a machine decide it, 
 
 ## 5. Confirm, then write
 
-Show one row per pattern: what the user wants, its slices, check or preference, and the line or the check. Then ask by multiple choice (AskUserQuestion where there is one, else numbered options, and end the turn): which to write, and `<name>` if unknown.
+Show one row per pattern: what the user wants, its slices, check or preference, and the line or the check. Then ask by multiple choice (AskUserQuestion where there is one, else one numbered option per line, such as all, each alone, none; end the turn): which to write, and `<name>` if unknown.
 
 Nothing is written before the answer: no file, no mistake-to-check run, no scratch file. A go-ahead given before the user saw the list is not an answer: ask anyway.
 
