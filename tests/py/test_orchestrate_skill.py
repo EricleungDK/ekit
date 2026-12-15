@@ -478,6 +478,26 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
         self.assertIn("a first review, or a round touching any other file, keeps reviewer subagents", s)
 
 
+class TestMustFixNeedsAFailingRun(unittest.TestCase):
+    """#188: a finding is must-fix only with the command and the output that show the failure; one without is a
+    follow-up line and starts no round. No findings is a valid result."""
+
+    def test_reviewer_gives_the_command_and_its_output_with_each_must_fix_finding(self):
+        report = role("Reviewer").split("Report:", 1)[1]
+        self.assertIn("Each must-fix finding carries the command that shows the failure and that command's output, "
+                      "copied from your run; a finding without both is a follow-up", report)
+
+    def test_reviewer_is_told_no_findings_is_a_valid_result(self):
+        report = role("Reviewer").split("Report:", 1)[1]
+        self.assertIn("No findings is a valid result", report)
+
+    def test_relay_sends_back_only_must_fix_findings_with_a_failing_run(self):
+        item3 = flat(read("review-relay.md")).split("3. Must-fix findings", 1)[1].split("4. Rounds", 1)[0]
+        self.assertIn("A finding is must-fix only with the command and the output that show the failure, as the "
+                      "reviewer ran it; one without both is a follow-up line in your finish report and starts no "
+                      "round, whatever its verdict says", item3)
+
+
 BRANCHES = ("github.md", "review-relay.md", "fix-loop.md", "taste.md", "ci-rounds.md", "adapter-fix.md",
             "human-gates.md", "coordinate.md", "close.md", "free-form.md")
 
