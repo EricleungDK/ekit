@@ -1421,6 +1421,117 @@ class TestFeatures(unittest.TestCase):
         self.assertIn("seeded ID", err.getvalue())
 
 
+GUIDE = "## Launch\ndrive.launch()\n## Ready\ndrive.ready()\n## Doctor\n## Drive\n## Cleanup\n- proof: guide\n"
+
+
+class TestGuideAndFeatures(unittest.TestCase):
+    """#187: `check` says whether the driving guide (.ekit/scenarios/GUIDE.md) is proven by a run of its proof scenario,
+    and names each feature of .ekit/scenarios/FEATURES.md that no scenario marks, after the features line."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = os.path.join(os.path.realpath(self.tmp.name), "repo")
+        os.makedirs(os.path.join(self.repo, ".ekit", "scenarios"))
+        git(self.repo, "init", "-q")
+        p = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(self.tmp.name), "state")})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def scenario(self, sid, body, feature=None):
+        os.makedirs(os.path.join(self.repo, ".ekit", "scenarios", sid), exist_ok=True)
+        marker = f"- feature: {feature}\n" if feature else ""
+        write(self.repo, f".ekit/scenarios/{sid}/SCENARIO.md", f"- story: s\n{marker}")
+        write(self.repo, f".ekit/scenarios/{sid}/run.py", body)
+
+    def cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as e:
+            scenarios.main(["--repo", self.repo, *args])
+        return int(e.exception.code or 0), out.getvalue()
+
+    def test_check_names_each_listed_feature_no_scenario_marks_in_list_order_after_the_features_line(self):
+        write(self.repo, ".ekit/scenarios/FEATURES.md",
+              "# Features\n\n- Add a note\n- list  notes\n- delete a note\n- export\n")
+        self.scenario("add", PASSES, "add a NOTE")  # case and spacing aside, the same name
+        self.scenario("tidy", PASSES, "export")  # any scenario's marker covers it, seeded or not
+        self.cli("run")
+        self.assertEqual(backed(self.cli("check")),
+                         (0, "2 of 2 features working\nno scenario: list  notes\nno scenario: delete a note\n"))
+
+    def test_only_top_level_bullets_outside_fences_and_comments_are_features(self):
+        write(self.repo, ".ekit/scenarios/FEATURES.md",
+              "\ufeff- search\n  - nested detail\n* star bullet\n````\n- fenced\n```\n~~~~\n- still fenced\n````\n"
+              "~~~\n- tilde fenced\n~~~\n<!--\n- commented\n-->\n<!-- one line --> \n- \n- sort\n")
+        self.scenario("tidy", PASSES)
+        self.cli("run")
+        self.assertEqual(backed(self.cli("check")), (0, "no scenario: search\nno scenario: sort\n"))
+
+    def test_a_feature_listed_twice_is_named_once(self):
+        write(self.repo, ".ekit/scenarios/FEATURES.md", "- search\n- Search\n")
+        self.scenario("tidy", PASSES)
+        self.cli("run")
+        self.assertEqual(backed(self.cli("check")), (0, "no scenario: search\n"))
+
+    def test_a_full_pass_on_the_files_as_they_are_proves_the_guide(self):
+        write(self.repo, ".ekit/scenarios/GUIDE.md", GUIDE)
+        write(self.repo, ".ekit/scenarios/FEATURES.md", "- search\n")
+        self.scenario("guide", PASSES)
+        self.cli("run")
+        self.assertEqual(backed(self.cli("check")), (0, "driving guide: proven by guide\nno scenario: search\n"))
+
+    def test_a_fresh_full_run_with_a_pass_for_the_proof_proves_it_beside_another_scenarios_fail(self):
+        write(self.repo, ".ekit/scenarios/GUIDE.md", GUIDE)
+        self.scenario("guide", PASSES)
+        self.scenario("search", FAILS, "search")
+        self.cli("run")
+        self.assertEqual(self.cli("check"),
+                         (1, "last run FAIL\n0 of 1 features working\ndriving guide: proven by guide\n"))
+
+    def test_the_guide_is_a_draft_naming_why_on_every_verdict(self):
+        draft = "driving guide: draft (proof scenario 'guide' has no PASS in a full run on the files as they are)\n"
+        cases = (
+            ("no proof line", GUIDE.replace("- proof: guide\n", ""), PASSES, ("run",), None,
+             (0, "driving guide: draft (no `- proof:` line)\n")),
+            ("an empty proof line", GUIDE.replace("guide\n", "\n"), PASSES, ("run",), None,
+             (0, "driving guide: draft (no `- proof:` line)\n")),
+            ("no such scenario", GUIDE.replace("guide\n", "missing\n"), PASSES, ("run",), None,
+             (0, "driving guide: draft (proof scenario 'missing' does not exist)\n")),
+            ("proof failed", GUIDE, FAILS, ("run",), None, (1, "last run FAIL\n" + draft)),
+            ("stale", GUIDE, PASSES, ("run",), "app.py", (1, "stale: tree changed since run\n" + draft)),
+            ("partial", GUIDE, PASSES, ("run", "guide"), None,
+             (1, "partial run: only 'guide' was run; run all scenarios\n" + draft)),
+            ("never run", GUIDE, PASSES, (), None, (1, "no results: run scenarios\n" + draft)),
+        )
+        for name, guide, body, run, edit, expected in cases:
+            with self.subTest(name):
+                shutil.rmtree(os.path.join(os.path.realpath(self.tmp.name), "state"), ignore_errors=True)
+                write(self.repo, ".ekit/scenarios/GUIDE.md", guide)
+                self.scenario("guide", body)
+                if run:
+                    self.cli(*run)
+                if edit:
+                    write(self.repo, edit, "edited since the run\n")
+                self.assertEqual(backed(self.cli("check")), expected)
+                if edit:
+                    os.remove(os.path.join(self.repo, edit))
+
+    def test_a_proof_line_inside_a_fence_or_a_comment_is_text(self):
+        write(self.repo, ".ekit/scenarios/GUIDE.md", "## Launch\n```\n- proof: guide\n```\n<!--\n- proof: guide\n-->\n")
+        self.scenario("guide", PASSES)
+        self.cli("run")
+        self.assertEqual(backed(self.cli("check")), (0, "driving guide: draft (no `- proof:` line)\n"))
+
+    def test_a_run_that_modified_the_repo_proves_no_guide(self):
+        write(self.repo, ".ekit/scenarios/GUIDE.md", GUIDE)
+        self.scenario("guide", "import os\nopen(os.path.join(os.environ['EKIT_REPO'], 'out.txt'), 'w').close()\n")
+        self.cli("run")
+        os.remove(os.path.join(self.repo, "out.txt"))  # the files are as they were: the run is fresh, and failed
+        self.assertEqual(self.cli("check"), (1, "last run FAIL\ndriving guide: draft (proof scenario 'guide' has no "
+                                                "PASS in a full run on the files as they are)\n"))
+
+
 class TestPrune(unittest.TestCase):
     NOW = 1_800_000_000
 
