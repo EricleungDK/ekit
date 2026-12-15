@@ -14,4 +14,4 @@ Append one row with `>>`, time from `date -u +%FT%TZ`, at each:
 - dropped finding: its `file:line` and the command that showed it false;
 - escalation: the entry id, the `ekit rounds` stderr line or the Needs-you row.
 
-Evidence is a pointer that resolves: a commit SHA, an entry id, a `file:line`, an agent id. Never edit a row: a new row names the wrong one and supersedes it.
+Evidence is a pointer that resolves: a commit SHA, an entry id, a `file:line`, an agent id. Never edit a row: a new row names the wrong one and supersedes it. Your finish report's lines name the log by its path.

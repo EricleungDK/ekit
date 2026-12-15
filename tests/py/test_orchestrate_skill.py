@@ -676,3 +676,5 @@ class TestDecisionLog(unittest.TestCase):
 
     def test_the_finish_report_links_the_log(self):
         self.assertIn("links the decision log by its path", flat(read("close.md")))
+        # a run that drops a finding mid-run writes its report lines then, before close.md (#190's eval: 0/2 linked)
+        self.assertIn("Your finish report's lines name the log by its path.", flat(read("decision-log.md")))
