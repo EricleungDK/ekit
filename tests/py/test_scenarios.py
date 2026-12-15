@@ -1474,6 +1474,17 @@ class TestGuideAndFeatures(unittest.TestCase):
         self.cli("run")
         self.assertEqual(backed(self.cli("check")), (0, "no scenario: search\n"))
 
+    def test_guide_and_features_read_past_a_bom_bytes_that_are_not_utf_8_and_spacing_inside_a_name(self):
+        for name, data in ((".ekit/scenarios/GUIDE.md", b"\xef\xbb\xbf- proof: guide\n## Launch caf\xe9\n"),
+                           (".ekit/scenarios/FEATURES.md", b"\xef\xbb\xbf- caf\xe9\n- Full  Text\tsearch\n- sort\n")):
+            with open(os.path.join(self.repo, name), "wb") as f:
+                f.write(data)
+        self.scenario("guide", PASSES, "full text search")
+        self.cli("run")
+        self.assertEqual(backed(self.cli("check")),
+                         (0, "1 of 1 features working\ndriving guide: proven by guide\n"
+                             "no scenario: caf\ufffd\nno scenario: sort\n"))
+
     def test_a_full_pass_on_the_files_as_they_are_proves_the_guide(self):
         write(self.repo, ".ekit/scenarios/GUIDE.md", GUIDE)
         write(self.repo, ".ekit/scenarios/FEATURES.md", "- search\n")
