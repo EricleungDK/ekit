@@ -68,6 +68,14 @@ class TestDrivingGuide(unittest.TestCase):
     def test_the_description_says_when_to_set_up(self):
         self.assertIn("setting taste-it up for a repo", read("taste-it", "SKILL.md").split("---")[1])
 
+    def test_the_setup_trigger_comes_after_the_triggers_that_were_there_before_it(self):
+        # #187 eval comparison: opening the description's `Use when` list with the setup trigger left taste-it unloaded
+        # in more bug-report runs; last in the list it was loaded as often as before, and the setup case still loaded it
+        head = flat(read("taste-it", "SKILL.md").split("---")[1])
+        self.assertIn("Use when acceptance criteria need a user run, when adding or changing scenarios", head)
+        self.assertLess(head.index("when a user reports a bug"), head.index("when setting taste-it up for a repo"))
+        self.assertLess(head.index("before calling a feature done"), head.index("when setting taste-it up for a repo"))
+
     def test_the_guide_has_the_five_sections_and_the_proof_line(self):
         s = setup()
         self.assertIn("`.ekit/scenarios/GUIDE.md`", s)
