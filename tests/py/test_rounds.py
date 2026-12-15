@@ -206,6 +206,7 @@ class Refusals(unittest.TestCase):
             ("no key and no source", ["--repo", repo.path, "--base", repo.base], "usage:"),
             ("an unknown source", ["--repo", repo.path, "--base", repo.base, "--source", "lint"], "usage:"),
             ("no base", ["--repo", repo.path, "--mech", "R2-1"], "usage:"),
+            ("no repo", ["--base", repo.base, "--mech", "R2-1"], "usage:"),
             ("not a git repo", ["--repo", outside.name, "--base", "HEAD", "--mech", "R2-1"], "not a git repo"),
             ("a base that names no commit", ["--repo", repo.path, "--base", "no-such-ref", "--mech", "R2-1"],
              "names no commit"),

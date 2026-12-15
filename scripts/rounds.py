@@ -52,9 +52,8 @@ def bodies(repo, base, head):
 
 
 def commit_of(repo, ref):
-    """the full SHA ref names, None when it names no commit"""
-    rc, out = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    return None if rc else out.strip()
+    """the full SHA ref names; empty when it names no commit or repo is no git repo (`--quiet`: no output then)"""
+    return git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[1].strip()
 
 
 def refuse(text):
@@ -96,11 +95,9 @@ def main(argv):
             p.error(f"--{kind}: an empty key names nothing")
         if "\n" in key or "\r" in key:
             p.error(f"--{kind} {key!r}: a key is one line, with no line break")
-    if git(a.repo, "rev-parse", "--git-dir")[0]:
-        return refuse(f"{a.repo} is not a git repo")
     base, head = commit_of(a.repo, a.base), commit_of(a.repo, a.head)
     if not base:
-        return refuse(f"--base {a.base} names no commit in {a.repo}")
+        return refuse(f"--base {a.base} names no commit in {a.repo}, or {a.repo} is not a git repo")
     if not head:
         return refuse(f"--head {a.head} names no commit in {a.repo} (an unborn branch checked out?): pass --head "
                       f"<the branch or SHA judged>")
