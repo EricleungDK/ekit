@@ -34,6 +34,19 @@ if not entry or not os.path.isfile(entry[-1]) or os.path.basename(entry[-1]) != 
 why = drive.doctor(start, entry, sample, env)
 if why:
     fail(f"doctor says the real install is not worth driving: {why}")
+# a host with python3 but no bare `python` (nor jq, rg, gh): preflight advises, the instance is still worth driving
+PY3_ONLY = os.path.join(HERE, "python3-only")
+os.makedirs(PY3_ONLY)
+for name in ("python3", "bash", "git"):
+    os.symlink(os.path.realpath(shutil.which(name)), os.path.join(PY3_ONLY, name))
+py3 = dict(env, PATH=PY3_ONLY)
+start3 = drive.hook(sample, "SessionStart", "s3", py3)
+print(f"SessionStart with python3 only: exit {start3.returncode}\n{drive.context(start3)}\n{start3.stderr}")
+if "⚠ python: missing" not in drive.context(start3):
+    fail("setup: preflight gave no `⚠ python: missing` advisory on a PATH with python3 but no python")
+why3 = drive.doctor(start3, drive.entry_command(drive.context(start3)), sample, py3)
+if why3:
+    fail(f"doctor says a host with python3 but no bare `python` is not worth driving: {why3}")
 # a host whose PATH has bash but no Python: the doctor says so
 BASH_ONLY = os.path.join(HERE, "bash-only")
 os.makedirs(BASH_ONLY)

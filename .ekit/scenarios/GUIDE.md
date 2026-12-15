@@ -19,7 +19,7 @@ The install took when `install.sh` exits 0 and prints `ekit installed into <samp
 
 ## Doctor
 
-Fire the installed SessionStart hook (`drive.hook(sample, "SessionStart", ...)`, `hook SessionStart <session>`). Its context carries the `[ekit] Entry command:` line (`drive.entry_command`) and `[ekit] Preflight (this env):`, one `⚠` line per problem. The instance is not worth driving when the hook fails or prints `[ekit] no Python 3.9+ found`, the context has no entry command, preflight warns about python or git, or the entry command run alone does not list the `scenarios` tool (`drive.doctor` names each). A `⚠` for another tool (jq, rg, gh) leaves it worth driving: a scenario that needs that tool is unrunnable here, verification debt, never a pass.
+Fire the installed SessionStart hook (`drive.hook(sample, "SessionStart", ...)`, `hook SessionStart <session>`). Its context carries the `[ekit] Entry command:` line (`drive.entry_command`) and `[ekit] Preflight (this env):`, one `⚠` line per problem. The instance is not worth driving only when the hook fails or prints `[ekit] no Python 3.9+ found`, the context has no entry command, or the entry command run alone does not list the `scenarios` tool (`drive.doctor` names each). Preflight's `⚠` lines are advice and leave it worth driving: no bare `python` beside python3, git identity advice, a missing jq, rg or gh. A scenario that needs a missing tool is unrunnable here, verification debt, never a pass.
 
 ## Drive
 

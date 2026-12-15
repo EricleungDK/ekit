@@ -141,15 +141,14 @@ def ekit(entry, *args, cwd, env):
 
 def doctor(start, entry, cwd, env):
     """whether this instance is worth driving: what makes it not (empty: worth it). start: the SessionStart hook
-    run. Not worth it: the hook failed or found no Python, the context has no entry command, preflight warns that
-    python or git is missing or unusable, or the entry command alone does not list the scenarios tool"""
+    run. Not worth it, and only then: the hook failed or found no Python 3.9+, the context has no entry command, or
+    the entry command alone does not list the scenarios tool. Preflight's `⚠` lines are advice (no bare `python`
+    beside python3, git identity, a missing jq or gh): never a reason here"""
     why = []
     if start.returncode:
         why.append(f"SessionStart hook exit {start.returncode}: {start.stderr.strip()[-300:]}")
     if NO_PYTHON in start.stdout + start.stderr:
         why.append("the hooks found no Python 3.9+")
-    ctx = context(start)
-    why += [f"preflight: {x.strip()}" for x in ctx.splitlines() if x.strip().startswith(("⚠ python", "⚠ git"))]
     if entry is None:
         why.append("no `[ekit] Entry command:` line in the session context")
         return why
