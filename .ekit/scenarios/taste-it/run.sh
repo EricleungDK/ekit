@@ -10,6 +10,13 @@ grep -q '^description: .\{20,\}' "$f" || fail "no description frontmatter"
 for l in $(grep -o '](\([^)#]*\))' "$f" | sed 's/](\(.*\))/\1/'); do
   [[ $l == http* ]] || [[ -f $SAMPLE/.claude/skills/taste-it/$l ]] || fail "broken link $l"; done
 grep -q 'drivers.md' "$f" || fail "SKILL.md does not link drivers.md"
+# #187: the three author rules a scenario author reads
+for rule in 'stop only what you started' 'cleanup keeps the evidence' 'when the safe path is a dry-run, observe what it really skips'; do
+  grep -qiF -- "$rule" "$f" || fail "installed SKILL.md lacks the author rule: $rule"; done
+# #187: the setup step writes the driving guide (five sections, a proof line) and the features list, proves it with a run
+for want in '.ekit/scenarios/GUIDE.md' '## Launch' '## Ready' '## Doctor' '## Drive' '## Cleanup' '- proof:' \
+    'FEATURES.md' 'driving guide: proven by' 'driving guide: draft' 'no scenario: <name>'; do
+  grep -qF -- "$want" "$f" || fail "installed SKILL.md's setup step lacks: $want"; done
 ctx=$(hook SessionStart st1 | jq -er .hookSpecificOutput.additionalContext) || fail "no additionalContext"
 hasnt ctx "$ctx" "taste-it"
 hasnt ctx "$ctx" "[ekit] Scenario runner:"

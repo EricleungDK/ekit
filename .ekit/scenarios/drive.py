@@ -108,6 +108,40 @@ def ready(sample, env):
     return missing
 
 
+def launch(sample, env):
+    """Launch, Ready and Doctor in one, for a scenario that drives the kit past them: the sample repo at `sample`,
+    the real install into it, ready, then the SessionStart hook; returns the entry command (argv). Exits with a
+    `setup:` line naming the step that went wrong (the guide scenario asserts each step on its own)"""
+    sample_repo(sample, env)
+    r = install_kit(sample, env)
+    if r.returncode:
+        sys.exit(f"setup: install.sh exit {r.returncode}: {r.stdout}{r.stderr}")
+    missing = ready(sample, env)
+    if missing:
+        sys.exit(f"setup: install not ready: {missing}")
+    start = hook(sample, "SessionStart", "launch", env)
+    entry = entry_command(context(start))
+    why = doctor(start, entry, sample, env)
+    if why:
+        sys.exit(f"setup: not worth driving: {why}")
+    return entry
+
+
+def add_scenario(sample, sid, code, feature=None, md=""):
+    """a documented run.py scenario `sid` (a/b: a child) in the sample's .ekit/scenarios: `code` is its run.py,
+    `feature` its `- feature:` line (None: none), `md` more SCENARIO.md text; returns its folder"""
+    d = os.path.join(sample, ".ekit", "scenarios", *sid.split("/"))
+    os.makedirs(d, exist_ok=True)
+    text = f"# {sid}\n\n- story: s\n- covers: c\n- steps: s\n- expected: e\n"
+    if feature is not None:
+        text += f"- feature: {feature}\n"
+    with open(os.path.join(d, "SCENARIO.md"), "w", newline="\n") as f:
+        f.write(text + md)
+    with open(os.path.join(d, "run.py"), "w", newline="\n") as f:
+        f.write(code + "\n")
+    return d
+
+
 def hook_cmd(sample, event):
     """lib.sh's hook_cmd: the installed command for an event, read from the sample's settings.json"""
     return json.load(open(os.path.join(sample, ".claude", "settings.json")))["hooks"][event][0]["hooks"][0]["command"]
