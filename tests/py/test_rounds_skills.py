@@ -86,6 +86,18 @@ class NoSkillRestatesTheRule(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertIn(head, flat(os.path.join(SKILLS, "orchestrate-agent", name)))
 
+    def test_failure_triage_runs_the_call_while_it_triages_not_in_its_plan(self):
+        """#186's eval comparison: triage-mech-3x asked for a plan only; both head runs wrote `ekit rounds` into the
+        plan as step 1, never ran it, and planned a 3rd fix the base's runs had stopped"""
+        text = flat(os.path.join(SKILLS, "failure-triage", "mech.md"))
+        gate = text.split("## Gate", 1)[1].split("## Class map", 1)[0]
+        self.assertIn("4. `severity: fail` → run its `ekit rounds` call now ([Rounds](#rounds)), then classify below.",
+                      gate)
+        rounds = text.split("## Rounds", 1)[1]
+        self.assertIn("Run it during the triage, before the answer opens, a plan-only ask included: it only reads git.",
+                      rounds)
+        self.assertIn("`stop` → no fix: the entry's label is `Needs-you`", rounds)
+
     def test_other_budgets_are_not_the_rule(self):
         """ci-doctor's repair budget reads as before: the patterns above leave it alone"""
         repair = flat(os.path.join(SKILLS, "ci-doctor", "repair.md"))
