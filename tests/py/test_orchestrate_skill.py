@@ -479,7 +479,7 @@ class TestRelaySpendsFewerRounds(unittest.TestCase):
 
 
 BRANCHES = ("github.md", "review-relay.md", "fix-loop.md", "taste.md", "ci-rounds.md", "adapter-fix.md",
-            "human-gates.md", "coordinate.md", "close.md", "free-form.md")
+            "human-gates.md", "coordinate.md", "close.md", "free-form.md", "decision-log.md")
 
 
 def router_words():
@@ -646,3 +646,33 @@ class TestTicks(unittest.TestCase):
         s = self.verify()
         self.assertIn("quotes each failing or open entry whole (id, file, line, problem, hint, forbidden) and, inside "
                       "it, the sentence \"Your fix commit carries body line `mech: <id>`.\"", s)
+
+
+class TestDecisionLog(unittest.TestCase):
+    """#190: after a long run the owner reads what was decided and why: one append-only row per decision, linked from
+    the finish report."""
+
+    def test_the_log_is_one_append_only_file_in_the_common_git_dir(self):
+        t = flat(read("decision-log.md"))
+        self.assertIn("`$(git rev-parse --git-common-dir)/ekit/decisions.md`", t)
+        self.assertIn("| Time | Unit | Decision | Reason | Evidence | Result |", t)
+        self.assertIn("Never edit a row: a new row names the wrong one and supersedes it.", t)
+
+    def test_a_row_at_each_dispatch_verdict_dropped_finding_and_escalation(self):
+        t = flat(read("decision-log.md"))
+        for moment in ("dispatch:", "review verdict:", "dropped finding:", "escalation:"):
+            with self.subTest(moment=moment):
+                self.assertIn(moment, t)
+        self.assertIn("Evidence is a pointer that resolves", t)
+
+    def test_each_moment_names_its_row_where_it_happens(self):
+        """the router line every run reaches, and the branch files of the moments themselves"""
+        link = "[decision-log.md](decision-log.md)"
+        self.assertIn(link, section(read("SKILL.md"), "5. While agents run"))
+        item3 = flat(read("review-relay.md")).split("3. Must-fix findings", 1)[1].split("4. Rounds", 1)[0]
+        self.assertIn(link, item3)
+        self.assertIn(link, read("fix-loop.md"))
+        self.assertIn(link, read("human-gates.md"))
+
+    def test_the_finish_report_links_the_log(self):
+        self.assertIn("links the decision log by its path", flat(read("close.md")))
