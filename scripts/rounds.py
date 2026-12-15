@@ -43,17 +43,15 @@ def bodies(repo, base, head):
     if rc:
         return None
     commits = []
-    for record in out.split("\0"):
-        if record.strip():
-            sha, _, message = record.partition("\n")
-            body = message.split("\n", 1)[1:]
-            commits.append((sha, {line.strip() for line in "".join(body).splitlines()}))
+    for record in out.split("\0"):  # a trailing empty record names no key: no guard needed
+        sha, _, message = record.partition("\n")
+        commits.append((sha, {line.strip() for line in message.partition("\n")[2].splitlines()}))
     return commits
 
 
 def commit_of(repo, ref):
-    """the full SHA ref names; empty when it names no commit or repo is no git repo (`--quiet`: no output then)"""
-    return git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[1].strip()
+    """the full SHA ref names; empty when it names no commit or repo is no git repo (`--verify` prints nothing then)"""
+    return git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")[1].strip()
 
 
 def refuse(text):
@@ -79,13 +77,13 @@ def source_line(line, found):
 
 
 def main(argv):
-    p = argparse.ArgumentParser(prog="rounds.py", description="may the next fix round run? (#186)")
+    p = argparse.ArgumentParser(prog="rounds.py")  # the module docstring is the help
     p.add_argument("--repo", required=True)
     p.add_argument("--base", required=True)
     p.add_argument("--head", default="HEAD")
     p.add_argument("--source", choices=SOURCES)
-    p.add_argument("--mech", action="append", default=[], metavar="ID")
-    p.add_argument("--finding", action="append", default=[], metavar="KEY")
+    p.add_argument("--mech", action="append", default=[])
+    p.add_argument("--finding", action="append", default=[])
     a = p.parse_args(argv)
     keys = [("mech", k.strip()) for k in a.mech] + [("finding", k.strip()) for k in a.finding]
     if not (a.source or keys):

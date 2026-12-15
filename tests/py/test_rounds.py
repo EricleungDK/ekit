@@ -111,6 +111,16 @@ class Verdict(unittest.TestCase):
         r = repo.rounds("--mech", "R2-41d0b3f2")
         self.assertEqual((r.returncode, r.stdout), (0, "continue\n"), r.stderr)
 
+    def test_a_subject_that_ends_in_a_key_line_is_no_body_line(self):
+        """the whole first line is the subject, not its first word: `fix mech: <id>` with no body names no key"""
+        repo = Repo(self)
+        repo.commit("fix mech: R2-41d0b3f2")
+        repo.commit("fix round: ci")
+        r = repo.rounds("--source", "ci", "--mech", "R2-41d0b3f2")
+        self.assertEqual((r.returncode, r.stdout), (0, "continue\n"), r.stderr)
+        self.assertEqual(r.stderr.splitlines(), ["mech: R2-41d0b3f2: no fix commit: continue",
+                                                 "round: ci: 0 rounds: continue, round 1"])
+
     def test_a_message_with_no_blank_line_after_the_subject_still_counts(self):
         """`git commit -m "fix<newline>mech: <id>"`: git's %s holds the whole first paragraph, %b nothing"""
         repo = Repo(self)
@@ -203,7 +213,8 @@ class Refusals(unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         cases = (
-            ("no key and no source", ["--repo", repo.path, "--base", repo.base], "usage:"),
+            ("no key and no source", ["--repo", repo.path, "--base", repo.base],
+             "usage: rounds.py"),  # and its error line, checked whole below
             ("an unknown source", ["--repo", repo.path, "--base", repo.base, "--source", "lint"], "usage:"),
             ("no base", ["--repo", repo.path, "--mech", "R2-1"], "usage:"),
             ("no repo", ["--base", repo.base, "--mech", "R2-1"], "usage:"),
@@ -226,6 +237,9 @@ class Refusals(unittest.TestCase):
                 r = _kit.run_cli(argv, main=rounds.main)
                 self.assertEqual((r.returncode, r.stdout), (2, ""))
                 self.assertIn(said, r.stderr)
+                if name == "no key and no source":
+                    self.assertEqual(r.stderr.splitlines()[-1], "rounds.py: error: name the round's --source or a key "
+                                                                "it fixes (--mech, --finding)")
                 r = _kit.run_cli(["rounds", *argv], main=ekit.main)
                 self.assertEqual((r.returncode, r.stdout), (2, ""))
                 self.assertIn("[ekit] Next:", r.stderr.splitlines()[-1])
