@@ -18,8 +18,9 @@ HEAD unless given). Per key, the earlier commits naming it: 2 or more → stop (
 stdout: the one word. stderr: one evidence line per key (mech ids, then findings), then one for the source: the count
 and the short SHAs, oldest first, e.g. `mech: R2-41d0b3f2: 2 fix commits (a1b2c3d, e4f5a6b): stop, failure 3`.
 exit: 0 with a verdict; 2, nothing on stdout, on a usage error (an empty key, one with a line break), a repo that is
-not a git repo, a base or head that names no commit, or a range that holds no branch commit: a base that is the head
-or no ancestor of it (most often the wrong branch checked out: pass --head).
+not a git repo, a base or head that names no commit, a head that shares no history with the base, or a range that
+holds no commit (the head is the base or behind it: most often the wrong branch checked out, so pass --head). A base
+branch that moved past the branch point is no refusal: <base>..<head> is still the branch's own commits.
 """
 import argparse
 import subprocess
@@ -103,9 +104,12 @@ def main(argv):
     if not head:
         return refuse(f"--head {a.head} names no commit in {a.repo} (an unborn branch checked out?): pass --head "
                       f"<the branch or SHA judged>")
-    if base == head or git(a.repo, "merge-base", "--is-ancestor", base, head)[0]:
-        return refuse(f"{a.base}..{a.head} holds no commit of the branch judged (the base is the head or no ancestor "
-                      f"of it): most often the wrong branch is checked out; pass --head <the branch or SHA judged>")
+    if git(a.repo, "merge-base", base, head)[0]:
+        return refuse(f"{a.base} and {a.head} share no history (an orphan or unrelated head): pass --head <the branch "
+                      f"or SHA judged>")
+    if git(a.repo, "rev-list", "--count", f"{base}..{head}")[1].strip() == "0":
+        return refuse(f"{a.base}..{a.head} holds no commit of the branch judged (the head is the base or behind it): "
+                      f"most often the wrong branch is checked out; pass --head <the branch or SHA judged>")
     commits = bodies(a.repo, base, head)
     if commits is None:
         return refuse(f"git log {a.base}..{a.head} failed in {a.repo}: pass --head <the branch or SHA judged>")

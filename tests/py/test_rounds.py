@@ -129,6 +129,23 @@ class Verdict(unittest.TestCase):
         r = repo.rounds("--head", "unit", "--source", "review", "--mech", "R2-41d0b3f2")
         self.assertEqual((r.returncode, r.stdout), (0, "stop\n"), r.stderr)
 
+    def test_a_base_branch_that_moved_on_still_judges_the_branch(self):
+        """CI's envelope `base` is the base branch's tip, no ancestor of the head once main moves past the branch
+        point: base..head is still the branch's own commits"""
+        repo = Repo(self)
+        repo.commit("fix 1", "round: ci", "mech: R4-7a8b9c0d")
+        repo.commit("fix 2", "round: ci", "mech: R4-7a8b9c0d")
+        repo.git("checkout", "-q", "main")
+        repo.commit("main moves on", "mech: R4-7a8b9c0d")
+        repo.base = repo.git("rev-parse", "HEAD")
+        for head in ([], ["--head", "unit"]):
+            with self.subTest(head=head):
+                if not head:
+                    repo.git("checkout", "-q", "unit")
+                r = repo.rounds(*head, "--source", "ci", "--mech", "R4-7a8b9c0d")
+                self.assertEqual((r.returncode, r.stdout), (0, "stop\n"), r.stderr)
+                self.assertIn("mech: R4-7a8b9c0d: 2 fix commits", r.stderr)
+
     def test_commits_before_the_base_are_not_counted(self):
         repo = Repo(self)
         repo.commit("old fix", "round: review", "mech: R2-41d0b3f2")
@@ -213,7 +230,8 @@ class Refusals(unittest.TestCase):
                 self.assertIn("[ekit] Next:", r.stderr.splitlines()[-1])
 
     def test_a_range_that_holds_no_branch_commit_is_refused(self):
-        """an empty or reversed range, or a head the base is no ancestor of, judges no branch: likely the wrong head"""
+        """an empty or reversed range, or a head with no history shared with the base, judges no branch: likely the
+        wrong head"""
 
         def tip_as_base(repo):
             return ["--base", repo.git("rev-parse", "HEAD")]
