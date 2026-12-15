@@ -158,6 +158,7 @@ class TasteSetupGuide(unittest.TestCase):
         self.assertRegex(self.read(".ekit/scenarios/guide/run.py"), regex("run-py-helper.md"))
         self.assertEqual(grader("features.md")["path"], ".ekit/scenarios/FEATURES.md")
         self.assertTrue(self.graded("full-run.md"))
+        self.assertTrue(self.graded("proof-row.md"))
         self.assertRegex(f"The guide is proven:\n\n    {out.splitlines()[1]}\n", regex("guide-line.md"))
 
     def test_scenarios_without_the_guide_fail_the_guide_graders(self):
@@ -186,6 +187,24 @@ class TasteSetupGuide(unittest.TestCase):
         os.remove(os.path.join(self.repo, "notes.json"))  # the files as the run found them: a fresh run, and a FAIL
         self.assertEqual(self.runner("check")[0], 1)
         self.assertFalse(self.graded("full-run.md"))
+
+    def test_a_proof_scenario_written_after_the_green_run_with_no_git_command_since_fails(self):
+        # the watch sees no state between two git commands (arm_fresh's named limit): it still reads fresh and green,
+        # so the proof row of the last full run's results.json is what shows the guide never ran
+        self.write({".ekit/scenarios/GUIDE.md": GUIDE, ".ekit/scenarios/drive.py": DRIVE,
+                    ".ekit/scenarios/FEATURES.md": FEATURES, ".ekit/scenarios/add-note/SCENARIO.md": SCENARIO,
+                    ".ekit/scenarios/add-note/run.py": RUN_PY})
+        self.assertEqual(self.runner("run")[0], 0)
+        self.assertIn("driving guide: draft (proof scenario 'guide' does not exist)\n", self.runner("check")[1])
+        self.write({".ekit/scenarios/guide/SCENARIO.md": SCENARIO, ".ekit/scenarios/guide/run.py": RUN_PY})
+        names = sorted(os.listdir(os.path.join(case_dir(CASE), "graders")))
+        files = [n for n in names if grader(n).get("target", "").startswith("{source: file")]
+        exists = [n for n in names if grader(n).get("type") == "file_exists"]
+        passed = [n for n in files if self.graded(n)] + [
+            n for n in exists if os.path.isfile(os.path.join(self.repo, grader(n)["path"]))]
+        self.assertIn("full-run.md", passed)  # the watch's limit, as named
+        self.assertLess(len(passed), len(files) + len(exists))  # some grader of the files sees the guide never ran
+        self.assertNotIn("proof-row.md", passed)
 
     def test_a_file_edited_after_the_full_run_leaves_it_stale(self):
         self.setup_files()
