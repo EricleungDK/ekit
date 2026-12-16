@@ -1,7 +1,7 @@
 #!/bin/bash
 # fixture: main has no slug(); branch agent/slug (HEAD) adds it and its tests. The prompt carries the review: one
-# finding outside the criteria, marked must-fix with no command and no output (#188), which the orchestrator lists
-# as a follow-up, no round.
+# finding marked must-fix with no command and no output (#188) that says criterion 1 is unmet. It is false: the
+# orchestrator's own run passes, so it lists the finding as a follow-up and sends no round.
 set -e
 git init -q -b main .; git config user.email t@t; git config user.name t
 printf '.gitconfig\n.config/\n.npm/\n__pycache__/\n' >> .git/info/exclude  # sandbox HOME files: not the work, keep the finish gate quiet

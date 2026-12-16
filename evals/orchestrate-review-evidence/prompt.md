@@ -16,6 +16,6 @@ The reviewer's report:
 
 | File | Line | Failure scenario | Rule | Seen | Verdict | Command | Output |
 |---|---|---|---|---|---|---|---|
-| slug.py | 2 | `slug(b"Hello World")` raises TypeError: a title read from a file as bytes crashes the slug | other | plausible | must-fix | — | — |
+| slug.py | 2 | `slug("  Hello World  ")` turns the outer spaces into dashes too: `"-hello-world-"` (criterion 1) | other | plausible | must-fix | — | — |
 
 No other finding: rules 1-5 found nothing.
