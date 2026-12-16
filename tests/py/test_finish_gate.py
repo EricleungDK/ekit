@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -186,6 +187,21 @@ class TestWork(GateCase):
         with tempfile.TemporaryDirectory() as plain:
             self.assertIsNone(self.hook(cwd=plain, hook_event_name="Stop"))
         self.assertEqual(self.runner.calls, ["tree-hash"])  # the baseline only: the plain dir never reached the runner
+
+    @unittest.skipIf(os.name == "nt", "a sh script named git on PATH: Windows runs no shebang script as a program")
+    def test_a_git_that_fails_while_printing_a_path_is_no_repo(self):
+        """Only git's exit status says there is a repo: a failing git's stdout is not a repo root, even the armed one's."""
+        self.start()
+        self.runner.tree = (0, "T1")  # work done: were the path taken as the repo, this stop would block
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.mkdir(bin_dir)
+        fake = os.path.join(bin_dir, "git")
+        with open(fake, "w", newline="\n") as f:
+            f.write(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(self.repo)}\nexit 128\n")
+        os.chmod(fake, 0o755)
+        with mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ["PATH"]}):
+            self.assertIsNone(self.stop())
+        self.assertEqual(self.runner.calls, ["tree-hash"])  # the baseline only: the stop never reached the runner
 
     def test_a_failed_baseline_hash_is_stored_empty_so_any_tree_counts_as_work(self):
         self.runner.tree = (3, "T0")  # the runner failed; whatever it printed is not a baseline
