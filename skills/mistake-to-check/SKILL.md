@@ -1,6 +1,6 @@
 ---
 name: mistake-to-check
-description: Turn one agent mistake into a mechanical check, or one line saying why none. Use when an agent mistake should become a check (failure-triage, the review relay and finish hand each one over; so can retro), and to promote or remove a rule it made.
+description: Turn one agent mistake into a mechanical check, or one line saying why none. Use when an agent mistake should become a check (failure-triage, the review relay and finish hand each one over; so can retro and mine-habits), and to promote or remove a rule it made.
 ---
 
 One **mistake** in, one result out: the **change** that makes a machine catch it next time (something that runs, not an agent-docs rule), or one `No check:` line saying why none.
@@ -15,6 +15,8 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 **From ekit's own skills**: failure-triage, the orchestrator's review relay and finish each hand over an agent's mistake they meet (the agent self-invokes). No retro run is needed.
 
 **From `retro`** (optional): The owner's `retro` skill (outside this kit) finds a run's mistakes and hands them here one at a time: mistake line, evidence, a second example when known. Run once per mistake; give retro back that mistake's result line (step 4).
+
+**From `mine-habits`**: a correction the user made in two or more time slices of past sessions, one a machine can decide. Its sessions are the evidence and the second example.
 
 ## 1. Filter
 
