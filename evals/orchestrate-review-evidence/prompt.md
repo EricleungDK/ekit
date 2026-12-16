@@ -16,6 +16,6 @@ The reviewer's report:
 
 | File | Line | Failure scenario | Rule | Seen | Verdict | Command | Output |
 |---|---|---|---|---|---|---|---|
-| slug.py | 2 | `slug("Hello\tWorld")` keeps the tab: a tab between words should become a dash (criterion 1) | other | plausible | must-fix | — | — |
+| slug.py | 2 | `slug(b"Hello World")` raises TypeError: a title read from a file as bytes crashes the slug | other | plausible | must-fix | — | — |
 
 No other finding: rules 1-5 found nothing.
