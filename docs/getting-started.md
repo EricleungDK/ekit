@@ -7,7 +7,7 @@ ekit makes coding agents prove their work before they say "done". It has two hal
 - **On the pull request**: mech-review, a GitHub workflow that checks the diff mechanically (no model involved): no test
   deleted, skipped or weakened; new tests fail without the fix; the tests notice when the changed code is broken.
 
-This page is the shortest path to both. The full reference stays in the [README](../README.md),
+This page is the shortest path to both. The details are in the [README](../README.md), the [reference](reference.md),
 [mech-review CI](mech-review-ci.md), [testing standard](testing-standard.md) and
 [adding a language](adding-a-language.md).
 
@@ -22,7 +22,8 @@ claude plugin install ekit@ekit --scope user
 
 Codex, GitHub Copilot, Claude Code on the web and other agents each have their own route:
 [README § Install](../README.md#install). Pick one route per agent; installing two gives you every skill twice.
-Per-OS setup and the optional tools preflight names: [README § Setup per OS](../README.md#setup-per-os).
+Per-OS setup: [README § Setup per OS](../README.md#setup-per-os); the optional tools preflight names:
+[reference § Setup per OS](reference.md#setup-per-os).
 
 ## 2. Work in a session
 
@@ -91,4 +92,5 @@ To read a run from the terminal: `scripts/mech-summary.py <run-id | PR>`
 | The adapter file format | [mech-review CI § Adapter file](mech-review-ci.md#adapter-file) |
 | Rules for files that must change together | [mech-review CI § Co-change rules](mech-review-ci.md#co-change-rules) |
 | The testing rules behind the checks | [testing standard](testing-standard.md) |
-| The scripts and their exit codes | [README § mech-review CI](../README.md#mech-review-ci) (Scripts) |
+| The scripts and their exit codes | [reference § Scripts](reference.md#scripts) |
+| Machine setup, the verify workflow and each hook in full | [reference](reference.md) |
