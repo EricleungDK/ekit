@@ -34,6 +34,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 ### Changed
 
 - **README in plain words; the reference moved to `docs/`**: the README opens with what ekit is for a reader who does not code, and keeps the install routes, the quick start, and one short table each for the skills, the hooks and the checks. The per-OS setup tables, the verify workflow, each hook's full rules and the scripts table are now `docs/reference.md` (which adds the entry command, `mech-head.py` and `ci-local.py`); contributor setup and the eval notes are `docs/development.md`. README § Install, § Setup per OS, § Skills, § Hooks (Claude Code), § Words used here and § Development keep their names.
+- **README § What stops unverified work**: the hooks section now opens with every gate and the agents it works in (ekit's Claude Code hooks, the verify workflow, Copilot's opt-in stop hook, the opt-in git pre-push hook, the pull request checks); § Hooks (Claude Code) is its sub-section, under the same name.
 
 ### Fixed
 
