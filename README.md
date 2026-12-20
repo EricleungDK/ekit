@@ -185,7 +185,21 @@ A skill is a set of instructions the agent loads when a situation calls for it. 
 
 `orchestrate-agent` and `taste-it` hand work to subagents, so they need an agent that has them (Claude Code does).
 
-### Hooks (Claude Code)
+### What stops unverified work
+
+Five gates, from the session to the pull request. Only the first is tied to Claude Code.
+
+| Gate | Works in | What it does |
+|---|---|---|
+| ekit's hooks | Claude Code | Run by themselves during a session: warnings and working rules at the start, a hint when a command fails, and a stop gate in `/ekit:orchestrate-agent` sessions ([below](#hooks-claude-code)). |
+| The verify workflow | Every agent, or a person at a shell | One command, `task-verify.py`: name the checks before the work, run them, and ask `finish` before saying done. It asks what Claude Code's stop gate asks. |
+| A stop hook | GitHub Copilot CLI (opt-in) | Blocks the stop once while the checks are not green, and Copilot runs another turn with the reason. |
+| A git pre-push hook | Every agent (opt-in, per repo) | `git push` is refused while a check is not green on the files as they are. |
+| The pull request checks | Every agent | mech-review, on GitHub ([next section](#the-pull-request-checks-mech-review)). |
+
+Codex and Cursor get no stop hook: a "done" in chat is not blocked there, but the pre-push hook and the pull request checks still block unverified work. The commands, and how to switch on the opt-in hooks: [reference § Verify workflow](docs/reference.md#verify-workflow-every-agent) and [§ Agents other than Claude Code](docs/reference.md#agents-other-than-claude-code).
+
+#### Hooks (Claude Code)
 
 A hook runs by itself at a fixed moment of a session. Nothing to call.
 
@@ -195,7 +209,7 @@ A hook runs by itself at a fixed moment of a session. Nothing to call.
 | A command fails | For a known kind of failure (sandbox limit, port in use, missing tool, failing test): one line naming the check that settles it. |
 | The agent tries to stop | In `/ekit:orchestrate-agent` sessions only: no stopping on changed files without the finish report, and "done" is accepted only when the repo's checks pass on the files as they are now. "Blocked" always gets out. |
 
-The exact rules of each hook: [reference § Hooks](docs/reference.md#hooks-claude-code). In other agents the same checks run through one command, and Copilot has an optional stop hook: [reference § Agents other than Claude Code](docs/reference.md#agents-other-than-claude-code).
+The exact rules of each hook: [reference § Hooks](docs/reference.md#hooks-claude-code).
 
 ### The pull request checks (mech-review)
 
