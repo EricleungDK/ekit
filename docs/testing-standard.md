@@ -108,6 +108,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Round accounting (#220): `ekit report` exits 1 naming each fix-round commit (`round:`/`mech:` body line) no mistake-log entry's `rounds` names, and prints `Open mistake:` lines without changing its exit code; `ekit mech-head --pre-push`/`--pushed` refuses while one is open ([CI doc](mech-review-ci.md#developer-machine)).
 
+- Repeats become rules (#221): `ekit rule-line --seen` lists the unresolved instance entries; `--second-example <entry>` cites one, refused for any other path; a `Rule added:` or `Made impossible:` line citing it sets its `resolved_by` ([CI doc](mech-review-ci.md#developer-machine)).
+
 ## Contents
 
 1. [Good test](#1-good-test)

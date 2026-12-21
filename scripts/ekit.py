@@ -329,10 +329,11 @@ def captured(fn, *args):
 
 RESULTS = ("Rule added: ", "Rule promoted: ", "Rule removed: ", "Made impossible: ", "Environment fix: ", "No check: ")
 ROUND_LINE = re.compile(r"(?:Mistake|Not a mistake): ([0-9a-fA-F]{4,40}): (.+)")
-RULE_OPTIONS = ("--repo", "--mistake", "--evidence", "--round")
-RULE_USAGE = ("usage: ekit.py rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... LINE, LINE one "
-              "of `Rule added: `, `Rule promoted: `, `Rule removed: `, `Made impossible: `, `Environment fix: `, "
-              "`No check: ` and its text, or `Mistake: <sha>: <line>`, `Not a mistake: <sha>: <why>`")
+RULE_OPTIONS = ("--repo", "--mistake", "--evidence", "--round", "--second-example")
+RULE_USAGE = ("usage: ekit.py rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... "
+              "[--second-example ENTRY] LINE, LINE one of `Rule added: `, `Rule promoted: `, `Rule removed: `, "
+              "`Made impossible: `, `Environment fix: `, `No check: ` and its text, or `Mistake: <sha>: <line>`, "
+              "`Not a mistake: <sha>: <why>`; or ekit.py rule-line [--repo DIR] --seen")
 LOG = ".ekit/mistakes"  # the mistake log (#219): one TOML entry file per result line, committed on the work branch
 DEFAULTS = ("origin/main", "origin/master", "main", "master")  # the default branch when origin/HEAD names none
 
@@ -453,15 +454,30 @@ def rule_args(args):
     return got, " ".join(" ".join(words).split())
 
 
+def instances(top):
+    """{entry path from the top: entry} of the log's unresolved instance entries (#221): a `No check:` line naming an
+    instance, with no `resolved_by` yet"""
+    return {f"{LOG}/{n}": e for n, e in entries(top).items()
+            if e["result"].startswith("No check: ") and "an instance" in e["result"].lower() and "resolved_by" not in e}
+
+
+def plain(held):
+    """True when every value of the entry is a string or a list of strings: what toml_value writes back as it read"""
+    return all(isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v) for v in held.values())
+
+
 def rule_line(args):
-    """`rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... LINE`: write one mistake-log entry
-    file for a mistake-to-check result line or a round line, for the agent to commit. `mistake` defaults to the line's
-    text; a round line's own sha is its first round; each round is kept as its commit's full sha. The same line already
-    in an entry of the working tree writes nothing."""
-    opts, line = rule_args(args) or (None, "")
+    """`rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... [--second-example ENTRY] LINE`: write
+    one mistake-log entry file for a mistake-to-check result line or a round line, for the agent to commit. `mistake`
+    defaults to the line's text; a round line's own sha is its first round; each round is kept as its commit's full sha.
+    The same line already in an entry of the working tree writes nothing. ENTRY, an unresolved instance entry as
+    `rule-line --seen` prints it, is kept as `second_example`; a `Rule added:` or `Made impossible:` line citing it
+    writes itself into ENTRY as `resolved_by`."""
+    seen = "--seen" in args
+    opts, line = rule_args([a for a in args if a != "--seen"]) or (None, "")
     is_round = ROUND_LINE.fullmatch(line)
     text = is_round.group(2) if is_round else next((line[len(p):] for p in RESULTS if line.startswith(p)), None)
-    if opts is None or text is None:  # spaces collapsed: a prefix with nothing after it lost its space
+    if opts is None or (line if seen else text is None):  # spaces collapsed: a bare prefix lost its space
         print(RULE_USAGE, file=sys.stderr)
         say_next("record one mistake-to-check result line as the skill gives it, or a round line, in the form the "
                  "usage line above shows, each option with its value.")
@@ -470,6 +486,9 @@ def rule_line(args):
     top = checkout_of(tv, os.path.abspath(opts["--repo"][-1]) if opts["--repo"] else os.getcwd())
     if top is None:
         return 2
+    if seen:
+        print("".join(f"{path}: {e['result']}\n" for path, e in instances(top).items()), end="")
+        return 0
     rounds = []
     for sha in ([is_round.group(1)] if is_round else []) + opts["--round"]:
         full = tv.git(top, "rev-parse", "--verify", sha + "^{commit}")  # git's stderr is not shown
@@ -483,18 +502,34 @@ def rule_line(args):
         if held["result"] == line:
             print(f"ekit: already recorded in {LOG}/{name}: {line}", file=sys.stderr)
             return 0
+    cited = (opts["--second-example"] or [None])[-1]
+    open_ones = instances(top)
+    if cited is not None and not (cited in open_ones and plain(open_ones[cited])):
+        print(f"ekit: nothing recorded, `{cited}` is no unresolved instance entry of {LOG} in rule-line's form "
+              "(strings and lists of strings)", file=sys.stderr)
+        say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
+                 "none of the same mistake: record the line without `--second-example`.")
+        return 2
     date = datetime.date.today().isoformat()
-    entry = {"result": line, "mistake": (opts["--mistake"] or [text])[-1], "evidence": (opts["--evidence"] or [""])[-1],
-             "rounds": rounds, "date": date, "branch": tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")}
+    fields = {"result": line, "mistake": (opts["--mistake"] or [text])[-1],
+              "evidence": (opts["--evidence"] or [""])[-1], "rounds": rounds, "date": date,
+              "branch": tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")}
+    if cited is not None:
+        fields["second_example"] = cited
     stem, n = f"{date}-" + "-".join(re.findall(r"[a-z0-9]+", line.lower())[:6]), 1
     name = stem + ".toml"
     while os.path.lexists(os.path.join(top, LOG, name)):
         n += 1
         name = f"{stem}-{n}.toml"
+    files = {(f"{LOG}/{name}", "x"): fields}  # both texts built before either file is opened
+    if cited is not None and line.startswith(("Rule added: ", "Made impossible: ")):
+        files[(cited, "w")] = {**open_ones[cited], "resolved_by": line}
+    texts = {at: "".join(f"{k} = {toml_value(v)}\n" for k, v in held.items()) for at, held in files.items()}
     try:
         os.makedirs(os.path.join(top, LOG), exist_ok=True)
-        with open(os.path.join(top, LOG, name), "x", encoding="utf-8", newline="\n") as f:
-            f.write("".join(f"{k} = {toml_value(v)}\n" for k, v in entry.items()))
+        for (file, mode), text in texts.items():
+            with open(os.path.join(top, file), mode, encoding="utf-8", newline="\n") as f:
+                f.write(text)
     except OSError as e:
         print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
         say_next(f"{SANDBOX}.")

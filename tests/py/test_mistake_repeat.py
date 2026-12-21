@@ -1,0 +1,143 @@
+"""Repeats become rules (#221): `ekit rule-line --seen` lists the mistake log's unresolved instance entries (`No check:`
+lines naming an instance), `--second-example <entry>` cites one in a new entry, and a rule-making result citing it
+writes `resolved_by` into it, so one instance never seeds two rules.
+
+Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
+import os
+import unittest
+
+from test_mistake_log import LOG, TODAY, Repo, record, run
+
+INSTANCE = "No check: a test relied on RecursionError: a class: an instance"
+
+
+def seen(repo):
+    return run("rule-line", "--repo", repo.top, "--seen")
+
+
+class Seen(unittest.TestCase):
+    """--seen prints `<path>: <result>` per unresolved instance entry in the working tree's log, by file name."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def test_it_lists_the_unresolved_instance_entries_and_nothing_else(self):
+        sha = self.repo.git("rev-parse", "HEAD")
+        for line in (INSTANCE, "No check: b: decidable: it needs judgment", "Rule added: c (co-change), from #1",
+                     f"Not a mistake: {sha}: an instance of a task bug", "No check: d: A Class: An Instance"):
+            self.assertEqual(record(self.repo, line).returncode, 0)
+        self.repo.write(f"{LOG}/{TODAY}-old.toml", 'result = "No check: e: a class: an instance"\n'
+                                                   'resolved_by = "Rule added: e (co-change), from #2"\n')
+        r = seen(self.repo)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(r.stdout, f"{LOG}/{TODAY}-no-check-a-test-relied-on.toml: {INSTANCE}\n"
+                                   f"{LOG}/{TODAY}-no-check-d-a-class-an.toml: No check: d: A Class: An Instance\n")
+
+    def test_entries_merged_on_the_default_branch_are_listed_with_the_branchs_own(self):
+        self.repo.write(f"{LOG}/2026-01-02-past.toml", 'result = "No check: past: a class: an instance"\n')
+        self.repo.commit("a past session's entry")
+        self.repo.git("checkout", "-qb", "work")
+        self.assertEqual(record(self.repo, INSTANCE).returncode, 0)
+        self.assertEqual(seen(self.repo).stdout.splitlines(),
+                         [f"{LOG}/2026-01-02-past.toml: No check: past: a class: an instance",
+                          f"{LOG}/{TODAY}-no-check-a-test-relied-on.toml: {INSTANCE}"])
+
+    def test_an_empty_log_lists_nothing_and_passes(self):
+        r = seen(self.repo)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+    def test_seen_with_a_line_is_refused(self):
+        r = run("rule-line", "--repo", self.repo.top, "--seen", INSTANCE)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[ekit] Next:", r.stderr)
+        self.assertEqual(self.repo.entries(), [])
+
+
+class SecondExample(unittest.TestCase):
+    """--second-example cites an unresolved instance entry; a rule-making result resolves it."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+        self.assertEqual(record(self.repo, INSTANCE).returncode, 0)
+        [self.cited] = self.repo.entries()
+        self.path = f"{LOG}/{self.cited}"
+        self.before = self.repo.read(self.cited)
+
+    def cite(self, line, path=None):
+        return record(self.repo, "--second-example", path or self.path, line)
+
+    def new(self):
+        [name] = [n for n in self.repo.entries() if n != self.cited]
+        return self.repo.read(name)
+
+    def test_a_rule_making_result_records_the_citation_and_resolves_the_cited_entry(self):
+        for line in ("Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2",
+                     "Made impossible: a test relied on RecursionError: the parser has its own depth limit"):
+            with self.subTest(line=line):
+                self.repo.write(f"{LOG}/{self.cited}", self.before)
+                for n in self.repo.entries():
+                    if n != self.cited:
+                        os.remove(os.path.join(self.repo.top, LOG, n))
+                r = self.cite(line)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f'second_example = "{self.path}"\n', self.new())
+                self.assertEqual(self.repo.read(self.cited), self.before + f"resolved_by = {_q(line)}\n")
+                self.assertEqual(seen(self.repo).stdout, "")
+
+    def test_a_result_that_makes_no_rule_records_the_citation_and_leaves_the_entry_open(self):
+        for line in ("No check: a test relied on RecursionError: visible at check time: only on one runner",
+                     "Rule promoted: x to fail, after #3 and #4"):
+            with self.subTest(line=line):
+                for n in self.repo.entries():
+                    if n != self.cited:
+                        os.remove(os.path.join(self.repo.top, LOG, n))
+                r = self.cite(line)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f'second_example = "{self.path}"\n', self.new())
+                self.assertEqual(self.repo.read(self.cited), self.before)
+                self.assertEqual(seen(self.repo).stdout, f"{self.path}: {INSTANCE}\n")
+
+    def test_a_missing_non_instance_or_resolved_entry_is_refused(self):
+        self.assertEqual(record(self.repo, "No check: b: decidable: it needs judgment").returncode, 0)
+        other = f"{LOG}/{TODAY}-no-check-b-decidable-it-needs.toml"
+        self.repo.write(f"{LOG}/{TODAY}-done.toml", 'result = "No check: e: a class: an instance"\n'
+                                                    'resolved_by = "Rule added: e (co-change), from #2"\n')
+        held = self.repo.entries()
+        for path in (f"{LOG}/{TODAY}-no-such.toml", other, f"{LOG}/{TODAY}-done.toml", "app.txt", self.cited):
+            with self.subTest(path=path):
+                r = self.cite("Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2", path)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(f"`{path}`", r.stderr)
+                self.assertRegex(r.stderr, r"\[ekit\] Next: .*--seen")
+                self.assertEqual(self.repo.entries(), held)
+                self.assertEqual(self.repo.read(self.cited), self.before)
+
+    def test_an_entry_rule_line_cannot_write_back_is_refused_and_nothing_changes(self):
+        """a hand-edited entry TOML reads (a date value, a table) but toml_value cannot write: refused before any write"""
+        for name, text in (("dated.toml", 'result = "No check: z: a class: an instance"\ndate = 2026-11-02\n'),
+                           ("table.toml", 'result = "No check: z: a class: an instance"\n\n[meta]\nby = "retro"\n')):
+            with self.subTest(entry=name):
+                self.repo.write(f"{LOG}/{name}", text)
+                held = self.repo.entries()
+                r = self.cite("Rule added: r (co-change), from #2", f"{LOG}/{name}")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"`{LOG}/{name}`", r.stderr)
+                self.assertRegex(r.stderr, r"\[ekit\] Next: .*--seen")
+                self.assertEqual(self.repo.entries(), held)
+                self.assertEqual(self.repo.read(name), text)
+
+    def test_the_same_cited_line_twice_is_kept_once(self):
+        line = "Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2"
+        self.assertEqual(self.cite(line).returncode, 0)
+        r = self.cite(line)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already recorded", r.stderr)
+        self.assertEqual(len(self.repo.entries()), 2)
+
+
+def _q(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+if __name__ == "__main__":
+    unittest.main()
