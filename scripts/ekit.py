@@ -380,8 +380,8 @@ def entries(top):
 def default_branch(tv, top):
     """the default branch: origin/HEAD's target, else the first of DEFAULTS that exists; None when none does"""
     named = tv.git(top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
-    for ref in [named, *DEFAULTS] if named else DEFAULTS:
-        if tv.git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}"):
+    for ref in (named, *DEFAULTS):  # an empty name resolves to no commit
+        if tv.git(top, "rev-parse", "--verify", ref + "^{commit}"):
             return ref
     return None
 
@@ -432,7 +432,7 @@ def rule_line(args):
         return 2
     rounds = []
     for sha in ([is_round.group(1)] if is_round else []) + opts["--round"]:
-        full = tv.git(top, "rev-parse", "--verify", "--quiet", sha + "^{commit}")
+        full = tv.git(top, "rev-parse", "--verify", sha + "^{commit}")  # git's stderr is not shown
         if not full:
             print(f"ekit: nothing recorded, no commit `{sha}` in {launcher.shown(top)}", file=sys.stderr)
             say_next("name each round by a commit of this repo (`git log` lists them): the round line's own sha and "
