@@ -214,6 +214,10 @@ def mech_head_step(c):  # #184: orchestrate-agent lists no exit code of mech-hea
     if c.rc == 1:
         return ("the result above has a `fail` entry: send each one, verbatim, to the agent whose head this is, with "
                 "the review's must-fix findings (orchestrate-agent's review relay).")
+    if c.rc == 3 and f"refused: {OPEN}" in c.said:
+        return (f"run the mistake-to-check skill on each open mistake above, record its result with `{c.entry} "
+                f"rule-line --repo {c.repo} --round <sha> '<result>'`, commit it, then run this again. Until it "
+                f"passes, no push.")
     if c.rc == 3:
         pushed = " Until it passes, no push counts as verified." if "--pushed" in c.args else ""
         return ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
@@ -390,12 +394,48 @@ def new_entries(tv, top):
     """the result lines of the log's entries new on the branch, oldest first by file name: the entries the merge-base
     with the default branch does not hold (on the default branch itself, those HEAD does not hold); with no default
     branch, every entry"""
+    base = branch_base(tv, top)
+    old = set(tv.git(top, "ls-tree", "--name-only", f"{base}:{LOG}").splitlines()) if base else set()
+    return [e["result"] for n, e in entries(top).items() if n not in old]
+
+
+def branch_base(tv, top):
+    """the commit the branch starts from: its merge-base with the default branch; HEAD on the default branch itself;
+    None with no default branch"""
     base = default_branch(tv, top)
     if base:
         here = tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")
         base = "HEAD" if here == base.removeprefix("origin/") else tv.git(top, "merge-base", base, "HEAD")
-    old = set(tv.git(top, "ls-tree", "--name-only", f"{base}:{LOG}").splitlines()) if base else set()
-    return [e["result"] for n, e in entries(top).items() if n not in old]
+    return base
+
+
+ROUND_BODY = re.compile(r"(?:round|mech): \S.*")  # a fix round's body line, whole, as scripts/rounds.py reads it
+OPEN = "Open mistake: "
+
+
+def round_commits(tv, top):
+    """[(full sha, subject)] of the branch's fix-round commits, oldest first: those after branch_base (with none, every
+    commit of HEAD) whose body, the message less its first line, carries a `round: <source>` or `mech: <id>` line"""
+    base = branch_base(tv, top)
+    log = tv.git(top, "log", "--reverse", "-z", "--format=%H%n%B", f"{base}..HEAD" if base else "HEAD")
+    found = []
+    for record in log.split("\0"):
+        sha, _, message = record.strip("\n").partition("\n")
+        subject, _, body = message.partition("\n")
+        if any(ROUND_BODY.fullmatch(ln.strip()) for ln in body.splitlines()):
+            found.append((sha, subject))
+    return found
+
+
+def open_mistakes(tv, top):
+    """[(sha, text)] of the `Mistake: <sha>: <text>` lines new on the branch whose sha no result entry's rounds name"""
+    cited = [r for e in entries(top).values() if e["result"].startswith(RESULTS) for r in e.get("rounds", [])]
+    found = []
+    for line in new_entries(tv, top):
+        m = ROUND_LINE.fullmatch(line)
+        if m and line.startswith("Mistake: ") and not any(r.startswith(m.group(1).lower()) for r in cited):
+            found.append(m.groups())
+    return found
 
 
 def rule_args(args):
@@ -465,9 +505,11 @@ def rule_line(args):
 
 def report(args):
     """`report [--repo DIR]`: the finish report's lines for the checkout, in the template's order: the features line,
-    `Backed by:` (the scenarios' fresh PASS, then each verify command's backing run), `Env:`, the recorded rule lines.
-    Exit 0 when a done report may be given; 1 when not, the reason on stderr and no `Backed by:` line (the features,
-    Env and rule lines still print, for a blocked report); 2 for a call that is refused."""
+    `Backed by:` (the scenarios' fresh PASS, then each verify command's backing run), `Env:`, the recorded rule lines,
+    an `Open mistake:` line per open mistake (open_mistakes; it leaves the exit code alone). Exit 0 when a done report
+    may be given; 1 when not (a verify command that has not passed, or a fix round no entry covers: round_commits),
+    the reasons on stderr and no `Backed by:` line (the features, Env and rule lines still print, for a blocked
+    report); 2 for a call that is refused."""
     repo, rest = split_repo(args)
     if rest:
         print("usage: ekit.py report [--repo DIR]", file=sys.stderr)
@@ -485,22 +527,34 @@ def report(args):
         features = [ln for ln in out if FEATURES.fullmatch(ln)]
         fresh = [ln for ln in out if ln.startswith("fresh PASS")]
     rc, out = captured(tv.cmd_finish, top)
+    covered = {r for e in entries(top).values() for r in e.get("rounds", [])}
+    uncovered = [(sha, subject) for sha, subject in round_commits(tv, top) if sha not in covered]
     lines = list(features)
-    if rc == 0:
+    if rc == 0 and not uncovered:
         lines.append("Backed by: " + "; ".join(fresh + out))
     lines.append(script("preflight").env_line())
     lines += new_entries(tv, top)
+    lines += [f"{OPEN}{sha}: {text}" for sha, text in open_mistakes(tv, top)]
     print("\n".join(lines))
-    if rc == 0:
+    if rc == 0 and not uncovered:
         return 0
     sys.stdout.flush()
-    for ln in out:
-        print(ln.removeprefix("task-verify: "), file=sys.stderr)
-    e, shown = entry(), launcher.shown(top)
-    say_next(f"fix what the line above names, then run this again. No verify command yet: `{e} task-verify --repo "
-             f"{shown} declare -- '<command>'`. A red or stale one: `{e} task-verify --repo {shown} run -- "
-             f"'<command>'` ({TRIAGE} when it fails). Scenarios named: `{e} scenarios --repo {shown} run`. It cannot "
-             f"pass here: the report is `## Finish: blocked`.")
+    e, shown, steps = entry(), launcher.shown(top), []
+    if rc:
+        for ln in out:
+            print(ln.removeprefix("task-verify: "), file=sys.stderr)
+        steps.append(f"fix what the line above names, then run this again. No verify command yet: `{e} task-verify "
+                     f"--repo {shown} declare -- '<command>'`. A red or stale one: `{e} task-verify --repo {shown} run "
+                     f"-- '<command>'` ({TRIAGE} when it fails). Scenarios named: `{e} scenarios --repo {shown} run`. "
+                     f"It cannot pass here: the report is `## Finish: blocked`.")
+    for sha, subject in uncovered:
+        print(f"ekit: fix round {sha[:7]} ({subject}) is in no mistake-log entry's rounds", file=sys.stderr)
+    if uncovered:
+        steps.append(f"account for each fix round named above: `{e} rule-line --repo {shown} 'Mistake: <sha>: "
+                     f"<what you did, the rule it broke>'` for your own mistake, `'Not a mistake: <sha>: <why>'` for a "
+                     f"bug of the task, or a mistake-to-check result with `--round <sha>`; commit the entry, then run "
+                     f"this again.")
+    say_next(" ".join(steps))
     return 1
 
 

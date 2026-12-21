@@ -106,6 +106,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Mistake log (#219): `ekit rule-line` writes each mistake-to-check result or round line as an entry file under `.ekit/mistakes/`; `ekit report` prints the entries new since the merge-base with the default branch; the `rules.json` store is gone; an entries-only PR gets no R1 or R2 entry ([CI doc](mech-review-ci.md#developer-machine)).
 
+- Round accounting (#220): `ekit report` exits 1 naming each fix-round commit (`round:`/`mech:` body line) no mistake-log entry's `rounds` names, and prints `Open mistake:` lines without changing its exit code; `ekit mech-head --pre-push`/`--pushed` refuses while one is open ([CI doc](mech-review-ci.md#developer-machine)).
+
 ## Contents
 
 1. [Good test](#1-good-test)

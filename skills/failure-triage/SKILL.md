@@ -26,6 +26,8 @@ In order; the first that fits wins.
 
 A red from what an agent did, not the code (green locally, red in CI; wrong commit verified; agent-docs step skipped; list or doc not updated): once classified and fixed, after the class's own next action, hand it to the mistake-to-check skill: the mistake in one line, the failing run, the commit. Its result line (a rule, an environment fix, or `No check:`) goes into the finish report.
 
+Every fix round gets a round entry, a mistake or not. A fix round is a commit whose body carries `round: <source>` or `mech: <id>`. Record its entry with `ekit rule-line --repo <checkout>` after the fix commit, then commit the entry: the mistake-to-check result with `--round <fix sha>`; where you may not add checks (a subagent), `Mistake: <fix sha>: <what you did, the rule it broke>`; for a bug of the task, `Not a mistake: <fix sha>: <why>`. `ekit report` exits 1 while a fix round has none.
+
 ## Evidence
 
 One line per failure, carried into the finish report:
