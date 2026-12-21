@@ -8,6 +8,12 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 - **Scenarios at once**: `scenarios.py run --jobs N` runs N scenarios at a time; its lines and `results.json` keep the scenarios' order. Default 1, one at a time, as before: a repo's scenarios may share a port or a file. ci-local's `scenarios` step, which CI's `scenarios` job runs, passes the machine's CPU count.
 
+### Changed
+
+- **orchestrate-agent dispatches without waiting for your agreement**: agents start at once, and the checklist, its units and any Needs-you rows are posted in that same message for you to redirect. It still asks first when an item goes past the issue's acceptance criteria (or the task's outcomes), or when a gap would change what gets built. A question needed only at the push (delivery, the CI monitor, a protected-path edit) holds the push, never the dispatch. One measured run had waited 223 of its 450 minutes for that agreement.
+- **orchestrate-agent's workers wait on a command's exit**: a long command runs in the foreground when it fits the tool's time limit, else in the background with a loop that ends when it exits, never a fixed `sleep N`.
+- ekit's own suite (`bash tests/run.sh`) runs on every CPU: 21 minutes down to 6 on 4 CPUs, the same tests.
+
 ## 0.7.0
 
 ### Added

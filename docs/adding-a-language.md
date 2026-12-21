@@ -175,7 +175,7 @@ test = "mvn -B -ntp test"
   Your existing workflows show what the tests need.
 
 - **In agent sessions**, under `/ekit:orchestrate-agent`, give lint `&&` test (test alone where lint is `""`) as a
-  unit's verify command when the checklist is agreed; nothing copies it.
+  unit's verify command when the checklist is written; nothing copies it.
 
 ## Target OS
 
