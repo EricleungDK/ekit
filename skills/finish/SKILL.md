@@ -17,7 +17,7 @@ Every kit tool runs through one entry command. The `[ekit] Entry command:` sessi
 
 Every agent runs the verify commands. If the branch has none declared, declare each with `ekit task-verify --repo <checkout> declare -- <command>`. Run each with `ekit task-verify --repo <checkout> run -- <command>`. A row whose command ran in another shell names that shell. `run` prints it. A command you ran outside the sandbox says so in its own row.
 
-Then run `ekit report --repo <checkout>` now, plainly, in the shell that runs the verify commands. Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines. Exit 1 prints no `Backed by:` line. It names what to run or fix, or it says the report is `## Finish: blocked`.
+Then run `ekit report --repo <checkout>` now, plainly, in the shell that runs the verify commands. Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines. Exit 1 prints no `Backed by:` line. It names what to run or fix, or each fix round no entry accounts for (step 2), or it says the report is `## Finish: blocked`.
 
 When a mech-review envelope is in view, as a PR comment or as CLI output, follow [mech.md](mech.md). When the repo has `.ekit/scenarios/`, follow [scenarios.md](scenarios.md).
 
@@ -31,7 +31,12 @@ Remove your worktrees and branches that are merged or abandoned.
 
 Commit the uncommitted files if the flow commits. Otherwise list them as intentionally uncommitted.
 
-A fix round in this run may have been for the agent's own mistake and not for a bug in the task. Green locally but red in CI, a wrong commit and a skipped step are such mistakes. If the mistake is new to mistake-to-check, hand it to the mistake-to-check skill before the report. Its rule lines go in the report.
+A fix round in this run may have been for the agent's own mistake and not for a bug in the task. Green locally but red in CI, a wrong commit and a skipped step are such mistakes. `ekit report` names each fix-round commit of the branch that no mistake-log entry accounts for, and exits 1 while one is left. It prints an `Open mistake:` line for each `Mistake:` entry no mistake-to-check result cites. Act on both:
+
+- An uncovered round that fixed your own mistake: hand it to the mistake-to-check skill before the report, and record its result with `--round <sha>`. A subagent, which may not add checks, records `Mistake: <sha>: <line>` instead. A round that fixed a bug of the task: record `Not a mistake: <sha>: <why>`.
+- An `Open mistake:` line: hand it to the mistake-to-check skill and record its result with `--round <sha>`. A subagent leaves it to the orchestrator.
+
+Record each line with `ekit rule-line --repo <checkout>`. Commit each entry, then run `ekit report` again. Its rule lines go in the report.
 
 ## 3. Report
 

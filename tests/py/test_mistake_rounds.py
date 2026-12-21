@@ -200,5 +200,44 @@ class OpenMistakes(unittest.TestCase):
         self.assertEqual(tail(r), [])
 
 
+def skill_text(*parts):
+    with open(os.path.join(_kit.ROOT, "skills", *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+def section(text, heading):
+    """the text under the `## <heading>` line, up to the next `## ` heading"""
+    return text.split(f"\n## {heading}", 1)[1].split("\n## ", 1)[0]
+
+
+class SkillText(unittest.TestCase):
+    """#220: the hand-offs act on the report's round accounting, with no way out."""
+
+    def test_finish_acts_on_the_uncovered_rounds_and_open_mistakes_with_no_way_out(self):
+        s = flat(section(skill_text("finish", "SKILL.md"), "2. Close the loop"))
+        self.assertNotIn("If the mistake is new to mistake-to-check", s)
+        for words in ("`ekit report` names each fix-round commit of the branch that no mistake-log entry accounts for",
+                      "an `Open mistake:` line for each `Mistake:` entry no mistake-to-check result cites",
+                      "hand it to the mistake-to-check skill before the report",
+                      "`Not a mistake: <sha>: <why>`", "`Mistake: <sha>: <line>`", "with `--round <sha>`",
+                      "Commit each entry, then run `ekit report` again"):
+            with self.subTest(words=words):
+                self.assertIn(words, s)
+
+    def test_failure_triage_requires_a_round_entry_for_every_fix_round(self):
+        s = flat(section(skill_text("failure-triage", "SKILL.md"), "An agent's mistake"))
+        for words in ("Every fix round gets a round entry, a mistake or not",
+                      "`ekit rule-line --repo <checkout>` after the fix commit",
+                      "the mistake-to-check result with `--round <fix sha>`",
+                      "`Mistake: <fix sha>: <what you did, the rule it broke>`",
+                      "`Not a mistake: <fix sha>: <why>`", "`ekit report` exits 1 while a fix round has none"):
+            with self.subTest(words=words):
+                self.assertIn(words, s)
+
+
 if __name__ == "__main__":
     unittest.main()
