@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Fixed
+
+- **R0's Rust R3 control** (#215): the built-in Rust `r3-strong` fixture's test now also asserts `twice(3) == 6`, so cargo-mutants 27.1.0 catches `replace + with * in twice` and R0's `r3` part passes again on Rust repos (it read `R3 fail, 1 MISSED`, an `adapter-fix` entry that blocked R3 on every Rust PR). `tests/py/test_r0_rust_r3_fixture.py` applies each of cargo-mutants' mutants of `twice` and runs `cargo test`: the strong tests catch all, the weak ones miss one. The fixture change changes the Rust `r3` part's fingerprint: each cache misses once.
+
 ## 0.7.0
 
 ### Added
