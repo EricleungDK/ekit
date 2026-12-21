@@ -1,0 +1,6 @@
+result = "Not a mistake: 77b3db5: R3 survivors that no input tells apart (an empty ref name and --quiet on rev-parse); the code behind them was removed, behaviour unchanged"
+mistake = "R3 survivors that no input tells apart (an empty ref name and --quiet on rev-parse); the code behind them was removed, behaviour unchanged"
+evidence = "r3-local at 6236b98: R3-19bcfe6a, R3-3057dff4, R3-9477a68f"
+rounds = ["77b3db54c496965557367f90283978836d441bb3"]
+date = "2026-12-21"
+branch = "claude/cool-mayer-n8cwhc"

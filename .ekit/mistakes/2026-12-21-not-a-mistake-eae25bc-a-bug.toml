@@ -1,0 +1,6 @@
+result = "Not a mistake: eae25bc: a bug of the task: the resolved_by rewrite emptied the cited entry before serialising values toml_value cannot write; review found it, no step was skipped"
+mistake = "a bug of the task: the resolved_by rewrite emptied the cited entry before serialising values toml_value cannot write; review found it, no step was skipped"
+evidence = "review of 9ddd1a5 (#221), review-c/probe3.sh"
+rounds = ["eae25bcf4ee81f82f4d3d6695e9cde24d8946ec1"]
+date = "2026-12-21"
+branch = "claude/cool-mayer-n8cwhc"
