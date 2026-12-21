@@ -106,6 +106,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Rust R3 control fixture (#215): `r3-strong` catches every mutant cargo-mutants 27.1.0 makes of `twice` (`n + n` told from `n * n`), `r3-weak` misses one; `tests/py/test_r0_rust_r3_fixture.py` runs each with `cargo test`; [CI doc](mech-review-ci.md#runtime-half).
 - Rust census, shared test modules (#217): a test in a module several test binaries include (`mod helpers;`) counts found in every binary that lists it, matched by suffix; a crate root's test counts once; [CI doc](mech-review-ci.md#runtime-half).
+- R3 control detail (#216): a failing R0 R3 control's case and stderr name its MISSED mutants (`file:line: description`), or with none what R3 reported; [CI doc](mech-review-ci.md#r0-adapter-proof).
 
 ## Contents
 
