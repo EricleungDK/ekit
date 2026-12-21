@@ -266,6 +266,14 @@ class Reporting(unittest.TestCase):
         self.repo.git("branch", "master", "trunk")
         self.assertEqual(self.report()[1], [])
 
+    def test_with_no_default_branch_a_branch_named_none_holds_no_old_entries(self):
+        """no default branch: every entry is new, whatever a ref of any name (here `None`) holds"""
+        self.repo.git("branch", "-m", "trunk")
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        self.repo.commit("an entry")
+        self.repo.git("branch", "None")
+        self.assertEqual(self.report()[1], ["No check: x: an instance"])
+
     def test_on_the_default_branch_only_entries_head_does_not_hold_are_new(self):
         first = self.repo.git("rev-parse", "HEAD")
         self.repo.git("update-ref", "refs/remotes/origin/main", first)

@@ -150,6 +150,22 @@ class UncoveredRounds(unittest.TestCase):
         self.repo.change("app: one\n\nround: review")
         self.assertEqual(self.repo.report().returncode, 1)
 
+    def test_uncovered_rounds_are_named_oldest_first(self):
+        first = self.repo.change("app: first\n\nround: review")
+        second = self.repo.change("app: second\n\nround: ci")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertLess(r.stderr.index(f"{first[:7]} (app: first)"), r.stderr.index(f"{second[:7]} (app: second)"))
+
+    def test_a_result_entry_with_no_rounds_key_leaves_an_open_mistake_open_and_report_passing(self):
+        sha = self.repo.change("app: fix\n\nround: review")
+        self.repo.record(f"Mistake: {sha}: skipped the changelog, the co-change rule")
+        self.repo.write(f"{LOG}/2026-01-01-x.toml", 'result = "No check: x: a class: an instance"\n')
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn(f"Open mistake: {sha}: skipped the changelog, the co-change rule", tail(r))
+
     def test_a_failing_verify_command_and_an_uncovered_round_are_both_said(self):
         sha = self.repo.change("app: one\n\nround: review")
         r = self.repo.report(verified=False)
