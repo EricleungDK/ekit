@@ -1,9 +1,22 @@
 #!/bin/bash
 # The python unit tests (tests/py, stdlib unittest; pytest collects them too, which is how mech-review's R1/R4 run them).
+# One unittest discover per test module, as many at once as the machine has CPUs: the tests one discover of the folder
+# finds, in a third of the time on 4 CPUs. A failing module's output is printed whole, under its name.
 source "$(dirname "$0")/lib.sh"
-out="$(cd "$ROOT" && python3 -m unittest discover -s tests/py 2>&1)"; rc=$?
+res="$(mktemp -d)"
+mods=()
+while IFS= read -r m; do mods+=("$m"); done < <(cd "$ROOT/tests/py" && ls test*.py)
+printf '%s\n' "${mods[@]}" | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -I{} bash -c \
+  'cd "$1" && python3 -m unittest discover -s tests/py -p "$2" >"$3/$2.out" 2>&1; echo $? >"$3/$2.rc"' _ "$ROOT" {} "$res"
+rc=0 total=0
+for m in "${mods[@]}"; do
+  r="$(cat "$res/$m.rc" 2>/dev/null)"
+  n="$(grep -o '^Ran [0-9]* test' "$res/$m.out" 2>/dev/null | grep -o '[0-9]*')"
+  total=$(( total + ${n:-0} ))
+  # 5: Python 3.12+ for a module with no test, which one discover of the folder never failed on
+  [[ $r == 0 || $r == 5 ]] || { rc=1; printf '%s (exit %s):\n' "$m" "${r:-none}"; cat "$res/$m.out" 2>/dev/null; }
+done
+rm -rf "$res"
 eq "$rc" "0" "tests/py: unittest discover"
-(( rc == 0 )) || printf '%s\n' "$out"
-ran="$(grep -o '^Ran [0-9]* tests' <<<"$out")"
-[[ $ran =~ ^Ran\ [1-9] ]] && ok "tests/py: $ran" || fail "tests/py: no tests ran"
+(( total > 0 )) && ok "tests/py: Ran $total tests" || fail "tests/py: no tests ran"
 done_tests
