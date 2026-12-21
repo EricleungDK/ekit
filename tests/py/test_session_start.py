@@ -552,13 +552,15 @@ class StackPlan(unittest.TestCase):
     def test_a_drift_check_slower_than_3_s_is_cut_off_at_3_s(self):
         self.commit({"api/pyproject.toml": "[project]\n", PLAN: plan(("web", "web", "ts", "current"))})
 
+        began = []  # when each slow git began: the clock starts there, not at the hook's own work before the check
+
         def slow(argv):  # a git that takes 5 s to list the tree
             if "ls-tree" in argv:
+                began.append(time.monotonic())
                 time.sleep(5)
-        start = time.monotonic()
         with self.git_in_drift(slow):
             ctx = self.context()
-            took = time.monotonic() - start
+            took = time.monotonic() - began[0]
             self.join_left_running()  # inside the patch: the check left running ends with it
         self.assertIn("[ekit] Stack plan: the drift check did not finish in 3 s here, so nothing here says what is "
                       "unchecked; CI still runs it on every PR.", ctx.splitlines())
