@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Fixed
+
+- **Rust census: a test in a shared test module** (#217): `cargo test -- --list` lists a test of a module several test binaries include (`mod helpers;` in several `tests/*.rs`, the test in `tests/helpers/mod.rs`) once per including binary (`helpers::tests::x`); R0's census counted one copy found and every other a miss (EricleungDK/Alfredo: `census: 2261/2297`). A listed name matched to a scanner test by suffix (a module path its file does not show) now counts every further listing of that same name as found; an exact match (a crate root's test) still counts once, and a listed name with no scanner test behind it is still a miss.
+
 ## 0.7.0
 
 ### Added

@@ -104,6 +104,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Driving guide and feature list (#187): `scenarios.py check` says `driving guide: proven by <id>` or `draft (<reason>)` for `.ekit/scenarios/GUIDE.md` and `no scenario: <name>` per uncovered `.ekit/scenarios/FEATURES.md` feature; [CI doc](mech-review-ci.md#developer-machine).
 
+- Rust census, shared test modules (#217): a test in a module several test binaries include (`mod helpers;`) counts found in every binary that lists it, matched by suffix; a crate root's test counts once; [CI doc](mech-review-ci.md#runtime-half).
+
 ## Contents
 
 1. [Good test](#1-good-test)
