@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Changed
+
+- **R0's R3 control names what the tool reported** (#216): an R3 control that reads wrong now carries `output` in its case, as a runner control does (#139): for a failing `r3-strong`, each MISSED mutant as `file:line: description`; for a failing `r3-weak` (no MISSED), R3's status and note and each entry it gave. Bounded like a runner control's output (last 20 non-blank lines, at most 2000 characters) and written to stderr (`mech-review: R0 R3 control `<case>` gave R3 <status>, <n> MISSED (want ...):` then the output) for the CI job log; a passing control prints nothing more. Finding the surviving mutant no longer takes a local rebuild of the fixture project.
+
 ## 0.7.0
 
 ### Added

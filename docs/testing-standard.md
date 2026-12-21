@@ -104,6 +104,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Driving guide and feature list (#187): `scenarios.py check` says `driving guide: proven by <id>` or `draft (<reason>)` for `.ekit/scenarios/GUIDE.md` and `no scenario: <name>` per uncovered `.ekit/scenarios/FEATURES.md` feature; [CI doc](mech-review-ci.md#developer-machine).
 
+- R3 control detail (#216): a failing R0 R3 control's case and stderr name its MISSED mutants (`file:line: description`), or with none what R3 reported; [CI doc](mech-review-ci.md#r0-adapter-proof).
+
 ## Contents
 
 1. [Good test](#1-good-test)
