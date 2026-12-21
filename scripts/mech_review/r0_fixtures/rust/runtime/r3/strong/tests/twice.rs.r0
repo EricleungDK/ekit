@@ -4,4 +4,5 @@ use r0_controls::twice::twice;
 #[test]
 fn twice_doubles() {
     assert_eq!(twice(2), 4);
+    assert_eq!(twice(3), 6);
 }

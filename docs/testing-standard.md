@@ -104,6 +104,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Driving guide and feature list (#187): `scenarios.py check` says `driving guide: proven by <id>` or `draft (<reason>)` for `.ekit/scenarios/GUIDE.md` and `no scenario: <name>` per uncovered `.ekit/scenarios/FEATURES.md` feature; [CI doc](mech-review-ci.md#developer-machine).
 
+- Rust R3 control fixture (#215): `r3-strong` catches every mutant cargo-mutants 27.1.0 makes of `twice` (`n + n` told from `n * n`), `r3-weak` misses one; `tests/py/test_r0_rust_r3_fixture.py` runs each with `cargo test`; [CI doc](mech-review-ci.md#runtime-half).
+
 ## Contents
 
 1. [Good test](#1-good-test)
