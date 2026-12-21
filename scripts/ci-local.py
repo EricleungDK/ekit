@@ -17,8 +17,9 @@ scenarios:
          files with a FAIL line.
   r3     scripts/r3-local.py with the same inputs, --mutation-budget 30 and --max-mutants 160: a fail entry or an
          unconfirmed survivor fails the step.
-  scenarios  every .ekit/scenarios scenario (scenarios.py run, the one beside this file; #115), as the tests
-         workflow's scenarios job runs it (#116), named as `--by ci-local scenarios step`: a pass is recorded
+  scenarios  every .ekit/scenarios scenario (scenarios.py run, the one beside this file; #115), as many at once as this
+         machine has CPUs (--jobs), as the tests workflow's scenarios job runs it (#116), named as `--by ci-local
+         scenarios step`: a pass is recorded
          for the tree, and the Stop gate's scenarios check reads it with no second run (#141). A FAIL fails the step, naming each; one this machine cannot run
          is not run here, naming it and what is missing: the runner's NOT-RUN (no shell for its run file), or a
          scenario that exits non-zero with its own one fail message on stderr, `ASSERT FAILED: unrunnable here: <what>`
@@ -296,7 +297,8 @@ def scenarios(run, a):
 
 
 def _scenarios(run, a, py, env):
-    rc, out, err = run([py, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY], env=env)
+    rc, out, err = run([py, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY, "--jobs", str(os.cpu_count() or 1)],
+                       env=env)
     verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
     # results.json is written before the verdict line: with no verdict it may be an earlier run's
     tails = _tails(a.repo) if verdict else {}

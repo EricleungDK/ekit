@@ -223,7 +223,7 @@ class Inputs(Tmp):
         (argv, _), = fake.step("scenarios")
         # #168: on the python3 of a throwaway venv, not this process's Python
         self.assertEqual(argv, [os.path.join(fake.venv_dir, "bin", "python3"), "-I", RUNNER, "--repo", self.tmp, "run",
-                                "--by", "ci-local scenarios step"])
+                                "--by", "ci-local scenarios step", "--jobs", str(os.cpu_count() or 1)])
 
     def test_the_default_repo_and_base_are_this_checkout_and_origin_main(self):
         a = ci.parse([])
@@ -999,7 +999,8 @@ class AsCI(Tmp):
         py = os.path.join(venv, "bin", "python3")
         self.assertEqual([a for a, _ in fake.calls if a[0] != "git"],
                          [[sys.executable, "-I", "-m", "venv", "--without-pip", venv], [py, "-c", ci.NO_PYTEST],
-                          [py, "-I", RUNNER, "--repo", self.tmp, "run", "--by", "ci-local scenarios step"]])
+                          [py, "-I", RUNNER, "--repo", self.tmp, "run", "--by", "ci-local scenarios step", "--jobs",
+                           str(os.cpu_count() or 1)]])
         for argv, env in fake.envs:
             with self.subTest(argv=argv[:2]):
                 self.assertEqual(env["PATH"], os.path.join(venv, "bin") + os.pathsep + "/usr/bin")

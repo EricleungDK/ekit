@@ -974,6 +974,73 @@ class TestRun(unittest.TestCase):
 PASSES, FAILS = "pass\n", "raise SystemExit(1)\n"  # run.py bodies
 
 
+class TestJobs(unittest.TestCase):
+    """run --jobs N: N scenarios at once, their lines and results.json in the order one at a time gives them."""
+
+    # each marks a shared dir and waits up to 3 s for the other's mark: both pass only when they run at the same time
+    MEET = 'touch "$MEET/{me}"; for i in $(seq 30); do [ -e "$MEET/{other}" ] && exit 0; sleep 0.1; done; exit 1\n'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = os.path.realpath(self.tmp.name)
+        self.repo, meet = os.path.join(base, "repo"), os.path.join(base, "meet")
+        os.makedirs(meet)
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+        p = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(base, "state"), "MEET": meet})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def scenario(self, sid, script):
+        os.makedirs(os.path.join(self.repo, ".ekit", "scenarios", sid))
+        write(self.repo, f".ekit/scenarios/{sid}/SCENARIO.md", "- story: s\n")
+        write(self.repo, f".ekit/scenarios/{sid}/run.sh", script)
+
+    def main(self, *args):
+        """(exit code, stdout, results.json) of `run` with args, in-process"""
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "scenarios")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as e:
+            scenarios.main(["--repo", self.repo, "run", *args])
+        with open(os.path.join(scenarios.outdir(self.repo), "results.json")) as f:
+            return int(e.exception.code or 0), out.getvalue(), json.load(f)
+
+    def meeting(self):
+        self.scenario("a", self.MEET.format(me="a", other="b"))
+        self.scenario("b", self.MEET.format(me="b", other="a"))
+
+    def test_jobs_runs_that_many_scenarios_at_once(self):
+        self.meeting()
+        code, out, doc = self.main("--jobs", "2")
+        self.assertEqual((code, out, doc["verdict"]), (0, "PASS a\nPASS b\nPASS: 2/2 scenarios\n", "PASS"))
+
+    def test_without_jobs_they_run_one_at_a_time(self):
+        self.meeting()
+        code, out, _ = self.main()
+        self.assertEqual((code, out), (1, "FAIL a: exit 1\nPASS b\nFAIL: 1/2 scenarios\n"))
+
+    def test_lines_and_results_keep_the_order_of_the_scenarios_whichever_ends_first(self):
+        self.scenario("a", "sleep 1\n")
+        self.scenario("b", "exit 3\n")
+        code, out, doc = self.main("--jobs", "2")
+        self.assertEqual((code, out), (1, "PASS a\nFAIL b: exit 3\nFAIL: 1/2 scenarios\n"))
+        self.assertEqual([r["id"] for r in doc["scenarios"]], ["a", "b"])
+
+    def test_jobs_is_a_positive_whole_number_of_run_only(self):
+        self.scenario("a", "exit 0\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "s")
+        for argv in (["run", "--jobs"], ["run", "--jobs", "0"], ["run", "--jobs", "x"], ["run", "--jobs", "-1"],
+                     ["run", "--jobs", "\u00b2"], ["check", "--jobs", "2"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit) as e:
+                scenarios.main(["--repo", self.repo, *argv])
+            self.assertEqual(e.exception.code, 2)
+            self.assertIn("--jobs N", err.getvalue())
+
+
 class TestFeatures(unittest.TestCase):
     """#60: a scenario's `feature` marker in SCENARIO.md, the `N of M features working` line, and `seeded`."""
 

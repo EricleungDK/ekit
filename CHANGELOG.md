@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Added
+
+- **Scenarios at once**: `scenarios.py run --jobs N` runs N scenarios at a time; its lines and `results.json` keep the scenarios' order. Default 1, one at a time, as before: a repo's scenarios may share a port or a file. ci-local's `scenarios` step, which CI's `scenarios` job runs, passes the machine's CPU count.
+
 ## 0.7.0
 
 ### Added
