@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Changed
+
+- **A committed mistake log** (#219): `ekit rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... LINE` takes every mistake-to-check result (`Rule added:`, `Rule promoted:`, `Rule removed:`, `Made impossible:`, `Environment fix:`, `No check:`) and the two round lines (`Mistake: <sha>: <line>`, `Not a mistake: <sha>: <why>`), and writes one TOML entry file per line under `.ekit/mistakes/` (`<date>-<slug>.toml`: `result`, `mistake`, `evidence`, `rounds` as full commit shas, `date`, `branch`) for the agent to commit on the work branch. Any other line, or a round that names no commit, is refused (exit 2) with an `[ekit] Next:` line; a line already in an entry writes nothing; the old call `rule-line --repo DIR '<line>'` works as before. `ekit report` prints, after its `Env:` line, the result line of every entry new since the merge-base with the default branch (origin/HEAD's target, else `origin/main`, `origin/master`, `main`, `master`; on that branch itself, entries HEAD does not hold), uncommitted ones too, oldest first by file name. The local per-branch rule store (`rules.json` in the verify store) is gone, neither read nor written; nothing is migrated. **For adopters**: mistake-to-check now records every result, so a repo that uses ekit gets new entry files committed under `.ekit/mistakes/`; mech-review gives a PR that changes only those files no R1 or R2 entry. mistake-to-check commits a new rule and its proof on the work branch in commits of their own (promotion and removal keep a PR of their own), and takes the fix commit's sha, or `#N` once a PR exists, as a rule's incident: its "no commit or PR to name" exit is gone.
+
 ## 0.7.0
 
 ### Added

@@ -3,8 +3,9 @@ Python the hook found and the kit's path, so an agent never works out either.
 
     ekit.py <tool> [args...]       run scripts/<tool>.py with args, in this process: its output and exit code
     ekit.py report [--repo DIR]    the finish report's lines, ready to paste
-    ekit.py rule-line [--repo DIR] LINE
-                                   record a mistake-to-check result line for the finish report
+    ekit.py rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... LINE
+                                   write a mistake-to-check result or round line as an entry of the mistake log
+                                   (.ekit/mistakes/), for the agent to commit
 
 A tool is every scripts/<name>.py with a `__main__` block, except the hooks (the scripts hooks/hooks.json runs) and
 the launcher's helpers: derived from the folder, so a new script is a tool with no list to edit. A tool that refuses
@@ -18,6 +19,7 @@ since a copied skill folder can read nothing outside itself. FALLBACK is the one
 tests/py/test_entry.py.
 """
 import contextlib
+import datetime
 import importlib.util
 import io
 import json
@@ -26,6 +28,11 @@ import re
 import runpy
 import sys
 import traceback
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11: read_entry's own reader of the format toml_value writes
+    tomllib = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # -I drops the script dir from sys.path
@@ -316,8 +323,14 @@ def captured(fn, *args):
     return rc, [ln for ln in out.getvalue().splitlines() if ln.strip()]
 
 
-RULE_PREFIXES = ("Rule added: ", "Rule promoted: ", "Rule removed: ")
-RULE_USAGE = "usage: ekit.py rule-line [--repo DIR] 'Rule added: ...' (or 'Rule promoted: ...', 'Rule removed: ...')"
+RESULTS = ("Rule added: ", "Rule promoted: ", "Rule removed: ", "Made impossible: ", "Environment fix: ", "No check: ")
+ROUND_LINE = re.compile(r"(?:Mistake|Not a mistake): ([0-9a-fA-F]{4,40}): (.+)")
+RULE_OPTIONS = ("--repo", "--mistake", "--evidence", "--round")
+RULE_USAGE = ("usage: ekit.py rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... LINE, LINE one "
+              "of `Rule added: `, `Rule promoted: `, `Rule removed: `, `Made impossible: `, `Environment fix: `, "
+              "`No check: ` and its text, or `Mistake: <sha>: <line>`, `Not a mistake: <sha>: <why>`")
+LOG = ".ekit/mistakes"  # the mistake log (#219): one TOML entry file per result line, committed on the work branch
+DEFAULTS = ("origin/main", "origin/master", "main", "master")  # the default branch when origin/HEAD names none
 
 
 def split_repo(args):
@@ -336,42 +349,117 @@ def checkout_of(tv, repo):
     return os.path.normpath(top)
 
 
-def rules_path(tv, top):
-    return os.path.join(tv.store(top), "rules.json")
+def toml_value(v):
+    """v as a TOML basic string, or an array of them: JSON's escapes are TOML's, and TOML escapes DEL too"""
+    if isinstance(v, list):
+        return "[" + ", ".join(map(toml_value, v)) + "]"
+    return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
-def rule_lines(tv, top):
-    """the rule lines recorded for the checkout at top (its branch, as its verify commands are kept), in order"""
-    held = tv.load(rules_path(tv, top), dict).get(tv.checkout(top))
-    return [ln for ln in held if isinstance(ln, str)] if isinstance(held, list) else []
+def read_entry(path):
+    """the entry file at path as a dict, every key kept (those later tools add too); None, said, when it does not read"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if tomllib:
+            return tomllib.loads(text)
+        return {k.strip(): json.loads(v) for k, _, v in (ln.partition("=") for ln in text.splitlines() if ln.strip())}
+    except (OSError, ValueError) as e:  # TOMLDecodeError, JSONDecodeError and UnicodeDecodeError are ValueErrors
+        print(f"ekit: skipped {launcher.shown(path)}: not a mistake-log entry ({e})", file=sys.stderr)
+        return None
+
+
+def entries(top):
+    """{file name: entry} of the mistake log's entry files in the working tree at top, committed or not, by name"""
+    d = os.path.join(top, LOG)
+    names = sorted(n for n in os.listdir(d) if n.endswith(".toml")) if os.path.isdir(d) else []
+    held = {n: read_entry(os.path.join(d, n)) for n in names}
+    return {n: e for n, e in held.items() if e and isinstance(e.get("result"), str)}
+
+
+def default_branch(tv, top):
+    """the default branch: origin/HEAD's target, else the first of DEFAULTS that exists; None when none does"""
+    named = tv.git(top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    for ref in [named, *DEFAULTS] if named else DEFAULTS:
+        if tv.git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}"):
+            return ref
+    return None
+
+
+def new_entries(tv, top):
+    """the result lines of the log's entries new on the branch, oldest first by file name: the entries the merge-base
+    with the default branch does not hold (on the default branch itself, those HEAD does not hold); with no default
+    branch, every entry"""
+    base = default_branch(tv, top)
+    if base:
+        here = tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")
+        base = "HEAD" if here == base.removeprefix("origin/") else tv.git(top, "merge-base", base, "HEAD")
+    old = set(tv.git(top, "ls-tree", "--name-only", f"{base}:{LOG}").splitlines()) if base else set()
+    return [e["result"] for n, e in entries(top).items() if n not in old]
+
+
+def rule_args(args):
+    """({option: [its values]}, the line: the other words, spaces collapsed) of rule-line's words; None when an option
+    has no value"""
+    got, words, it = {o: [] for o in RULE_OPTIONS}, [], iter(args)
+    for w in it:
+        if w in RULE_OPTIONS:
+            v = next(it, None)
+            if v is None:
+                return None
+            got[w].append(v)
+        else:
+            words.append(w)
+    return got, " ".join(" ".join(words).split())
 
 
 def rule_line(args):
-    """`rule-line [--repo DIR] LINE`: keep one mistake-to-check result line for the checkout's finish report. Only the
-    three lines that change a rule are kept (the finish report lists those); the same line twice is kept once."""
-    repo, words = split_repo(args)
-    line = " ".join(" ".join(words).split())
-    if not line.startswith(RULE_PREFIXES):  # spaces collapsed: a prefix with nothing after it lost its space
+    """`rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... LINE`: write one mistake-log entry
+    file for a mistake-to-check result line or a round line, for the agent to commit. `mistake` defaults to the line's
+    text; a round line's own sha is its first round; each round is kept as its commit's full sha. The same line already
+    in an entry of the working tree writes nothing."""
+    opts, line = rule_args(args) or (None, "")
+    is_round = ROUND_LINE.fullmatch(line)
+    text = is_round.group(2) if is_round else next((line[len(p):] for p in RESULTS if line.startswith(p)), None)
+    if opts is None or text is None:  # spaces collapsed: a prefix with nothing after it lost its space
         print(RULE_USAGE, file=sys.stderr)
-        say_next("record only a `Rule added:`, `Rule promoted:` or `Rule removed:` line, as mistake-to-check gave it; "
-                 "any other result line (`No check:`, `Made impossible:`, `Environment fix:`) is not a finish report "
-                 "line.")
+        say_next("record one mistake-to-check result line as the skill gives it, or a round line, in the form the "
+                 "usage line above shows, each option with its value.")
         return 2
     tv = script("task-verify")
-    top = checkout_of(tv, repo)
+    top = checkout_of(tv, os.path.abspath(opts["--repo"][-1]) if opts["--repo"] else os.getcwd())
     if top is None:
         return 2
-    lines = rule_lines(tv, top)
-    if line not in lines:
-        held = tv.load(rules_path(tv, top), dict)
-        held[tv.checkout(top)] = lines + [line]
-        try:
-            tv.save(rules_path(tv, top), held)
-        except OSError as e:
-            print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
-            say_next(f"{SANDBOX}.")
-            return 3
-    print(f"ekit: recorded for the finish report of {tv.where(tv.checkout(top))}: {line}", file=sys.stderr)
+    rounds = []
+    for sha in ([is_round.group(1)] if is_round else []) + opts["--round"]:
+        full = tv.git(top, "rev-parse", "--verify", "--quiet", sha + "^{commit}")
+        if not full:
+            print(f"ekit: nothing recorded, no commit `{sha}` in {launcher.shown(top)}", file=sys.stderr)
+            say_next("name each round by a commit of this repo (`git log` lists them): the round line's own sha and "
+                     "each `--round`.")
+            return 2
+        rounds += [full] * (full not in rounds)
+    for name, held in entries(top).items():
+        if held["result"] == line:
+            print(f"ekit: already recorded in {LOG}/{name}: {line}", file=sys.stderr)
+            return 0
+    date = datetime.date.today().isoformat()
+    entry = {"result": line, "mistake": (opts["--mistake"] or [text])[-1], "evidence": (opts["--evidence"] or [""])[-1],
+             "rounds": rounds, "date": date, "branch": tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")}
+    stem, n = f"{date}-" + "-".join(re.findall(r"[a-z0-9]+", line.lower())[:6]), 1
+    name = stem + ".toml"
+    while os.path.lexists(os.path.join(top, LOG, name)):
+        n += 1
+        name = f"{stem}-{n}.toml"
+    try:
+        os.makedirs(os.path.join(top, LOG), exist_ok=True)
+        with open(os.path.join(top, LOG, name), "x", encoding="utf-8", newline="\n") as f:
+            f.write("".join(f"{k} = {toml_value(v)}\n" for k, v in entry.items()))
+    except OSError as e:
+        print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
+        say_next(f"{SANDBOX}.")
+        return 3
+    print(f"ekit: recorded in {LOG}/{name}; commit it on the work branch: {line}", file=sys.stderr)
     return 0
 
 
@@ -401,7 +489,7 @@ def report(args):
     if rc == 0:
         lines.append("Backed by: " + "; ".join(fresh + out))
     lines.append(script("preflight").env_line())
-    lines += rule_lines(tv, top)
+    lines += new_entries(tv, top)
     print("\n".join(lines))
     if rc == 0:
         return 0

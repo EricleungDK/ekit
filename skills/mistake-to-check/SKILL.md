@@ -10,7 +10,7 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 ## Input
 
 - **The mistake**, one line: what the agent did, and the rule or expectation it broke.
-- **Its evidence**: the failing run (CI run, check entry, transcript) and the commit or PR carrying the mistake. Find missing parts with `git log`, `gh`; none to name → `No check: <mistake>: no commit or PR to name as its incident`.
+- **Its evidence**: the failing run (CI run, check entry, transcript) and the commit or PR carrying the mistake. Find missing parts with `git log`, `gh`. The incident a rule names may be the fix commit's sha on the work branch, or `#N` once a PR exists: a mistake caught before any PR still gets its check.
 
 **From ekit's own skills**: failure-triage, the orchestrator's review relay and finish each hand over an agent's mistake they meet (the agent self-invokes). No retro run is needed.
 
@@ -80,7 +80,7 @@ The orchestrator adds, promotes and removes rules on its own: no owner approval 
 
 ## 4. Result
 
-One result per mistake: its change, committed on a branch of its own with its proof (linter's two cases, co-change rule's R0 and R2 runs, gate's red-first test), plus one line for the caller, retro and the finish report:
+One result per mistake: its change and its proof (linter's two cases, co-change rule's R0 and R2 runs, gate's red-first test), committed on the work branch in commits of their own (a promotion or a removal: in a PR of its own, step 3), plus one line for the caller, retro and the finish report:
 
 - `Rule added: <id> (<where it lives>), from <incident>`
 - `Rule promoted: <id> to fail, after <the PRs it fired on>`
@@ -89,7 +89,7 @@ One result per mistake: its change, committed on a branch of its own with its pr
 - `Environment fix: <mistake>: <the change>`
 - `No check: <mistake>: <the question or route that stopped it>: <why>`
 
-Record a `Rule added:`, `Rule promoted:` or `Rule removed:` line for the finish report with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; `ekit report --repo <checkout>` prints it.
+Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; add `--evidence '<the failing run>'` and a `--round <sha>` for each fix-round commit it covers. It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work branch. `ekit report --repo <checkout>` prints every entry new on the branch.
 
 ## Worked examples (the #74–#77 run)
 

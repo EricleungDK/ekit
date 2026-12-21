@@ -1,0 +1,335 @@
+"""The mistake log (#219): `ekit rule-line` writes one TOML entry file per mistake-to-check result or round line under
+`.ekit/mistakes/`, and `ekit report` prints every entry new on the branch.
+
+Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
+import datetime
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import _kit
+
+ekit = _kit.load("ekit")
+
+LOG = ".ekit/mistakes"
+RESULTS = ("Rule added: a (x), from #1", "Rule promoted: b to fail, after #2 and #3", "Rule removed: c, misfired on #4",
+           "Made impossible: d: the list is derived", "Environment fix: e: macOS CI",
+           "No check: f: a class: an instance")
+
+
+def run(*argv):
+    return _kit.run_cli(argv, main=ekit.main)
+
+
+class Repo:
+    """a throwaway git repo with one commit on branch `main`; its state in a temp EKIT_STATE"""
+
+    def __init__(self, test, branch="main"):
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.top = os.path.join(os.path.realpath(tmp.name), "repo")
+        os.mkdir(self.top)
+        self.git("init", "-q", "-b", branch)
+        self.write("app.txt", "v1\n")
+        self.commit("one")
+        env = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(tmp.name), "state"),
+                                           "EKIT_PY": "python3"})
+        env.start()
+        test.addCleanup(env.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.top, "-c", "user.email=t@t", "-c", "user.name=t",
+                               "-c", "commit.gpgsign=false", *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, rel, text):
+        path = os.path.join(self.top, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-qm", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def entries(self):
+        d = os.path.join(self.top, LOG)
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def read(self, name):
+        with open(os.path.join(self.top, LOG, name), encoding="utf-8") as f:
+            return f.read()
+
+
+def record(repo, *words):
+    return run("rule-line", "--repo", repo.top, *words)
+
+
+TODAY = datetime.date.today().isoformat()
+
+
+class Writing(unittest.TestCase):
+    """rule-line accepts the six results and the two round lines, one entry file per call."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def test_each_result_line_writes_one_entry_with_its_fields(self):
+        for n, line in enumerate(RESULTS, 1):
+            with self.subTest(line=line):
+                r = record(self.repo, line)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(self.repo.entries()), n)
+        self.assertEqual(self.repo.read(f"{TODAY}-rule-added-a-x-from-1.toml"),
+                         'result = "Rule added: a (x), from #1"\n'
+                         'mistake = "a (x), from #1"\n'
+                         'evidence = ""\n'
+                         'rounds = []\n'
+                         f'date = "{TODAY}"\n'
+                         'branch = "main"\n')
+
+    def test_a_round_line_names_its_own_commit_as_a_round_and_the_options_fill_the_rest(self):
+        one = self.repo.git("rev-parse", "HEAD")
+        self.repo.write("app.txt", "v2\n")
+        two = self.repo.commit("round: review")
+        r = record(self.repo, "--evidence", 'CI run 7 said "red"\n\tagain', "--round", one[:7],
+                   f"Mistake: {two[:8]}: pushed before review, the relay's rule")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        [name] = self.repo.entries()
+        self.assertEqual(name, f"{TODAY}-mistake-{two[:8]}-pushed-before-review-the.toml")
+        self.assertEqual(self.repo.read(name),
+                         f'result = "Mistake: {two[:8]}: pushed before review, the relay\'s rule"\n'
+                         'mistake = "pushed before review, the relay\'s rule"\n'
+                         'evidence = "CI run 7 said \\"red\\"\\n\\tagain"\n'
+                         f'rounds = ["{two}", "{one}"]\n'
+                         f'date = "{TODAY}"\n'
+                         'branch = "main"\n')
+
+    def test_not_a_mistake_and_a_given_mistake_text(self):
+        sha = self.repo.git("rev-parse", "HEAD")
+        r = record(self.repo, "--mistake", "the spec changed", f"Not a mistake: {sha}: the task's own bug")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.repo.read(self.repo.entries()[0])
+        self.assertIn('mistake = "the spec changed"\n', text)
+        self.assertIn(f'rounds = ["{sha}"]\n', text)
+
+    def test_the_old_call_form_still_works(self):
+        r = run("rule-line", "--repo", self.repo.top, "Rule", "added:", "a", "(x),", "from", "#1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('result = "Rule added: a (x), from #1"\n', self.repo.read(self.repo.entries()[0]))
+        self.assertIn(f"{LOG}/{TODAY}-rule-added-a-x-from-1.toml", r.stderr)
+
+    def test_with_no_repo_named_it_records_in_the_current_folders_repo(self):
+        here = os.getcwd()
+        os.chdir(self.repo.top)
+        self.addCleanup(os.chdir, here)
+        self.assertEqual(run("rule-line", RESULTS[1]).returncode, 0)
+        self.assertEqual(len(self.repo.entries()), 1)
+
+    def test_a_taken_name_gets_a_number(self):
+        for line in ("No check: a b c d e f g: x", "No check: a b c d e f g: y", "No check: a b c d e f g: z"):
+            self.assertEqual(record(self.repo, line).returncode, 0)
+        stem = f"{TODAY}-no-check-a-b-c-d"
+        self.assertEqual(self.repo.entries(), [f"{stem}-2.toml", f"{stem}-3.toml", f"{stem}.toml"])
+
+    def test_the_same_line_twice_is_kept_once(self):
+        self.assertEqual(record(self.repo, RESULTS[0]).returncode, 0)
+        r = record(self.repo, "  Rule added:  a (x), from #1 ")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already recorded", r.stderr)
+        self.assertEqual(len(self.repo.entries()), 1)
+
+    def test_a_detached_head_has_no_branch(self):
+        self.repo.git("checkout", "-q", "--detach")
+        self.assertEqual(record(self.repo, RESULTS[0]).returncode, 0)
+        self.assertIn('branch = ""\n', self.repo.read(self.repo.entries()[0]))
+
+
+class Refusing(unittest.TestCase):
+    """Any other line, or a round that names no commit, is refused (exit 2) with a next step; nothing is written."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def test_a_line_with_no_known_prefix_is_refused(self):
+        sha = self.repo.git("rev-parse", "HEAD")
+        for line in ("Rule added:", "rule added: x", "", "Mistake: x", f"Mistake: {sha}:", f"Mistake: {sha} no colon",
+                     "Not a mistake: zzz: why", "Open mistake: x", "Rule changed: x"):
+            with self.subTest(line=line):
+                r = record(self.repo, line)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("usage: ekit.py rule-line [--repo DIR]", r.stderr)
+                self.assertIn("[ekit] Next: record one mistake-to-check result line", r.stderr)
+        self.assertEqual(self.repo.entries(), [])
+
+    def test_a_round_that_names_no_commit_is_refused(self):
+        sha = self.repo.git("rev-parse", "HEAD")
+        tree = self.repo.git("rev-parse", "HEAD^{tree}")
+        for words in (["--round", "0" * 40, RESULTS[0]], ["--round", tree, RESULTS[0]], [f"Mistake: {'a' * 12}: x"]):
+            with self.subTest(words=words):
+                r = record(self.repo, *words)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[ekit] Next: name each round by a commit of this repo", r.stderr)
+        self.assertEqual(record(self.repo, "--round", sha, RESULTS[0]).returncode, 0)
+
+    def test_an_option_with_no_value_is_refused(self):
+        for opt in ("--repo", "--mistake", "--evidence", "--round"):
+            with self.subTest(opt=opt):
+                r = run("rule-line", "--repo", self.repo.top, RESULTS[0], opt)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("[ekit] Next:", r.stderr)
+        self.assertEqual(self.repo.entries(), [])
+
+    def test_not_a_git_repo_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = run("rule-line", "--repo", d, RESULTS[0])
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("not a git repo", r.stderr)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_an_unwritable_log_records_nothing_and_says_run_it_outside_the_sandbox(self):
+        self.repo.write(".ekit/mistakes", "a file, not a folder\n")
+        r = record(self.repo, RESULTS[0])
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("ekit: nothing recorded, cannot write", r.stderr)
+        self.assertIn(f"[ekit] Next: {ekit.SANDBOX}.", r.stderr)
+
+
+class Reporting(unittest.TestCase):
+    """`ekit report` prints, after its Env line, the result line of each entry new on the branch, oldest first by file
+    name: none the merge-base with the default branch holds; uncommitted ones too."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def report(self):
+        run("task-verify", "--repo", self.repo.top, "declare", "--", "true")
+        run("task-verify", "--repo", self.repo.top, "run", "--", "true")
+        r = run("report", "--repo", self.repo.top)
+        lines = r.stdout.splitlines()
+        env = [n for n, ln in enumerate(lines) if ln.startswith("Env: ")]
+        self.assertEqual(len(env), 1, r.stdout)
+        return r, lines[env[0] + 1:]
+
+    def entry(self, name, result, extra=""):
+        self.repo.write(f"{LOG}/{name}", f'result = "{result}"\nmistake = "m"\nevidence = ""\nrounds = []\n'
+                                         f'date = "2026-01-01"\nbranch = "b"\n{extra}')
+
+    def test_only_the_entries_new_since_the_merge_base_print_of_any_prefix_uncommitted_too(self):
+        self.entry("2026-01-01-on-main.toml", "No check: on main: an instance")
+        self.repo.commit("main's entry")
+        self.repo.git("checkout", "-q", "-b", "feat")
+        self.entry("2026-01-03-b.toml", "Not a mistake: abc1234: the spec moved")
+        self.entry("2026-01-02-a.toml", "Rule added: a (x), from abc1234")
+        self.repo.commit("feat's entries")
+        self.repo.git("checkout", "-q", "main")
+        self.entry("2026-01-04-later-on-main.toml", "No check: later on main: an instance")
+        self.repo.commit("main moves on")
+        self.repo.git("checkout", "-q", "feat")
+        self.entry("2026-01-05-c.toml", "Mistake: abc1234: pushed before review")
+        r, tail = self.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(tail, ["Rule added: a (x), from abc1234", "Not a mistake: abc1234: the spec moved",
+                                "Mistake: abc1234: pushed before review"])
+
+    def test_origin_head_names_the_default_branch_before_main(self):
+        first = self.repo.git("rev-parse", "HEAD")
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        self.repo.commit("main's entry")
+        self.repo.git("checkout", "-q", "-b", "feat")
+        self.assertEqual(self.report()[1], [])
+        self.repo.git("update-ref", "refs/remotes/origin/trunk", first)
+        self.repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        self.assertEqual(self.report()[1], ["No check: x: an instance"])
+
+    def test_origin_main_comes_before_main_and_master_before_main(self):
+        first = self.repo.git("rev-parse", "HEAD")
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        self.repo.commit("main's entry")
+        self.repo.git("checkout", "-q", "-b", "feat")
+        for ref in ("refs/remotes/origin/master", "refs/remotes/origin/main"):
+            with self.subTest(ref=ref):
+                self.repo.git("update-ref", ref, first)
+                self.assertEqual(self.report()[1], ["No check: x: an instance"])
+
+    def test_master_is_a_default_branch_and_none_means_every_entry_is_new(self):
+        self.repo.git("branch", "-m", "trunk")
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        self.repo.commit("an entry")
+        self.repo.git("checkout", "-q", "-b", "feat")
+        self.assertEqual(self.report()[1], ["No check: x: an instance"])
+        self.repo.git("branch", "master", "trunk")
+        self.assertEqual(self.report()[1], [])
+
+    def test_on_the_default_branch_only_entries_head_does_not_hold_are_new(self):
+        first = self.repo.git("rev-parse", "HEAD")
+        self.repo.git("update-ref", "refs/remotes/origin/main", first)
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        self.repo.commit("an entry on main, ahead of origin/main")
+        self.entry("2026-01-02-y.toml", "No check: y: an instance")
+        self.assertEqual(self.report()[1], ["No check: y: an instance"])
+
+    def test_what_rule_line_writes_report_prints(self):
+        self.assertEqual(record(self.repo, "--evidence", 'a "quoted"\\ path\x7f\x01', RESULTS[0]).returncode, 0)
+        self.assertEqual(self.report()[1], [RESULTS[0]])
+
+    def test_later_keys_are_kept_and_a_file_that_does_not_read_is_skipped_and_named(self):
+        self.entry("2026-01-01-x.toml", "No check: x: an instance",
+                   'second_example = ".ekit/mistakes/old.toml"\nresolved_by = "Rule added: r (x), from #9"\n')
+        self.repo.write(f"{LOG}/2026-01-02-broken.toml", "result = not toml\n")
+        self.repo.write(f"{LOG}/2026-01-03-no-result.toml", 'mistake = "m"\n')
+        self.repo.write(f"{LOG}/notes.md", "not an entry\n")
+        r, tail = self.report()
+        self.assertEqual(tail, ["No check: x: an instance"])
+        self.assertIn("ekit: skipped ", r.stderr)
+        self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
+        self.assertNotIn("no-result", r.stderr)
+
+    def test_without_tomllib_the_kits_own_reader_reads_what_rule_line_wrote(self):
+        sha = self.repo.git("rev-parse", "HEAD")
+        line = f"Mistake: {sha[:7]}: a = b, \"quoted\", \\ \u00e9"
+        self.assertEqual(record(self.repo, "--evidence", "x\ny\x7f", "--round", sha, line).returncode, 0)
+        self.entry("2026-01-01-x.toml", "No check: x: an instance",
+                   'second_example = ".ekit/mistakes/old.toml"\n\n')
+        with mock.patch.object(ekit, "tomllib", None):
+            self.assertEqual(self.report()[1], ["No check: x: an instance", line])
+            self.repo.write(f"{LOG}/2026-01-02-broken.toml", "result = not toml\n")
+            r, tail = self.report()
+        self.assertEqual(tail, ["No check: x: an instance", line])
+        self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
+
+
+class MechReviewOnLogOnlyRanges(unittest.TestCase):
+    """A PR that changes only mistake-log entry files gets no R1 or R2 entry from mech-review's python stack with ekit's
+    own test paths (#219): an entry file is data, neither a test nor code needing one. A code change is the control."""
+
+    def check(self, check, base, head):
+        r = _kit.run_cli([check, "--repo", self.repo.top, "--base", base, "--head", head, "--stack", "python",
+                          "--test-paths", "tests/**", "--test-paths", ".ekit/scenarios/**",
+                          "--head-branch", "claude/work"])
+        return json.loads(r.stdout)
+
+    def test_an_entry_only_range_has_no_r1_or_r2_entry(self):
+        self.repo = Repo(self)
+        self.repo.write("pyproject.toml", "[project]\nname = 'app'\n")
+        self.repo.write("app.py", "def f():\n    return 1\n")
+        self.repo.write("tests/test_app.py", "import app\n\n\ndef test_f():\n    assert app.f() == 1\n")
+        base = self.repo.commit("app")
+        self.assertEqual(record(self.repo, "--round", base, "No check: x: a class: an instance").returncode, 0)
+        self.assertEqual(record(self.repo, f"Not a mistake: {base}: the task's own bug").returncode, 0)
+        log = self.repo.commit("mistakes: two entries")
+        self.repo.write("app.py", "def f():\n    return 2\n")
+        code = self.repo.commit("app: f gives 2")
+        for check, head, want in (("r2", log, []), ("red", log, []), ("red", code, ["R1"])):
+            with self.subTest(check=check, head=head):
+                env = self.check(check, base, head)
+                self.assertEqual([e["check"] for e in env["entries"] if e["check"] in ("R1", "R2")], want,
+                                 env["entries"])
+
+
+if __name__ == "__main__":
+    unittest.main()

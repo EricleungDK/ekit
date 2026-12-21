@@ -104,6 +104,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Driving guide and feature list (#187): `scenarios.py check` says `driving guide: proven by <id>` or `draft (<reason>)` for `.ekit/scenarios/GUIDE.md` and `no scenario: <name>` per uncovered `.ekit/scenarios/FEATURES.md` feature; [CI doc](mech-review-ci.md#developer-machine).
 
+- Mistake log (#219): `ekit rule-line` writes each mistake-to-check result or round line as an entry file under `.ekit/mistakes/`; `ekit report` prints the entries new since the merge-base with the default branch; the `rules.json` store is gone; an entries-only PR gets no R1 or R2 entry ([CI doc](mech-review-ci.md#developer-machine)).
+
 ## Contents
 
 1. [Good test](#1-good-test)
