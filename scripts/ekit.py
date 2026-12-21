@@ -421,6 +421,11 @@ def instances(top):
             if e["result"].startswith("No check: ") and "an instance" in e["result"].lower() and "resolved_by" not in e}
 
 
+def plain(held):
+    """True when every value of the entry is a string or a list of strings: what toml_value writes back as it read"""
+    return all(isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v) for v in held.values())
+
+
 def rule_line(args):
     """`rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... [--second-example ENTRY] LINE`: write
     one mistake-log entry file for a mistake-to-check result line or a round line, for the agent to commit. `mistake`
@@ -459,8 +464,9 @@ def rule_line(args):
             return 0
     cited = (opts["--second-example"] or [None])[-1]
     open_ones = instances(top)
-    if cited is not None and cited not in open_ones:
-        print(f"ekit: nothing recorded, `{cited}` is no unresolved instance entry of {LOG}", file=sys.stderr)
+    if cited is not None and not (cited in open_ones and plain(open_ones[cited])):
+        print(f"ekit: nothing recorded, `{cited}` is no unresolved instance entry of {LOG} in rule-line's form "
+              "(strings and lists of strings)", file=sys.stderr)
         say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
                  "none of the same mistake: record the line without `--second-example`.")
         return 2
@@ -475,14 +481,15 @@ def rule_line(args):
     while os.path.lexists(os.path.join(top, LOG, name)):
         n += 1
         name = f"{stem}-{n}.toml"
+    files = {(f"{LOG}/{name}", "x"): fields}  # both texts built before either file is opened
+    if cited is not None and line.startswith(("Rule added: ", "Made impossible: ")):
+        files[(cited, "w")] = {**open_ones[cited], "resolved_by": line}
+    texts = {at: "".join(f"{k} = {toml_value(v)}\n" for k, v in held.items()) for at, held in files.items()}
     try:
         os.makedirs(os.path.join(top, LOG), exist_ok=True)
-        with open(os.path.join(top, LOG, name), "x", encoding="utf-8", newline="\n") as f:
-            f.write("".join(f"{k} = {toml_value(v)}\n" for k, v in fields.items()))
-        if cited is not None and line.startswith(("Rule added: ", "Made impossible: ")):
-            resolved = {**open_ones[cited], "resolved_by": line}
-            with open(os.path.join(top, cited), "w", encoding="utf-8", newline="\n") as f:
-                f.write("".join(f"{k} = {toml_value(v)}\n" for k, v in resolved.items()))
+        for (file, mode), text in texts.items():
+            with open(os.path.join(top, file), mode, encoding="utf-8", newline="\n") as f:
+                f.write(text)
     except OSError as e:
         print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
         say_next(f"{SANDBOX}.")

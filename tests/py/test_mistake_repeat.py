@@ -112,6 +112,20 @@ class SecondExample(unittest.TestCase):
                 self.assertEqual(self.repo.entries(), held)
                 self.assertEqual(self.repo.read(self.cited), self.before)
 
+    def test_an_entry_rule_line_cannot_write_back_is_refused_and_nothing_changes(self):
+        """a hand-edited entry TOML reads (a date value, a table) but toml_value cannot write: refused before any write"""
+        for name, text in (("dated.toml", 'result = "No check: z: a class: an instance"\ndate = 2026-11-02\n'),
+                           ("table.toml", 'result = "No check: z: a class: an instance"\n\n[meta]\nby = "retro"\n')):
+            with self.subTest(entry=name):
+                self.repo.write(f"{LOG}/{name}", text)
+                held = self.repo.entries()
+                r = self.cite("Rule added: r (co-change), from #2", f"{LOG}/{name}")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"`{LOG}/{name}`", r.stderr)
+                self.assertRegex(r.stderr, r"\[ekit\] Next: .*--seen")
+                self.assertEqual(self.repo.entries(), held)
+                self.assertEqual(self.repo.read(name), text)
+
     def test_the_same_cited_line_twice_is_kept_once(self):
         line = "Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2"
         self.assertEqual(self.cite(line).returncode, 0)
