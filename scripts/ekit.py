@@ -550,10 +550,10 @@ def report(args):
     for sha, subject in uncovered:
         print(f"ekit: fix round {sha[:7]} ({subject}) is in no mistake-log entry's rounds", file=sys.stderr)
     if uncovered:
-        steps.append(f"account for each fix round named above: `{e} rule-line --repo {shown} 'Mistake: <sha>: <what "
-                     f"you did, the rule it broke>'` for your own mistake, `'Not a mistake: <sha>: <why>'` for a bug of "
-                     f"the task, or a mistake-to-check result with `--round <sha>`; commit the entry, then run this "
-                     f"again.")
+        steps.append(f"account for each fix round named above: `{e} rule-line --repo {shown} 'Mistake: <sha>: "
+                     f"<what you did, the rule it broke>'` for your own mistake, `'Not a mistake: <sha>: <why>'` for a "
+                     f"bug of the task, or a mistake-to-check result with `--round <sha>`; commit the entry, then run "
+                     f"this again.")
     say_next(" ".join(steps))
     return 1
 

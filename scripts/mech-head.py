@@ -23,8 +23,8 @@ stdout: the result (the JSON `mech-review all` prints), only for a verified comm
 the verdict line.
 exit: 0 verified, no fail entry; 1 verified, a fail entry (send the entries back); 2 no result (usage, a stack that
 cannot be settled, mech-review gave none); 3 refused: SHA is not the worktree's head or the remote tip is not it (both
-named), or a push while a mistake is open (each named); 4 cannot tell: SHA names no commit, the path is no git worktree, the remote cannot be asked (why named). On 3
-and 4 nothing is printed on stdout.
+named), or a push while a mistake is open (each named); 4 cannot tell: SHA names no commit, the path is no git
+worktree, the remote cannot be asked (why named). On 3 and 4 nothing is printed on stdout.
 """
 import argparse
 import contextlib

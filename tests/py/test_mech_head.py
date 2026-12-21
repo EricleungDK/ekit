@@ -318,7 +318,8 @@ class OpenMistakeAtThePush(Repo):
         return self.ekit("mech-head", "--repo", self.wt, "--base", self.base, "--head", self.head, *extra)
 
     def test_the_to_be_pushed_head_is_refused_naming_the_mistake_and_what_to_run(self):
-        with mock.patch("scripts.mech_review.cli.main", side_effect=AssertionError("the checks ran for a refused head")):
+        ran = AssertionError("the checks ran for a refused head")
+        with mock.patch("scripts.mech_review.cli.main", side_effect=ran):
             r = self.mech_head("--pre-push")
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertEqual(r.stdout, "")
