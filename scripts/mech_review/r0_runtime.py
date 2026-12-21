@@ -504,7 +504,9 @@ def census(adapter, listed, found, paths=None, project_dir="."):
     tests in scope that are not marked skipped (an empty listing beside them is a failed census, never 0/0).
     A listing with a file matches a test of that file (it.each placeholders match any value). A listing with no file
     (rust) matches each scanner test once, by its listed name (adapter.listed_name: the module path from its file),
-    exact matches first, then by suffix (`#[path]`, a mod the path does not show)."""
+    exact matches first, then by suffix (`#[path]`, a mod the path does not show). A name matched by suffix is a
+    module some test binary includes (`mod helpers;`): each including binary lists it, so every further listing of
+    that same name is found too; an exact match (a crate root's test) still counts once."""
     scope = {p: names for p, names in found.items() if paths is None or p in paths}
     scanned = sum(1 for names in scope.values() for m in names.values() if "ignore" not in m)
     tied = [(p, n) for p, n in listed if p is not None and (paths is None or p in paths)]
@@ -524,12 +526,16 @@ def census(adapter, listed, found, paths=None, project_dir="."):
             else:
                 left.append(n)
         sep = getattr(adapter, "list_separator", None) or "::"
+        shared = set()  # names matched by suffix: a module several binaries include, listed once by each (#217)
         for n in left:
+            if n in shared:
+                continue
             key = next((k for k, c in pool.items() if c and n.endswith(sep + k)), None)
             if key is None:
                 misses.append(n)
             else:
                 pool[key] -= 1
+                shared.add(n)
     n = len(tied) + len(loose)
     return Census(n - len(misses), n, misses, scanned)
 

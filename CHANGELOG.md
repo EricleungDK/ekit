@@ -7,6 +7,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 ### Fixed
 
 - **R0's Rust R3 control** (#215): the built-in Rust `r3-strong` fixture's test now also asserts `twice(3) == 6`, so cargo-mutants 27.1.0 catches `replace + with * in twice` and R0's `r3` part passes again on Rust repos (it read `R3 fail, 1 MISSED`, an `adapter-fix` entry that blocked R3 on every Rust PR). `tests/py/test_r0_rust_r3_fixture.py` applies each of cargo-mutants' mutants of `twice` and runs `cargo test`: the strong tests catch all, the weak ones miss one. The fixture change changes the Rust `r3` part's fingerprint: each cache misses once.
+- **Rust census: a test in a shared test module** (#217): `cargo test -- --list` lists a test of a module several test binaries include (`mod helpers;` in several `tests/*.rs`, the test in `tests/helpers/mod.rs`) once per including binary (`helpers::tests::x`); R0's census counted one copy found and every other a miss (EricleungDK/Alfredo: `census: 2261/2297`). A listed name matched to a scanner test by suffix (a module path its file does not show) now counts every further listing of that same name as found; an exact match (a crate root's test) still counts once, and a listed name with no scanner test behind it is still a miss.
 
 ## 0.7.0
 
