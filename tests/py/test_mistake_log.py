@@ -303,6 +303,22 @@ class Reporting(unittest.TestCase):
         self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
 
 
+    def test_without_tomllib_a_unicode_line_separator_in_a_field_keeps_the_entry(self):
+        for sep in ("\u2028", "\u2029", "\x85"):
+            with self.subTest(sep=repr(sep)):
+                line = f"No check: x{ord(sep)}: an instance"
+                with mock.patch.object(ekit, "tomllib", None):
+                    self.assertEqual(record(self.repo, "--evidence", f"log 1{sep}log 2", "--mistake", f"a{sep}b",
+                                            line).returncode, 0)
+                    n = len(self.repo.entries())
+                    r = record(self.repo, line)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertIn("already recorded", r.stderr)
+                    self.assertEqual(len(self.repo.entries()), n)
+                    r, tail = self.report()
+                self.assertIn(line, tail)
+                self.assertNotIn("skipped", r.stderr)
+
 class MechReviewOnLogOnlyRanges(unittest.TestCase):
     """A PR that changes only mistake-log entry files gets no R1 or R2 entry from mech-review's python stack with ekit's
     own test paths (#219): an entry file is data, neither a test nor code needing one. A code change is the control."""

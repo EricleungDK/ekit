@@ -363,7 +363,7 @@ def read_entry(path):
             text = f.read()
         if tomllib:
             return tomllib.loads(text)
-        return {k.strip(): json.loads(v) for k, _, v in (ln.partition("=") for ln in text.splitlines() if ln.strip())}
+        return {k.strip(): json.loads(v) for k, _, v in (ln.partition("=") for ln in text.split("\n") if ln.strip())}
     except (OSError, ValueError) as e:  # TOMLDecodeError, JSONDecodeError and UnicodeDecodeError are ValueErrors
         print(f"ekit: skipped {launcher.shown(path)}: not a mistake-log entry ({e})", file=sys.stderr)
         return None
