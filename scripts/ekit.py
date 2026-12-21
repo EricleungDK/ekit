@@ -505,9 +505,11 @@ def rule_line(args):
 
 def report(args):
     """`report [--repo DIR]`: the finish report's lines for the checkout, in the template's order: the features line,
-    `Backed by:` (the scenarios' fresh PASS, then each verify command's backing run), `Env:`, the recorded rule lines.
-    Exit 0 when a done report may be given; 1 when not, the reason on stderr and no `Backed by:` line (the features,
-    Env and rule lines still print, for a blocked report); 2 for a call that is refused."""
+    `Backed by:` (the scenarios' fresh PASS, then each verify command's backing run), `Env:`, the recorded rule lines,
+    an `Open mistake:` line per open mistake (open_mistakes; it leaves the exit code alone). Exit 0 when a done report
+    may be given; 1 when not (a verify command that has not passed, or a fix round no entry covers: round_commits),
+    the reasons on stderr and no `Backed by:` line (the features, Env and rule lines still print, for a blocked
+    report); 2 for a call that is refused."""
     repo, rest = split_repo(args)
     if rest:
         print("usage: ekit.py report [--repo DIR]", file=sys.stderr)
