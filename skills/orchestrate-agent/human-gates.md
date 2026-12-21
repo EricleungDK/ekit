@@ -6,6 +6,8 @@ Hand each over as a Needs-you block (finish skill, blocked branch), or the setti
 
 After the user acts, verify (`git status`, a count, the test) before moving on; hand edits may miss a line: check the file compiles and tests pass.
 
-One gate goes in the checklist, before dispatch (protected paths: the router's step 3):
+Dispatch waits for the user only on a choice that is theirs: an item past the spec (work beyond the issue's acceptance criteria or the task's outcomes) or a gap that changes what gets built ([free-form.md](free-form.md)). Else dispatch at once, with the checklist, its units (name, files, items, verify command, depends on), seams, verify commands and Needs-you rows in that same message; the user redirects while units run. A Needs-you row holds its own step, never the dispatch. A push waits for the answers to the rows asked at dispatch; dispatch never does.
+
+One gate goes in the checklist, asked at dispatch (protected paths: the router's step 3):
 
 - CI monitor: a harness forbidding CI polling (no `gh pr checks --watch`, no wake-up loops) wakes a PR's session only via its CI monitor (Auto-fix). Ask once: one Needs-you row covering every PR the run opens; an approval naming PRs does not cover a later one.

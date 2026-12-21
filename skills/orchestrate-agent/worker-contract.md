@@ -11,6 +11,7 @@ The bar in your brief is the whole bar: no check, gate or review round above it.
 - Work in the worktree your brief names (a reviewer: its scratch copy, Reviewer rule 5) by absolute path from your first write. In the repo, write only under that path; run every command as `cd <that path> && …`; scratch files go in a temp dir outside the repo; never write into another worktree or the main checkout. Your brief is your only isolation: no hook stops a write elsewhere.
 - `ekit` is the entry command your brief's `Kit:` line names, whole. A kit tool that refuses or fails ends with an `[ekit] Next:` line: do what it says.
 - Do not merge. A step that spawns agents, here or in a loaded skill: hand it to the orchestrator, as review is.
+- A command that runs for minutes (a full suite, R3): wait on its exit, never a fixed time. Run it in the foreground when it fits your tool's time limit; else start it in the background with its exit recorded and wait with `until <the exit is recorded>; do sleep 5; done`, never a fixed `sleep N`.
 
 ## Implementer
 

@@ -707,3 +707,44 @@ class TestDecisionLog(unittest.TestCase):
         self.assertIn("links the decision log by its path", flat(read("close.md")))
         # a run that drops a finding mid-run writes its report lines then, before close.md (#190's eval: 0/2 linked)
         self.assertIn("Your finish report's lines name the log by its path.", flat(read("decision-log.md")))
+
+
+class TestDispatchGate(unittest.TestCase):
+    """The 215-217 run waited 223 of its 450 minutes for "Agree" on a plan whose only questions were needed at push
+    time (delivery, CI monitor): dispatch waits only on a choice that changes what gets built."""
+
+    def gates(self):
+        return flat(read("human-gates.md"))
+
+    def test_the_router_dispatches_without_waiting_for_agreement_but_on_a_choice_of_the_users(self):
+        s = flat(section(read("SKILL.md"), "4. Divide and dispatch"))
+        self.assertIn("agreeing first only to a choice of theirs ([human-gates.md](human-gates.md))", s)
+        self.assertNotIn("the user agreed the checklist", s)
+
+    def test_dispatch_waits_for_the_user_only_on_a_choice_that_changes_what_gets_built(self):
+        s = self.gates()
+        self.assertIn("Dispatch waits for the user only on a choice that is theirs", s)
+        self.assertIn("an item past the spec", s)
+        self.assertIn("a gap that changes what gets built", s)
+
+    def test_otherwise_dispatch_shows_the_checklist_in_the_same_message(self):
+        s = self.gates()
+        self.assertIn("Else dispatch at once", s)
+        self.assertIn("in that same message", s)
+
+    def test_a_needs_you_row_holds_the_push_never_the_dispatch(self):
+        s = self.gates()
+        self.assertIn("A Needs-you row holds its own step, never the dispatch.", s)
+        self.assertIn("asked at dispatch", s)
+        self.assertIn("A push waits for the answers to the rows asked at dispatch; dispatch never does.", s)
+
+
+class TestNoSleepPolling(unittest.TestCase):
+    """The 215-217 run's implementers polled a 25-minute suite with `sleep 540-600` and saw it end up to 10 minutes
+    late: a worker waits on a long command's exit, never on a fixed time."""
+
+    def test_every_worker_waits_on_the_exit_not_a_fixed_sleep(self):
+        s = flat(section(read(CONTRACT), "Every worker"))
+        self.assertIn("wait on its exit, never a fixed time", s)
+        self.assertIn("in the foreground when it fits your tool's time limit", s)
+        self.assertIn("never a fixed `sleep N`", s)
