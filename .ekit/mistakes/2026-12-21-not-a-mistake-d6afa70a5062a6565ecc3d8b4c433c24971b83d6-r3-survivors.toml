@@ -1,0 +1,6 @@
+result = "Not a mistake: d6afa70a5062a6565ecc3d8b4c433c24971b83d6: R3 survivors on lines the review passed; the tests lacked cases the mutants needed, no process step was skipped"
+mistake = "R3 survivors on lines the review passed; the tests lacked cases the mutants needed, no process step was skipped"
+evidence = ""
+rounds = ["d6afa70a5062a6565ecc3d8b4c433c24971b83d6"]
+date = "2026-12-21"
+branch = "unit/r3-kill"
