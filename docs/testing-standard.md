@@ -106,6 +106,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Mistake log (#219): `ekit rule-line` writes each mistake-to-check result or round line as an entry file under `.ekit/mistakes/`; `ekit report` prints the entries new since the merge-base with the default branch; the `rules.json` store is gone; an entries-only PR gets no R1 or R2 entry ([CI doc](mech-review-ci.md#developer-machine)).
 
+- Repeats become rules (#221): `ekit rule-line --seen` lists the unresolved instance entries; `--second-example <entry>` cites one, refused for any other path; a `Rule added:` or `Made impossible:` line citing it sets its `resolved_by` ([CI doc](mech-review-ci.md#developer-machine)).
+
 ## Contents
 
 1. [Good test](#1-good-test)

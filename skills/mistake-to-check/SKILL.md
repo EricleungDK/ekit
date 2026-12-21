@@ -23,7 +23,7 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 Answer each yes, writing the answer down, or stop at the first no with `No check: <mistake>: <the question>: <why>`.
 
 1. **Decidable**: a machine says yes or no from files, the diff or an exit code, with no judgment.
-2. **A class**: name a second, different example of the same mistake (another PR, file, run). None → an **instance**: the test that fixed it guards it.
+2. **A class**: first run `ekit rule-line --repo <checkout> --seen`: it lists the mistake log's past instances not yet resolved, those merged to the default branch too. One of the same mistake, by your judgment, is the second example: the mistake goes on to step 2's routes, and its result cites that entry (step 4). None: name a second, different example of the same mistake (another PR, file, run). None → an **instance**: the test that fixed it guards it.
 3. **Visible at check time**: what the check reads (diff, repo at head, a command's exit code) shows the mistake when it runs. Shows only on another machine (local ≠ CI, an OS the local run lacks) → step 2's environment row.
 4. **Worth its upkeep**: a repeat (CI round trips, owner's time) costs more than the check (false positives, two cases, edits as code moves).
 
@@ -89,7 +89,7 @@ One result per mistake: its change and its proof (linter's two cases, co-change 
 - `Environment fix: <mistake>: <the change>`
 - `No check: <mistake>: <the question or route that stopped it>: <why>`
 
-Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; add `--evidence '<the failing run>'` and a `--round <sha>` for each fix-round commit it covers. It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work branch. `ekit report --repo <checkout>` prints every entry new on the branch.
+Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; add `--evidence '<the failing run>'`, a `--round <sha>` for each fix-round commit it covers, and `--second-example <the path --seen printed>` when question 2 matched a past entry; a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both files. It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work branch. `ekit report --repo <checkout>` prints every entry new on the branch.
 
 ## Worked examples (the #74–#77 run)
 

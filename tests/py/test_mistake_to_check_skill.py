@@ -203,6 +203,24 @@ class TestTheMistakeLog(unittest.TestCase):
         self.assertNotIn("no commit or PR to name", flat(skill()))
 
 
+class TestRepeats(unittest.TestCase):
+    """#221: a mistake recorded as an instance in an earlier session is the second example of its repeat."""
+
+    def test_question_2_reads_the_logs_past_instances_first_and_a_match_goes_to_the_routes(self):
+        s = flat(section(skill(), "1. Filter"))
+        q2 = s[s.index("**A class**"):s.index("**Visible at check time**")]
+        self.assertIn("first run `ekit rule-line --repo <checkout> --seen`", q2)
+        self.assertIn("One of the same mistake, by your judgment, is the second example: the mistake goes on to step "
+                      "2's routes", q2)
+        self.assertLess(q2.index("--seen"), q2.index("name a second, different example"))
+
+    def test_the_result_cites_the_match_and_a_rule_resolves_it(self):
+        s = flat(section(skill(), "4. Result"))
+        self.assertIn("`--second-example <the path --seen printed>` when question 2 matched a past entry", s)
+        self.assertIn("a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both "
+                      "files", s)
+
+
 if __name__ == "__main__":
     unittest.main()
 
