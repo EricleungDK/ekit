@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mech-head: the mech checks for the head a review request names, refused for any other commit (#184).
 
-usage: ekit mech-head --repo WORKTREE --base BASE --head SHA [--pushed] [--stack S] [--project-dir D]
+usage: ekit mech-head --repo WORKTREE --base BASE --head SHA [--pre-push | --pushed] [--stack S] [--project-dir D]
                       [--test-paths G]... [--protected-paths G]... [--agent-prefix P]... [mech-review all flags]
 
 One call in place of four steps an orchestrator used to spell out: it reads the stack flags from the repo's mech-review
@@ -15,12 +15,15 @@ caller's value for that flag; any other word goes to `mech-review all` as given 
 stacks to run is refused, each one named with the flags of its own call.
 
 The head is checked first, so a stale one is refused before any check runs; the result's own head must be it too.
+A call before a push (--pre-push) or after it (--pushed) is then refused while the worktree holds an open mistake
+(#220): a `Mistake:` entry of the mistake log, new on the branch, that no mistake-to-check result cites (ekit.py's
+`open_mistakes`, what `ekit report` prints as `Open mistake:` lines). The review request's call never is.
 
 stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the stack flags used, then
 the verdict line.
 exit: 0 verified, no fail entry; 1 verified, a fail entry (send the entries back); 2 no result (usage, a stack that
 cannot be settled, mech-review gave none); 3 refused: SHA is not the worktree's head or the remote tip is not it (both
-named); 4 cannot tell: SHA names no commit, the path is no git worktree, the remote cannot be asked (why named). On 3
+named), or a push while a mistake is open (each named); 4 cannot tell: SHA names no commit, the path is no git worktree, the remote cannot be asked (why named). On 3
 and 4 nothing is printed on stdout.
 """
 import argparse
@@ -37,6 +40,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # -I drops the script dir from sys.path
 
+import ekit  # noqa: E402 - the mistake log's reader
 from mech_review import cli, doctor  # noqa: E402 - imported after the sys.path line above
 
 WORKFLOWS = os.path.join(".github", "workflows")
@@ -82,6 +86,7 @@ def parse(argv):
     p.add_argument("--base", required=True, help="base ref")
     p.add_argument("--head", required=True, help="the head SHA the review request names")
     p.add_argument("--pushed", action="store_true", help="after the push: the remote tip must be the head itself")
+    p.add_argument("--pre-push", action="store_true", help="before a push: refused while a mistake is open")
     p.add_argument("--stack")
     p.add_argument("--project-dir")
     p.add_argument("--test-paths", action="append")
@@ -151,6 +156,13 @@ def main(argv):
     same = verdict(vc, head, a)
     if same:
         return same
+    if a.pre_push or a.pushed:
+        tv = ekit.script("task-verify")
+        found = ekit.open_mistakes(tv, ekit.checkout_of(tv, a.repo))
+        for sha, text in found:
+            print(f"refused: {ekit.OPEN}{sha}: {text}", file=sys.stderr)
+        if found:
+            return REFUSED
     inputs = caller(a.repo)
     got = {**DEFAULTS, **inputs}
     stack = a.stack or got["stack"]

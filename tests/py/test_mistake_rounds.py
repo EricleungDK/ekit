@@ -1,0 +1,204 @@
+"""Round accounting (#220): `ekit report` exits 1 while a fix-round commit of the branch (a body line `round: <source>`
+or `mech: <id>`) is in no mistake-log entry's `rounds`, and prints each `Mistake:` entry no result cites as an
+`Open mistake:` line, leaving the exit code alone.
+
+Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import _kit
+
+ekit = _kit.load("ekit")
+
+LOG = ".ekit/mistakes"
+
+
+def run(*argv):
+    return _kit.run_cli(argv, main=ekit.main)
+
+
+class Repo:
+    """a throwaway git repo: one commit on `main`, then branch `feat` checked out; its state in a temp EKIT_STATE"""
+
+    def __init__(self, test):
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.top = os.path.join(os.path.realpath(tmp.name), "repo")
+        os.mkdir(self.top)
+        self.git("init", "-q", "-b", "main")
+        self.n = 0
+        self.change("one")
+        self.git("checkout", "-q", "-b", "feat")
+        env = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(tmp.name), "state"),
+                                           "EKIT_PY": "python3"})
+        env.start()
+        test.addCleanup(env.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.top, "-c", "user.email=t@t", "-c", "user.name=t",
+                               "-c", "commit.gpgsign=false", *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, rel, text):
+        path = os.path.join(self.top, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def change(self, msg):
+        """a commit changing app.txt with message msg; its full sha"""
+        self.n += 1
+        self.write("app.txt", f"v{self.n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def record(self, *words):
+        r = run("rule-line", "--repo", self.top, *words)
+        assert r.returncode == 0, r.stderr
+        return r
+
+    def commit_log(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "mistakes: entries")
+
+    def report(self, verified=True):
+        if verified:
+            run("task-verify", "--repo", self.top, "declare", "--", "true")
+            run("task-verify", "--repo", self.top, "run", "--", "true")
+        return run("report", "--repo", self.top)
+
+
+def tail(r):
+    """report's lines after its Env line"""
+    lines = r.stdout.splitlines()
+    return lines[[n for n, ln in enumerate(lines) if ln.startswith("Env: ")][0] + 1:]
+
+
+class UncoveredRounds(unittest.TestCase):
+    """A round commit is one in merge-base(default branch, HEAD)..HEAD whose body carries a whole line `round: <source>`
+    or `mech: <id>`; it is covered when an entry of the working tree's log lists its full sha in `rounds`."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+
+    def test_each_uncovered_round_commit_is_named_and_report_exits_1(self):
+        review = self.repo.change("app: fix the parser\n\nround: review\nfinding: app.py parser")
+        mech = self.repo.change("app: the changelog line\nmech: R2-1a2b3c4d")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"{review[:7]} (app: fix the parser)", r.stderr)
+        self.assertIn(f"{mech[:7]} (app: the changelog line)", r.stderr)
+        self.assertIn("[ekit] Next: ", r.stderr)
+        next_line = r.stderr.split("[ekit] Next: ", 1)[1]
+        for words in ("rule-line --repo", "Mistake: <sha>:", "Not a mistake: <sha>:", "--round <sha>", "commit",
+                      "run this again"):
+            with self.subTest(words=words):
+                self.assertIn(words, next_line)
+        self.assertNotIn("Backed by:", r.stdout)
+
+    def test_a_round_line_only_counts_whole_and_in_the_body(self):
+        self.repo.change("round: review")  # the subject is not the body
+        self.repo.change("app: x\n\nsee round: review above\nmech:\nround: ")
+        self.repo.change("app: y\n\n  round: review  ")  # spaces around it aside, a whole line
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.count("(app: "), 1, r.stderr)
+        self.assertIn("(app: y)", r.stderr)
+
+    def test_round_commits_on_the_default_branch_before_the_merge_base_do_not_count(self):
+        self.repo.git("checkout", "-q", "main")
+        self.repo.change("main: a round of its own\n\nround: ci")
+        self.repo.git("checkout", "-q", "feat")
+        self.assertEqual(self.repo.report().returncode, 0)
+        self.repo.git("merge", "-q", "main")
+        self.assertEqual(self.repo.report().returncode, 0)
+
+    def test_on_the_default_branch_itself_no_commit_is_a_branch_round(self):
+        self.repo.git("checkout", "-q", "main")
+        self.repo.change("main: fix\n\nround: review")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_each_round_line_or_a_results_round_covers_its_commit_and_report_exits_0(self):
+        one = self.repo.change("app: one\n\nround: review")
+        two = self.repo.change("app: two\n\nround: ci")
+        three = self.repo.change("app: three\n\nmech: R2-1")
+        self.repo.record(f"Mistake: {one[:8]}: pushed before review, the relay's rule")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn(one[:7], r.stderr)
+        self.assertIn(two[:7], r.stderr)
+        self.repo.record(f"Not a mistake: {two}: the spec changed")
+        self.repo.record("--round", three, "No check: x: a class: an instance")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Backed by: ", r.stdout)
+        self.assertNotIn("[ekit] Next:", r.stderr)
+
+    def test_a_committed_entry_covers_its_round(self):
+        sha = self.repo.change("app: one\n\nround: review")
+        self.repo.record(f"Not a mistake: {sha}: the task's own bug")
+        self.repo.commit_log()
+        self.assertEqual(self.repo.report().returncode, 0)
+
+    def test_an_entry_with_no_rounds_key_covers_nothing_and_breaks_nothing(self):
+        self.repo.write(f"{LOG}/2026-01-01-x.toml", 'result = "No check: x: an instance"\n')
+        self.repo.change("app: one\n\nround: review")
+        self.assertEqual(self.repo.report().returncode, 1)
+
+    def test_a_failing_verify_command_and_an_uncovered_round_are_both_said(self):
+        sha = self.repo.change("app: one\n\nround: review")
+        r = self.repo.report(verified=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(sha[:7], r.stderr)
+        next_line = r.stderr.split("[ekit] Next: ", 1)[1]
+        self.assertIn("task-verify --repo", next_line)
+        self.assertIn("Not a mistake: <sha>:", next_line)
+        self.assertEqual(r.stderr.count("[ekit] Next: "), 1)
+
+
+class OpenMistakes(unittest.TestCase):
+    """A `Mistake:` entry new on the branch that no result entry (one of the six result prefixes) cites in its `rounds`
+    prints as `Open mistake: <sha>: <line>`, after the entry lines, and leaves the exit code alone."""
+
+    def setUp(self):
+        self.repo = Repo(self)
+        self.sha = self.repo.change("app: fix\n\nround: review")
+        self.line = "pushed before review, the relay's rule"
+        self.repo.record(f"Mistake: {self.sha[:9]}: {self.line}")
+
+    def test_an_open_mistake_prints_after_the_entry_lines_and_report_still_exits_0(self):
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(tail(r), [f"Mistake: {self.sha[:9]}: {self.line}",
+                                   f"Open mistake: {self.sha[:9]}: {self.line}"])
+
+    def test_a_result_citing_its_sha_closes_it(self):
+        self.repo.record("--round", self.sha, "No check: pushing early: a class: an instance")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([ln for ln in tail(r) if ln.startswith("Open mistake: ")], [])
+
+    def test_a_round_line_citing_its_sha_leaves_it_open(self):
+        self.repo.record("--round", self.sha, f"Not a mistake: {self.sha}: a second look")
+        self.repo.record("--round", self.sha, f"Mistake: {self.sha}: the same, again")
+        lines = [ln for ln in tail(self.repo.report()) if ln.startswith("Open mistake: ")]
+        self.assertEqual(lines, [f"Open mistake: {self.sha[:9]}: {self.line}",
+                                 f"Open mistake: {self.sha}: the same, again"])
+
+    def test_a_mistake_already_on_the_default_branch_is_not_open_here(self):
+        self.repo.commit_log()
+        self.repo.git("checkout", "-q", "main")
+        self.repo.git("merge", "-q", "--no-ff", "-m", "merge feat", "feat")
+        self.repo.git("checkout", "-q", "-b", "next")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(tail(r), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

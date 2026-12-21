@@ -14,6 +14,7 @@ from unittest import mock
 import _kit
 
 mh = _kit.load("mech-head")
+ekit = _kit.load("ekit")
 
 CALLER = """name: mech-review
 on: pull_request
@@ -292,6 +293,66 @@ class NoCaller(Repo):
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, "")
         self.assertIn("mech-head: no result: mech-review all exited 2", r.stderr)
+
+
+class OpenMistakeAtThePush(Repo):
+    """#220: with `--pre-push` (the to-be-pushed head) or `--pushed`, mech-head refuses while the worktree holds a
+    `Mistake:` entry new on the branch that no mistake-to-check result cites; the review request's call never does.
+    Run through the entry command, `ekit.main(["mech-head", ...])`, as an orchestrator runs it."""
+
+    def setUp(self):
+        super().setUp()
+        self.line = f"Mistake: {self.head[:8]}: verified the wrong commit, the relay's rule"
+        self.assertEqual(self.ekit("rule-line", "--repo", self.wt, self.line).returncode, 0)
+        self.head = self.commit_log()
+
+    def ekit(self, *argv):
+        return _kit.run_cli(argv, main=ekit.main)
+
+    def commit_log(self):
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "mistakes: an entry")
+        return git(self.wt, "rev-parse", "HEAD")
+
+    def mech_head(self, *extra):
+        return self.ekit("mech-head", "--repo", self.wt, "--base", self.base, "--head", self.head, *extra)
+
+    def test_the_to_be_pushed_head_is_refused_naming_the_mistake_and_what_to_run(self):
+        with mock.patch("scripts.mech_review.cli.main", side_effect=AssertionError("the checks ran for a refused head")):
+            r = self.mech_head("--pre-push")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn(f"refused: Open mistake: {self.line.removeprefix('Mistake: ')}", r.stderr)
+        self.assertEqual(r.stderr.count("[ekit] Next: "), 1, r.stderr)
+        step = r.stderr.split("[ekit] Next: ", 1)[1]
+        for words in ("mistake-to-check", f"rule-line --repo {self.wt} --round <sha> '<result>'", "commit",
+                      "run this again"):
+            with self.subTest(words=words):
+                self.assertIn(words, step)
+
+    def test_a_pushed_head_is_refused_too(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x")
+        r = self.mech_head("--pushed")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("refused: Open mistake: ", r.stderr)
+
+    def test_the_review_requests_call_is_never_refused_for_it(self):
+        r = self.mech_head()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["head"], self.head)
+        self.assertNotIn("Open mistake", r.stderr)
+
+    def test_a_result_citing_the_mistake_lets_the_push_through(self):
+        cited = self.head
+        r = self.ekit("rule-line", "--repo", self.wt, "--round", git(self.wt, "rev-parse", "HEAD~1"),
+                      "No check: verified the wrong commit: a class: an instance")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.head = self.commit_log()
+        self.assertNotEqual(cited, self.head)
+        r = self.mech_head("--pre-push")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["head"], self.head)
 
 
 if __name__ == "__main__":
