@@ -82,3 +82,30 @@ class R3ControlDetail(Case):
         self.assertEqual(len(c["output"]), r0_runtime.OUTPUT_CHARS, c)  # 20 lines of ~140 characters: cut to 2000
         self.assertEqual(lines[-1], f"src/long.mini:30: replace + with - number 030 {'x' * 100}")  # the last kept
         self.assertLessEqual(len(lines), r0_runtime.OUTPUT_LINES)
+
+    def test_the_case_keeps_its_kind_want_and_a_got_cut_at_400(self):
+        note = "n" * 500  # a long note: `got` is `R3 <status>, <n> MISSED: <note>`, cut at 400 characters
+        missed = [entry("R3", "src/a.mini", 2, "missed:a", "agent-fixable", "fail", "MISSED mutant src/a.mini:2: x", "",
+                        "MISSED mutant `x` in `src/a.mini`")]
+        for case, check, ents, weak, status, want, got in (
+                ("r3-strong", {"status": "pass", "note": note}, [], False, "pass", "no MISSED mutant",
+                 "R3 pass, 0 MISSED: " + note),
+                ("r3-weak", {"status": "fail", "note": note}, missed, True, "pass", "a MISSED mutant",
+                 "R3 fail, 1 MISSED: " + note),
+                ("r3-strong", {"status": "fail", "note": note}, missed, False, "fail", "no MISSED mutant",
+                 "R3 fail, 1 MISSED: " + note)):
+            with self.subTest(case=case, status=status):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    c = r0_runtime._r3_case(case, check, ents, weak)
+                c.pop("output", None)
+                self.assertEqual(c, {"case": case, "kind": "r3", "status": status, "want": want, "got": got[:400]})
+
+    def test_a_mutant_whose_entry_is_not_in_the_usual_shape_is_named_by_its_problem(self):
+        for forbidden in ("MISSED mutant `x` in `src/other.mini`",  # the usual start, another file's end
+                          "MISSED mutant twice"):  # neither the start's backtick nor the end
+            with self.subTest(forbidden=forbidden):
+                e = entry("R3", "src/a.mini", 3, "missed:a", "agent-fixable", "fail", "MISSED mutant src/a.mini:3: y",
+                          "", forbidden)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    c = r0_runtime._r3_case("r3-strong", {"status": "fail", "note": "1 missed"}, [e], False)
+                self.assertEqual(c["output"], "src/a.mini:3: MISSED mutant src/a.mini:3: y")
