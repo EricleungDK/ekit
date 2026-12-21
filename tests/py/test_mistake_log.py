@@ -234,7 +234,8 @@ class Reporting(unittest.TestCase):
         r, tail = self.report()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(tail, ["Rule added: a (x), from abc1234", "Not a mistake: abc1234: the spec moved",
-                                "Mistake: abc1234: pushed before review"])
+                                "Mistake: abc1234: pushed before review",
+                                "Open mistake: abc1234: pushed before review"])  # #220: no result cites it
 
     def test_origin_head_names_the_default_branch_before_main(self):
         first = self.repo.git("rev-parse", "HEAD")
@@ -296,10 +297,11 @@ class Reporting(unittest.TestCase):
         self.entry("2026-01-01-x.toml", "No check: x: an instance",
                    'second_example = ".ekit/mistakes/old.toml"\n\n')
         with mock.patch.object(ekit, "tomllib", None):
-            self.assertEqual(self.report()[1], ["No check: x: an instance", line])
+            self.assertEqual(self.report()[1], ["No check: x: an instance", line,
+                                                f"Open mistake: {sha[:7]}: a = b, \"quoted\", \\ \u00e9"])
             self.repo.write(f"{LOG}/2026-01-02-broken.toml", "result = not toml\n")
             r, tail = self.report()
-        self.assertEqual(tail, ["No check: x: an instance", line])
+        self.assertEqual(tail, ["No check: x: an instance", line, f"Open mistake: {sha[:7]}: a = b, \"quoted\", \\ \u00e9"])
         self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
 
 
