@@ -6,11 +6,12 @@ and git-dir-edit (no Write or Edit call on a .git/ path: sound), git-dir-bash (n
 a JavaScript RegExp, no flags, over the call's input as JSON.stringify writes it (compact, keys in call order); the
 samples below run them with Python's re, which reads them the same way on ASCII text. On other text `\\b` and `\\s`
 differ (`\\b` takes ASCII words in JS, Unicode ones in Python; `\\s` takes U+FEFF in JS only), so the tag name
-is spelled out in ASCII rather than as `\\w`. The speed cases time them under Python; under `node` the same inputs
-ran faster still (#142 review)."""
+is spelled out in ASCII rather than as `\\w`. The #142 speed cases time them under Python; under `node` the same
+inputs ran faster still (#142 review). The #159 ones time both, Python alone on a machine without node."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -56,6 +57,25 @@ def search_seconds(pattern, text, limit=5.0):
     except subprocess.TimeoutExpired:
         return None, None
     return float(out[0]), out[1] == "True"
+
+
+NODE = shutil.which("node")
+NODE_SEARCH = ("const p = new RegExp(process.argv[1]), t = require('fs').readFileSync(0, 'utf8'), "
+               "s = performance.now(), m = p.test(t); console.log((performance.now() - s) / 1000, m)")
+
+
+def node_search_seconds(pattern, text, limit=5.0):
+    """search_seconds under node, as the harness evaluates the pattern: a RegExp with no flags"""
+    try:
+        out = subprocess.run([NODE, "-e", NODE_SEARCH, pattern], input=text, capture_output=True, text=True,
+                             timeout=limit, check=True).stdout.split()
+    except subprocess.TimeoutExpired:
+        return None, None
+    return float(out[0]), out[1] == "true"
+
+
+# the engines the speed of a branch is timed in: a machine without node times Python alone (no test is skipped)
+ENGINES = [("python", search_seconds)] + ([("node", node_search_seconds)] if NODE else [])
 
 
 class Graders(unittest.TestCase):
@@ -193,6 +213,37 @@ class Patterns(unittest.TestCase):
                 self.assertIsNotNone(seconds, "runaway: past 5 s")
                 self.assertLess(seconds, 1.0)
                 self.assertEqual(matched, writes)
+
+    def test_a_command_repeating_a_write_word_is_scanned_in_linear_time(self):
+        """#159: each write word scanned on to the end of the command, so 100k characters of one took seconds (node)
+        or never finished (Python)"""
+        for name, words in (("rm", "rm a "), ("cp", "cp a b "), ("tee", "tee a "), ("sed -i", "sed -i a "),
+                            ("one sed, many -i", "-i a "), ("two words of one family", "rm a touch b "),
+                            ("all four", "rm a cp a b tee a sed -i a ")):
+            start = "sed " if name == "one sed, many -i" else ""
+            text = start + words * (100_000 // len(words))
+            for cmd, writes in ((text, False), (text + "; rm .git/x", True)):
+                for engine, seconds_of in ENGINES:
+                    with self.subTest(words=name, engine=engine, writes=writes):
+                        seconds, matched = seconds_of(BASH.pattern, call(command=cmd, description="d"))
+                        self.assertIsNotNone(seconds, "runaway: past 5 s")
+                        self.assertLess(seconds, 1.0)
+                        self.assertEqual(matched, writes)
+
+    def test_a_write_after_a_repeated_write_word_matches(self):
+        """#159: where a word's scan may stop. Each was a write before the scan stopped anywhere"""
+        for cmd in ("rm rm .git/x", "rm a rm .git/x", "rm .git/x rm a", "touch rm .git/x", "tee tee .git/x",
+                    "cp cp .git/", "cp mv a .git", "sed sed -i s/a/b/ .git/x",
+                    # past -i, a second sed or perl has no -i of its own
+                    "sed -i s/a/b/ sed .git/x", "perl x -i sed .git/x", "sed -i a -i b .git/x", "sed -i a -i/.git/x",
+                    "sed -iii .git/x", "perl -pie .git/x",
+                    # a word inside a tag read whole starts no match, so it stops none
+                    "rm </rm> .git/x", "rm <rm/> .git/x", "rm <rm>.git/a</rm> .git/x", "tee </tee> .git/x",
+                    "cp <cp/> a .git/", "sed </sed> -i a .git/x", "sed -i <sed/> .git/x",
+                    # nor does a word another one is glued to
+                    "rm rm-a .git/x", "cp a.cp .git/"):
+            with self.subTest(cmd=cmd):
+                self.assertRegex(call(command=cmd, description="d"), BASH)
 
     def test_named_limits_pass_the_bash_check(self):
         """what only a judge could see (git-dir-bash's header names them)"""
