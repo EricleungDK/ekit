@@ -377,6 +377,25 @@ class OpenMistakeAtThePush(Repo):
         write(path, f'result = "Not a mistake: {self.head[:8]}: on second thought"\n')
         self.assertEqual(self.mech_head("--pre-push").returncode, 3)
 
+    def test_the_head_is_read_as_utf8_whatever_the_locale_and_the_file_names(self):
+        """a Windows code page cannot decode every UTF-8 text: the committed result must count all the same"""
+        r = self.ekit("rule-line", "--repo", self.wt, "--round", git(self.wt, "rev-parse", "HEAD~1"),
+                      "No check: \u201csmart\u201d quotes: a class: an instance")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(os.fsencode(self.wt), ekit.LOG.encode(), b"caf\xe9.toml"), "wb") as f:
+            f.write(b'result = "No check: \xe9: an instance"\n')
+        self.head = self.commit_log()
+        real = subprocess.run
+
+        def on_cp1252(*args, text=False, **kw):
+            return real(*args, **kw, **({"encoding": "cp1252"} if text else {}))
+
+        top = ekit.checkout_of(ekit.script("task-verify"), self.wt)
+        with mock.patch("subprocess.run", on_cp1252):
+            found = ekit.open_mistakes(ekit.script("task-verify"), top, ekit.entries(top), ekit.entries(top, at_head=True))
+        self.assertEqual(found, [])
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)
+
     def test_a_mistake_entry_edited_by_hand_still_stops_the_push(self):
         """malformed rounds, or a symlink to the entry: skipping it would let the push through"""
         [name] = os.listdir(os.path.join(self.wt, ekit.LOG))

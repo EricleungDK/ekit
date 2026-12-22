@@ -158,6 +158,40 @@ class Writing(unittest.TestCase):
         self.assertIn(f"{LOG}/{name}; commit it", r.stderr)
         self.assertIn("already recorded", record(self.repo, "--round", two, RESULTS[0]).stderr)
 
+    def test_a_line_merged_before_gets_an_entry_of_its_own_for_a_new_round(self):
+        """the round in the old entry would leave the branch's report without the line, and two branches in conflict"""
+        self.assertEqual(record(self.repo, RESULTS[4]).returncode, 0)
+        [old] = self.repo.entries()
+        self.repo.commit("merged before")
+        before = self.repo.read(old)
+        self.repo.git("checkout", "-q", "-b", "feat")
+        self.repo.write("app.txt", "v2\n")
+        sha = self.repo.commit("a fix\n\nround: ci")
+        self.assertEqual(record(self.repo, RESULTS[4]).returncode, 0)
+        self.assertEqual(self.repo.entries(), [old])  # no new round: recorded already
+        self.assertEqual(record(self.repo, "--round", sha, RESULTS[4]).returncode, 0)
+        [new] = [n for n in self.repo.entries() if n != old]
+        self.assertEqual(self.repo.read(old), before)
+        self.assertIn(f'rounds = ["{sha}"]\n', self.repo.read(new))
+        self.assertIn(RESULTS[4], run("report", "--repo", self.repo.top).stdout.splitlines())
+
+    def test_a_round_is_not_written_through_a_symlinked_entry(self):
+        outside = os.path.join(os.path.dirname(self.repo.top), "outside.toml")
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write(f'result = "{RESULTS[5]}"\n')
+        os.makedirs(os.path.join(self.repo.top, LOG))
+        os.symlink(outside, os.path.join(self.repo.top, LOG, "link.toml"))
+        self.assertEqual(record(self.repo, "--round", "HEAD", RESULTS[5]).returncode, 0)
+        with open(outside, encoding="utf-8") as f:
+            self.assertEqual(f.read(), f'result = "{RESULTS[5]}"\n')
+        self.assertEqual(len(self.repo.entries()), 2)
+
+    def test_an_entry_merged_under_a_name_git_quotes_is_not_new(self):
+        self.repo.write(f"{LOG}/\u00e9.toml", 'result = "No check: x: an instance"\n')
+        self.repo.commit("main's entry")
+        self.repo.git("checkout", "-q", "-b", "feat")
+        self.assertNotIn("No check: x", run("report", "--repo", self.repo.top).stdout)
+
     def test_a_round_is_not_added_to_an_entry_rule_line_cannot_write_back(self):
         for extra in ("count = 3\n", '"seen by" = "retro"\n'):
             with self.subTest(extra=extra):

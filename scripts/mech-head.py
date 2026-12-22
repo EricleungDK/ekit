@@ -160,7 +160,8 @@ def main(argv):
         return same
     if a.pre_push or a.pushed:
         tv = ekit.script("task-verify")
-        found = ekit.open_mistakes(tv, ekit.checkout_of(tv, a.repo), at_head=True)
+        top = ekit.checkout_of(tv, a.repo)
+        found = ekit.open_mistakes(tv, top, ekit.entries(top), ekit.entries(top, at_head=True))
         for sha, text in found:
             print(f"refused: {ekit.OPEN}{sha}: {text}", file=sys.stderr)
         if found:
