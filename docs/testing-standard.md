@@ -76,7 +76,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - Pass per tree (#141): scenario (`scenarios.py run`, `--by`) and verify-command passes recorded per tree; the Stop gate takes a full pass for the current files, never a filtered run; a verify command declared covered (`task-verify.py covers`) is green on the covering command's pass. `tests-links` times doctor in CPU time.
 - Python R3 clean-run retry (#155): a `mutmut run` whose clean run fails runs once more if the budget holds; note, entry and hint name the step, flaky tests, shard and how to re-run.
 - Partial ci-local runs (#156): `ci-local.py --step ...` on a base...HEAD changing `scripts/` ends with `not run here for this base: <left-out steps>`; exit code unchanged.
-- Tool allowlist and launchers (#107, ADR 0002): an adapter file's mutation tool must be one `adapter_file.TOOLS` lists (name, `PATH` name, link target); the deny list stays a second check (parser allowlist: #161).
+- Tool allowlist and launchers (#107, ADR 0002): an adapter file's mutation tool must be one `adapter_file.TOOLS` lists (name, `PATH` name, link target); the deny list stays a second check.
 - Inert PR comment (#158): every printed field is cut, then shown as plain text or one code span, invisible characters escaped; [CI doc](mech-review-ci.md#result).
 - Parser on every OS (#108): parsers install and run on Windows; a path starting with `-` reaches it as `./<path>`; a failing parser makes R1 and R4 `n/a` (one `CI` `env` entry); `parser-install --run` (tests/py/test_issue108_parser.py; Windows itself: tests/windows-smoke.py); [CI doc](mech-review-ci.md#parser).
 
@@ -121,6 +121,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - Scenarios at once: `scenarios.py run --jobs N` runs N scenarios at a time, lines and `results.json` in the scenarios' order; default 1, one at a time, for a repo whose scenarios share a port or a file. ci-local's `scenarios` step passes the machine's CPU count; [CI doc](mech-review-ci.md#developer-machine).
 
 - R3's python baseline runs the suite once: its test time is the sum of the durations mutmut's listing records; only a listing that kept none has the suite run for it; [CI doc](mech-review-ci.md#r3-cap-risk-order-and-shards).
+
+- Parser provenance (#161, ADR 0002): an adapter file's parser runs only when its installer's record (pip RECORD, npm `bin`, cargo `.crates2.json`, gemspec; go: the name it builds) says the pinned package installed it; a record that does not read is a named refusal; [CI doc](mech-review-ci.md#parser-provenance).
 
 ## Contents
 

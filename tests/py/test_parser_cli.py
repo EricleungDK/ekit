@@ -50,7 +50,27 @@ def install_stub(opts="", target=STUB, package="mini-facts", home=None, installe
     with open(program, "w") as f:
         f.write(WRAPPER.format(python=sys.executable))
     os.chmod(program, 0o755)
+    record_install(program, installer, package, home)
     return f"--stub={sid}"
+
+
+def record_install(program, installer, package, home, version="1.0.0"):
+    """write the record installer keeps of the program package put at program (#161: the parser is a program its package
+    installed): what the engine needs of it, in the tool's own form (whole records: test_issue161_parser_provenance)."""
+    top, name = parser_cmd.prefix({"installer": installer, "package": package, "version": version}, home), \
+        os.path.basename(program)
+    if installer == "pip":
+        info = os.path.join(top, *(["Lib"] if parser_cmd.WIN else ["lib", "python3.13"]), "site-packages",
+                            f"{package.replace('-', '_')}-{version}.dist-info")
+        path, text = os.path.join(info, "RECORD"), \
+            f"{'../../Scripts' if parser_cmd.WIN else '../../../bin'}/{name},,\r\n{os.path.basename(info)}/RECORD,,\r\n"
+    else:
+        path, text = os.path.join(top, "specifications", f"{package}-{version}.gemspec"), \
+            (f'Gem::Specification.new do |s|\n  s.name = "{package}".freeze\n  s.version = "{version}".freeze\n'
+             f'  s.executables = ["{name}".freeze]\nend\n')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="") as f:
+        f.write(text)
 
 
 def parser_toml(opts="", extra="", target=STUB, package="mini-facts"):

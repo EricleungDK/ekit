@@ -32,6 +32,8 @@ import sys
 import tempfile
 import unicodedata
 
+from . import parser_provenance
+
 try:
     import resource  # POSIX: what the parser may write is bounded (#108 round 4)
 except ImportError:  # Windows
@@ -152,7 +154,7 @@ def record(parser, at):
     is checked against what `install` writes for this parser (its steps, a step number of them, that step's argv, a
     failing exit code or reason, text), so a planted or broken record is named, never a hang, a crash or nonsense
     (#108 F1)."""
-    raw, why = _record_bytes(record_path(parser, at))
+    raw, why = _record_bytes(record_path(parser, at), RECORD_MAX)
     if raw is None:
         return None, why
     try:
@@ -171,8 +173,8 @@ def record(parser, at):
     return _valid_record(got, install_steps(parser, at))
 
 
-def _record_bytes(path):
-    """(the bytes of the regular file at path, None), (None, None) when there is none, or (None, why not)."""
+def _record_bytes(path, cap):
+    """(the bytes of the regular file at path, at most cap, None), (None, None) when there is none, or (None, why not)."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -194,8 +196,8 @@ def _record_bytes(path):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None, "not a regular file"
         chunks, size = [], 0
-        while size <= RECORD_MAX:
-            chunk = os.read(fd, RECORD_MAX + 1 - size)
+        while size <= cap:
+            chunk = os.read(fd, cap + 1 - size)
             if not chunk:
                 break
             chunks.append(chunk)
@@ -204,8 +206,8 @@ def _record_bytes(path):
         return None, e.strerror or str(e)
     finally:
         os.close(fd)
-    if size > RECORD_MAX:
-        return None, f"larger than {RECORD_MAX} bytes"
+    if size > cap:
+        return None, f"larger than {cap} bytes"
     return b"".join(chunks), None
 
 
@@ -233,7 +235,7 @@ def _valid_record(got, steps):
     return got, None
 
 
-# what oneline writes as an escape (#108 round 4, the convention of parser_provenance._line, #107): a backslash and the
+# what oneline writes as an escape (#108 round 4): a backslash and the
 # line breaks and tab by name; every control, format, surrogate, private-use or unassigned character, U+2028 and U+2029,
 # every space separator but U+0020 (Zs: not printable), and the default-ignorable ones, as \\uXXXX or \\UXXXXXXXX. IGNORABLE is comment._IGNORABLE's table (a test pins
 # them equal): importing comment here is a cycle (comment -> mutants -> red -> this module).
@@ -321,10 +323,15 @@ def is_program(path):
 
 def installed(parser, at):
     """the parser's argv with its program resolved in its prefix; ParserError when the package did not install it,
-    naming the install step that failed when the record (`parser-install --run`) says one did (#108)."""
+    naming the install step that failed when the record (`parser-install --run`) says one did (#108), or why the
+    program there is not the package's own (#161, parser_provenance)."""
     program = program_path(parser, at)
     if not is_program(program):
         raise ParserError(_not_installed(parser, at, program))
+    why = parser_provenance.refused(parser, prefix(parser, at), program, _record_bytes)
+    if why:
+        raise ParserError(f"not installed by the declared package ({parser['installer']} {parser['package']} "
+                          f"{parser['version']}): {why}")
     return [program] + list(parser["command"][1:])
 
 

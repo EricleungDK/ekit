@@ -1,7 +1,7 @@
 """The program deny lists (#27, #107) and the host's OS, shared by the rules that run an adapter file's programs: the
-mutation tool's (adapter_file, mutation_tool, r0_runtime) and the parser's (adapter_file, at load). A leaf module: it
-imports nothing of the engine. A deny list names programs, so it misses the ones nobody named: it is the second check,
-behind the mutation tool's allowlist (docs/adr/0002; the parser's allowlist is #161)."""
+mutation tool's (adapter_file, mutation_tool, r0_runtime) and the parser's (adapter_file at load, parser_provenance at
+run). A leaf module: it imports nothing of the engine. A deny list names programs, so it misses the ones nobody named:
+it is the second check, behind the mutation tool's allowlist and the parser's install record (docs/adr/0002)."""
 import re
 import sys
 
