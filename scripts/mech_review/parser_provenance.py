@@ -81,10 +81,8 @@ def _pip(package, version, top, program, name, read):
         path = os.path.join(info, "RECORD")
         want = os.path.relpath(program, os.path.dirname(info)).replace(os.sep, "/")  # as pip writes it on every OS
         rows = csv.reader(io.TextIOWrapper(io.BytesIO(_read(read, path, MAX_RECORD)), "utf-8", newline=""), strict=True)
-        listed = False
-        try:
-            for row in rows:  # all of it, so that a record that breaks off later is refused too
-                listed = listed or row[:1] == [want]
+        try:  # every row, so that a record that breaks off later is refused too
+            listed = sum(row[:1] == [want] for row in rows)
         except (csv.Error, UnicodeDecodeError) as e:
             raise _Refused(f"its install record {path} is no CSV: {e}") from None
         if listed:
@@ -137,7 +135,7 @@ def _cargo(package, version, top, program, name, read):
     installs = _json(read, path).get("installs")
     for crate, got in installs.items() if isinstance(installs, dict) else ():  # `<crate> <version> (<source>)`
         bins = got.get("bins") if isinstance(got, dict) else None
-        if crate.split(" ")[0] == package and isinstance(bins, list) and name in bins:
+        if crate.partition(" ")[0] == package and isinstance(bins, list) and name in bins:
             return
     raise _Refused(f"its install record {path} lists no bin `{name}` of crate {package}")
 

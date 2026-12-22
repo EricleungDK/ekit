@@ -17,6 +17,7 @@ import zipfile
 from unittest import mock
 
 import _kit
+from scripts.mech_review import parser_cmd
 from test_adapter_cli import BASE, Repo, r2
 from test_parser_cli import STUB, parser_home
 
@@ -374,7 +375,8 @@ class OtherInstallers(Provenance):
     def test_a_bin_is_read_as_npm_names_it(self):
         """npm links the names and paths it makes of `bin`; the installed package.json keeps the author's. Each package was
         written for this test, packed and installed by npm 10.9.9 (`npm pack`, `npm install --offline <tgz>`): its
-        package.json whole, and the one link npm made of it."""
+        package.json whole, and a link npm made of it."""
+        TAIL = '{"name":"tail","version":"1.0.0","bin":{"tail/":"bin/x.js","factsX":"bin/y.js"}}'
         cases = (
             ("arr", '{"name":"arr","version":"1.0.0","bin":["bin/x.js"]}', "x.js", "../arr/bin/x.js"),
             ("bs", '{"name":"bs","version":"1.0.0","bin":{"bs":"bin\\\\x.js"}}', "bs", "../bs/bin/x.js"),
@@ -385,9 +387,11 @@ class OtherInstallers(Provenance):
             # two keys of one name: the later wins; a path that is no text, or empty, is no bin
             ("colon", '{"name":"colon","version":"1.0.0","bin":{"a:colon":"bin/x.js","c\\\\colon":"bin/y.js","bad":1,'
              '"none":""}}', "colon", "../colon/bin/y.js"),
+            ("tail", TAIL, "tail", "../tail/bin/x.js"),  # a separator at the key's end is no part of the name
+            ("tail", TAIL, "factsX", "../tail/bin/y.js"),
         )
         for package, text, name, link in cases:
-            with self.subTest(package):
+            with self.subTest(package, name=name):
                 top = os.path.join(self.home, "npm", *package.split("/"), "1.0.0")
                 self.put(top, f"node_modules/{package}/package.json", text)
                 self.program(top, f"node_modules/.bin/{name}", link)
@@ -399,6 +403,17 @@ class OtherInstallers(Provenance):
                  '{"name": "@dep/facts", "version": "1.0.0", "bin": {"@dep/facts": "bin/x.js"}}')
         self.assertEqual(self.refused("npm", "facts", "1.0.0", "facts"),
                          f"its install record {record} lists no bin `facts`")
+
+    def test_go_on_windows_builds_name_exe(self):
+        """`go install` names the program `<name>.exe` there (the host faked, as test_issue108_parser does)."""
+        package = "github.com/mikefarah/yq/v4"
+        top = os.path.join(self.home, "go", *package.split("/"), "4.44.3")
+        for name in ("yq", "other"):
+            self.program(top, f"bin/{name}.exe")
+        with mock.patch.object(parser_cmd, "WIN", True):
+            self.accepted("go", package, "4.44.3", "yq")
+            self.assertEqual(self.refused("go", package, "4.44.3", "other"),
+                             "`go install` builds one program from it, `yq`, not `other.exe`")
 
     def test_only_the_packages_own_entry_counts(self):
         cargo = os.path.join(self.home, "cargo", "facts", "1.0.0")
