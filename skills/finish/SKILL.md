@@ -17,7 +17,7 @@ Every kit tool runs through one entry command. The `[ekit] Entry command:` sessi
 
 Every agent runs the verify commands. If the branch has none declared, declare each with `ekit task-verify --repo <checkout> declare -- <command>`. Run each with `ekit task-verify --repo <checkout> run -- <command>`. A row whose command ran in another shell names that shell. `run` prints it. A command you ran outside the sandbox says so in its own row.
 
-Then run `ekit report --repo <checkout>` now, plainly, in the shell that runs the verify commands. Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines. Exit 1 prints no `Backed by:` line. It names what to run or fix, or it says the report is `## Finish: blocked`.
+Then run `ekit report --repo <checkout>` now, plainly, in the shell that runs the verify commands. Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines. Exit 1 prints no `Backed by:` line. It names what to run or fix, or each fix round no entry accounts for (step 2), or it says the report is `## Finish: blocked`.
 
 When a mech-review envelope is in view, as a PR comment or as CLI output, follow [mech.md](mech.md). When the repo has `.ekit/scenarios/`, follow [scenarios.md](scenarios.md).
 
@@ -31,7 +31,12 @@ Remove your worktrees and branches that are merged or abandoned.
 
 Commit the uncommitted files if the flow commits. Otherwise list them as intentionally uncommitted.
 
-A fix round in this run may have been for the agent's own mistake and not for a bug in the task. Green locally but red in CI, a wrong commit and a skipped step are such mistakes. If the mistake is new to mistake-to-check, hand it to the mistake-to-check skill before the report. Its rule lines go in the report.
+A fix round in this run may have been for the agent's own mistake and not for a bug in the task. Green locally but red in CI, a wrong commit and a skipped step are such mistakes. `ekit report` names each fix-round commit of the branch that no mistake-log entry accounts for, and exits 1 while one is left. It prints an `Open mistake:` line for each `Mistake:` entry no mistake-to-check result cites. Act on both:
+
+- An uncovered round that fixed your own mistake: hand it to the mistake-to-check skill before the report, and record its result with `--round <sha>`. A subagent, which may not add checks, records `Mistake: <sha>: <line>` instead. A round that fixed a bug of the task: record `Not a mistake: <sha>: <why>`.
+- An `Open mistake:` line: hand it to the mistake-to-check skill and record its result with `--round <sha>`. A subagent leaves it to the orchestrator.
+
+Record each line with `ekit rule-line --repo <checkout>`. Commit each entry, then run `ekit report` again. Its rule lines go in the report.
 
 ## 3. Report
 
@@ -69,7 +74,7 @@ A green may rest on a run you did not start, if that run was on these same files
 
 Paste the lines `ekit report` printed as one block, as printed. Never write them from memory or from an earlier report. Never count by hand. If it printed no `N of M features working` line, leave the line out. Its `Backed by:` line names the run behind each green. The scenarios read `fresh PASS: N scenarios, a full run by <who> at <time> in <checkout> (tree <hash>)`. Each verify command reads `passed on these files` or `covered by <command>, which passed on these files`. Name that run in the Evidence cell of the ✅ row too. A seeding task (taste-it §7) is done with none of its seeded features working. [scenarios.md](scenarios.md) says when.
 
-`ekit report`'s rule lines are the `Rule added:`, `Rule promoted:` and `Rule removed:` lines mistake-to-check recorded for the branch with `ekit rule-line`. If no rule changed in the run, it prints none.
+`ekit report`'s rule lines are the result and round lines recorded for the branch with `ekit rule-line`: each entry of the mistake log (`.ekit/mistakes/`) new since the merge-base with the default branch, uncommitted ones too. If none was recorded on the branch, it prints none.
 
 Each 👤 row gets a Needs-you block, in the shape of the Blocked template. Each unresolved `needs-human` mech entry gets one too. For a 👤 row, `Run:` and `Expect:` hold the exact steps and the expected result. `Why:` says what the check protects. For a `needs-human` entry, write `Decide:` in place of `Run:`. An unresolved `needs-human` entry means the work is not done.
 

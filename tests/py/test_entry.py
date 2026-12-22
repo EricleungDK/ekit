@@ -678,7 +678,7 @@ class SkillsCarryNoCommandRecipe(unittest.TestCase):
 
 
 class RuleLine(unittest.TestCase):
-    """`ekit rule-line` keeps mistake-to-check's rule lines for the checkout's branch, for `report` to print."""
+    """`ekit rule-line` writes mistake-to-check's lines into the repo's mistake log (#219), for `report` to print."""
 
     def setUp(self):
         self.repo = Repo(self)
@@ -691,12 +691,12 @@ class RuleLine(unittest.TestCase):
         run("task-verify", "--repo", self.repo.top, "run", "--", "true")
         return [ln for ln in run("report", "--repo", self.repo.top).stdout.splitlines() if ln.startswith("Rule ")]
 
-    def test_only_the_three_rule_lines_are_kept(self):
-        for line in ("No check: x: an instance", "Made impossible: x: y", "Rule added:", "rule added: x", ""):
+    def test_a_line_with_no_known_prefix_is_refused(self):
+        for line in ("Rule added:", "rule added: x", "Rule changed: x", ""):
             with self.subTest(line=line):
                 r = self.record(line)
                 self.assertEqual(r.returncode, 2)
-                self.assertIn("[ekit] Next: record only a `Rule added:`", r.stderr)
+                self.assertIn("[ekit] Next: record one mistake-to-check result line", r.stderr)
         self.assertEqual(self.lines(), [])
 
     def test_each_line_once_in_the_order_given(self):
@@ -706,16 +706,20 @@ class RuleLine(unittest.TestCase):
         self.assertEqual(self.lines(), ["Rule added: a (x), from #1", "Rule promoted: b to fail, after #2 and #3",
                                         "Rule removed: c, misfired on #4"])
 
-    def test_a_read_only_store_records_nothing_and_says_run_it_outside_the_sandbox(self):
+    def test_the_local_rule_store_is_neither_written_nor_read(self):
+        tv = ekit.script("task-verify")
         with mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(self.repo.top, "app.txt", "under-a-file")}):
             r = self.record("Rule added: a (x), from #1")
-        self.assertEqual(r.returncode, 3)
-        self.assertIn("ekit: nothing recorded, cannot write", r.stderr)
-        self.assertIn(f"[ekit] Next: {ekit.SANDBOX}.", r.stderr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        os.makedirs(tv.store(self.repo.top), exist_ok=True)
+        with open(os.path.join(tv.store(self.repo.top), "rules.json"), "w", encoding="utf-8") as f:
+            f.write('{"branch:work": ["Rule added: old (x), from #2"]}')
+        self.assertEqual(self.lines(), ["Rule added: a (x), from #1"])
 
     def test_the_lines_belong_to_the_branch(self):
         self.record("Rule added: a (x), from #1")
-        self.repo.git("checkout", "-q", "-b", "other")
+        self.repo.commit("its entry")
+        self.repo.git("checkout", "-q", "-b", "other", "HEAD~1")
         self.assertEqual(self.lines(), [])
         self.repo.git("checkout", "-q", "work")
         self.assertEqual(self.lines(), ["Rule added: a (x), from #1"])

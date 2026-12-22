@@ -159,9 +159,11 @@ class TestFinishReport(unittest.TestCase):
         s = flat(read("finish", "SKILL.md"))
         # #181: `ekit report` prints the recorded lines; #183: mistake-to-check records them, so none is copied by hand
         self.assertIn("Exit 0 prints the report's features, `Backed by:`, `Env:` and rule lines.", s)
-        self.assertIn("`ekit report`'s rule lines are the `Rule added:`, `Rule promoted:` and `Rule removed:` lines mistake-to-check "
-                      "recorded for the branch with `ekit rule-line`. If no rule changed in the run, it prints none.", s)
-        for gone in ("Until mistake-to-check records", "Copy each such"):
+        # #219: every line in the mistake log new on the branch, of any prefix
+        self.assertIn("`ekit report`'s rule lines are the result and round lines recorded for the branch with `ekit "
+                      "rule-line`: each entry of the mistake log (`.ekit/mistakes/`) new since the merge-base with the "
+                      "default branch, uncommitted ones too. If none was recorded on the branch, it prints none.", s)
+        for gone in ("Until mistake-to-check records", "Copy each such", "If no rule changed in the run"):
             self.assertNotIn(gone, s)
 
 
@@ -172,6 +174,51 @@ class TestChangelog(unittest.TestCase):
         after_0_5_0 = log[: log.index("\n## 0.5.0\n")]
         self.assertIn("`mistake-to-check`", after_0_5_0)
         self.assertIn("(#87)", after_0_5_0)
+
+
+class TestTheMistakeLog(unittest.TestCase):
+    """#219: every result is recorded in the committed mistake log; a rule lands on the work branch; the fix commit is
+    an incident, so a mistake with no PR yet still gets its check."""
+
+    def test_every_result_is_recorded_through_the_tool_and_its_entry_committed(self):
+        s = flat(section(skill(), "4. Result"))
+        self.assertIn("Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`",
+                      s)
+        self.assertIn("It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work "
+                      "branch.", s)
+        self.assertIn("`ekit report --repo <checkout>` prints every entry new on the branch.", s)
+        self.assertNotIn("Record a `Rule added:`, `Rule promoted:` or `Rule removed:` line", s)
+
+    def test_a_new_rule_and_its_proof_are_committed_on_the_work_branch(self):
+        s = flat(section(skill(), "4. Result"))
+        self.assertIn("its change and its proof (linter's two cases, co-change rule's R0 and R2 runs, gate's red-first "
+                      "test), committed on the work branch in commits of their own (a promotion or a removal: in a PR "
+                      "of its own, step 3)", s)
+        self.assertNotIn("a branch of its own", flat(skill()))
+
+    def test_the_fix_commit_is_an_incident_and_no_pr_is_no_exit(self):
+        s = flat(section(skill(), "Input"))
+        self.assertIn("The incident a rule names may be the fix commit's sha on the work branch, or `#N` once a PR "
+                      "exists", s)
+        self.assertNotIn("no commit or PR to name", flat(skill()))
+
+
+class TestRepeats(unittest.TestCase):
+    """#221: a mistake recorded as an instance in an earlier session is the second example of its repeat."""
+
+    def test_question_2_reads_the_logs_past_instances_first_and_a_match_goes_to_the_routes(self):
+        s = flat(section(skill(), "1. Filter"))
+        q2 = s[s.index("**A class**"):s.index("**Visible at check time**")]
+        self.assertIn("first run `ekit rule-line --repo <checkout> --seen`", q2)
+        self.assertIn("One of the same mistake, by your judgment, is the second example: the mistake goes on to step "
+                      "2's routes", q2)
+        self.assertLess(q2.index("--seen"), q2.index("name a second, different example"))
+
+    def test_the_result_cites_the_match_and_a_rule_resolves_it(self):
+        s = flat(section(skill(), "4. Result"))
+        self.assertIn("`--second-example <the path --seen printed>` when question 2 matched a past entry", s)
+        self.assertIn("a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both "
+                      "files", s)
 
 
 if __name__ == "__main__":

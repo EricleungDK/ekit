@@ -104,13 +104,23 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Driving guide and feature list (#187): `scenarios.py check` says `driving guide: proven by <id>` or `draft (<reason>)` for `.ekit/scenarios/GUIDE.md` and `no scenario: <name>` per uncovered `.ekit/scenarios/FEATURES.md` feature; [CI doc](mech-review-ci.md#developer-machine).
 
-- Scenarios at once: `scenarios.py run --jobs N` runs N scenarios at a time, lines and `results.json` in the scenarios' order; default 1, one at a time, for a repo whose scenarios share a port or a file. ci-local's `scenarios` step passes the machine's CPU count; [CI doc](mech-review-ci.md#developer-machine).
+- Mistake log (#219): `ekit rule-line` writes each mistake-to-check result or round line as an entry file under `.ekit/mistakes/`; `ekit report` prints the entries new since the merge-base with the default branch; the `rules.json` store is gone; an entries-only PR gets no R1 or R2 entry ([CI doc](mech-review-ci.md#developer-machine)).
+
+- Round accounting (#220): `ekit report` exits 1 naming each fix-round commit (`round:`/`mech:` body line) no mistake-log entry's `rounds` names, and prints `Open mistake:` lines without changing its exit code; `ekit mech-head --pre-push`/`--pushed` refuses while one is open ([CI doc](mech-review-ci.md#developer-machine)).
+
+- Repeats become rules (#221): `ekit rule-line --seen` lists the unresolved instance entries; `--second-example <entry>` cites one, refused for any other path; a `Rule added:` or `Made impossible:` line citing it sets its `resolved_by` ([CI doc](mech-review-ci.md#developer-machine)).
+
 - Rust R3 control fixture (#215): `r3-strong` catches every mutant cargo-mutants 27.1.0 makes of `twice` (`n + n` told from `n * n`), `r3-weak` misses one; `tests/py/test_r0_rust_r3_fixture.py` runs each with `cargo test`; [CI doc](mech-review-ci.md#runtime-half).
-- R3's python baseline runs the suite once: its test time is the sum of the durations mutmut's listing records; only a listing that kept none has the suite run for it; [CI doc](mech-review-ci.md#r3-cap-risk-order-and-shards).
 
 - Rust census, shared test modules (#217): a test in a module several test binaries include (`mod helpers;`) counts found in every binary that lists it, matched by suffix; a crate root's test counts once; [CI doc](mech-review-ci.md#runtime-half).
 
 - R3 control detail (#216): a failing R0 R3 control's case and stderr name its MISSED mutants (`file:line: description`), or with none what R3 reported; [CI doc](mech-review-ci.md#r0-adapter-proof).
+
+- Hand-edited mistake log (#218): an entry with malformed `rounds` names no round and still counts; `mech-head --pre-push`/`--pushed` reads the log at HEAD; a line recorded again adds its new `--round`s to the branch's own entry; a symlinked entry is never cited or written; an `Open mistake:` closes on its full sha; an option after the start of an unquoted line and non-UTF-8 text are refused, no file left ([CI doc](mech-review-ci.md#developer-machine)).
+
+- Scenarios at once: `scenarios.py run --jobs N` runs N scenarios at a time, lines and `results.json` in the scenarios' order; default 1, one at a time, for a repo whose scenarios share a port or a file. ci-local's `scenarios` step passes the machine's CPU count; [CI doc](mech-review-ci.md#developer-machine).
+
+- R3's python baseline runs the suite once: its test time is the sum of the durations mutmut's listing records; only a listing that kept none has the suite run for it; [CI doc](mech-review-ci.md#r3-cap-risk-order-and-shards).
 
 ## Contents
 

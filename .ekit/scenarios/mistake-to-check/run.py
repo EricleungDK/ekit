@@ -110,7 +110,7 @@ def fill(values):
 VALUES = {"<what must change together>": "behaviour-docs", "<glob of the path that changed>": "src/**",
           "<glob of a path that should have changed with it>": "CHANGELOG.md",
           "<the rule, as the agent docs state it>": "a behaviour change updates the changelog",
-          "<the commit sha, or #N of the PR, that made the mistake>": incident,
+          "<the mistake's commit or its fix commit (sha, on the work branch too), or #N of the PR>": incident,
           "<a path the incident changed>": "src/app.py", "<a path require matches>": "CHANGELOG.md"}
 rule_commit = put({".ekit/co-change.toml": fill(VALUES)}, "co-change rule behaviour-docs")
 

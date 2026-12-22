@@ -372,8 +372,10 @@ class TestVerifiedCommit(unittest.TestCase):
     def test_relay_runs_verified_commit_before_a_push_and_after_it(self):
         s = self.relay()
         self.assertIn("Before a push", s)
-        self.assertIn("the same `ekit mech-head` call for the to-be-pushed head; once pushed, the same call with "
-                      "`--pushed`", s)
+        # #220: the call before the push names itself, so it refuses while a `Mistake:` is open
+        self.assertIn("the same `ekit mech-head` call with `--pre-push` for the to-be-pushed head; once pushed, the "
+                      "same call with `--pushed`", s)
+        self.assertIn("A refusal naming an `Open mistake:` is yours: item 6, then the same call again", s)
 
     def test_a_refusal_goes_back_to_the_agent(self):
         s = self.relay()
@@ -648,6 +650,33 @@ class TestWorkerContract(unittest.TestCase):
         s = flat(section(read("SKILL.md"), "4. Divide and dispatch"))
         self.assertIn("every subagent (implementer, reviewer, taster) reads [worker-contract.md](worker-contract.md) "
                       "first", s)
+
+
+class TestRoundEntries(unittest.TestCase):
+    """#220: every fix round is accounted for in the mistake log; workers record round lines, only the orchestrator
+    turns a `Mistake:` into a mistake-to-check result."""
+
+    def test_the_relay_hands_over_every_mistake_entry_in_the_units_range(self):
+        s = flat(read("review-relay.md")).split("6. ", 1)[1]
+        for words in ("every `Mistake:` entry the unit's range adds",
+                      "`git diff --name-only <base>..<head> -- .ekit/mistakes/`",
+                      "hand it to the mistake-to-check skill yourself",
+                      "`ekit rule-line --repo <worktree> --round <sha> '<result>'`",
+                      "commit it on the unit's branch"):
+            with self.subTest(words=words):
+                self.assertIn(words, s)
+
+    def test_the_contract_has_one_round_entry_per_fix_round_and_keeps_its_ban_on_checks(self):
+        t = role("Implementer")
+        for words in ("Each fix round also gets one round entry",
+                      "`ekit rule-line --repo <your worktree> 'Mistake: <fix sha>: <what you did, the rule it broke>'`",
+                      "`'Not a mistake: <fix sha>: <why>'`", "after its fix commit",
+                      "commit it, in a commit whose body has no `round:` or `mech:` line",
+                      "You never run mistake-to-check or add a check"):
+            with self.subTest(words=words):
+                self.assertIn(words, t)
+        self.assertIn("The bar in your brief is the whole bar: no check, gate or review round above it.",
+                      flat(read(CONTRACT)))
 
 
 class TestTicks(unittest.TestCase):
