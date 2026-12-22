@@ -547,13 +547,17 @@ def write_entries(top, files, line):
     try:
         os.makedirs(os.path.join(top, LOG), exist_ok=True)
         for (file, mode), text in texts.items():
-            with open(os.path.join(top, file), mode + "b") as f:
-                made += [f.name] * (mode == "x")
+            path = os.path.join(top, file)
+            with open(path if mode == "x" else path + ".new", mode + "b") as f:
+                made.append(f.name)
                 f.write(text)
+            if mode == "w":  # replaced whole: a write cut short would leave neither the old entry nor the new
+                os.replace(path + ".new", path)
     except OSError as e:
-        for path in made:
-            os.remove(path)
-        print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
+        for new in made:
+            os.remove(new)
+        # a failed write names no file, unlike a failed open
+        print(f"ekit: nothing recorded, cannot write {e.filename or path}: {e.strerror}", file=sys.stderr)
         say_next(f"{SANDBOX}.")
         return 3
     print(f"ekit: recorded in {next(iter(files))[0]}; commit it on the work branch: {line}", file=sys.stderr)

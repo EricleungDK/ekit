@@ -4,6 +4,7 @@ writes `resolved_by` into it, so one instance never seeds two rules.
 
 Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
 import os
+import resource
 import unittest
 from unittest import mock
 
@@ -139,24 +140,23 @@ class SecondExample(unittest.TestCase):
         self.assertIn(f'second_example = "{self.path}"\n', self.new())
 
     def test_a_cited_entry_that_cannot_be_written_leaves_no_new_entry(self):
-        """so the same call again still resolves the citation: with the new entry left, it would say already recorded"""
-        real, line = open, "Rule added: r (co-change), from #2"
-
-        def refuse(path, mode="r", *a, **k):
-            if mode != "wb" or not str(path).endswith(self.cited):
-                return real(path, mode, *a, **k)
-            if at == "open":
-                raise PermissionError(13, "Permission denied", path)
-            full = mock.MagicMock()
-            full.__enter__.return_value.write.side_effect = OSError(28, "No space left on device", path)
-            full.__exit__.return_value = False
-            return full
-
-        for at in ("open", "write"):
-            with self.subTest(at=at), mock.patch("builtins.open", refuse):
-                r = self.cite(line)
-                self.assertEqual(r.returncode, 3, r.stderr)
-                self.assertEqual(self.repo.entries(), [self.cited])
+        """so the same call again still resolves the citation: with the new entry left, it would say already recorded; with
+        the cited one cut short, it would find no such entry"""
+        line, before = "Rule added: r (co-change), from #2", self.before + f'note = "{"x" * 5000}"\n'
+        self.repo.write(f"{LOG}/{self.cited}", before)
+        limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (3000, limits[1]))  # as a full disk: the new entry fits, the cited not
+        try:
+            r = self.cite(line)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn(f"cannot write {self.repo.top}/{LOG}/{self.cited}", r.stderr)
+        self.assertEqual(os.listdir(os.path.join(self.repo.top, LOG)), [self.cited])
+        self.assertEqual(self.repo.read(self.cited), before)
+        with mock.patch("os.replace", side_effect=PermissionError(13, "Permission denied", "x")):
+            self.assertEqual(self.cite(line).returncode, 3)
+        self.assertEqual(os.listdir(os.path.join(self.repo.top, LOG)), [self.cited])
         self.assertEqual(self.cite(line).returncode, 0)
         self.assertIn("resolved_by", self.repo.read(self.cited))
 

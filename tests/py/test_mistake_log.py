@@ -92,6 +92,7 @@ class Writing(unittest.TestCase):
             with self.subTest(line=line):
                 r = record(self.repo, line)
                 self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(r.stderr.endswith(f"; commit it on the work branch: {line}\n"), r.stderr)
                 self.assertEqual(len(self.repo.entries()), n)
         self.assertEqual(self.repo.read(named("rule-added-a-x-from-1", RESULTS[0])),
                          'result = "Rule added: a (x), from #1"\n'
@@ -477,13 +478,15 @@ class Reporting(unittest.TestCase):
     def test_entries_at_head_are_those_committed_and_a_skipped_one_says_so(self):
         self.entry("2026-01-01-x.toml", "No check: x: an instance")
         self.repo.write(f"{LOG}/2026-01-02-broken.toml", "result = not toml\n")
+        self.entry("a\ttab.toml", "No check: tab: an instance")
         self.repo.commit("entries")
         self.entry("2026-01-01-x.toml", "No check: changed: an instance")
         self.entry("2026-01-03-new.toml", "No check: new: an instance")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             held = ekit.entries(self.repo.top, at_head=True)
-        self.assertEqual({n: e["result"] for n, e in held.items()}, {"2026-01-01-x.toml": "No check: x: an instance"})
+        self.assertEqual({n: e["result"] for n, e in held.items()},
+                         {"2026-01-01-x.toml": "No check: x: an instance", "a\ttab.toml": "No check: tab: an instance"})
         self.assertTrue(err.getvalue().startswith(f"ekit: skipped HEAD:{LOG}/2026-01-02-broken.toml: "), err.getvalue())
 
     def test_the_own_reader_and_tomllib_read_line_ends_and_escapes_alike(self):
