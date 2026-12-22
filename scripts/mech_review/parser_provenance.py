@@ -5,7 +5,8 @@ program's name and by the name of the file its links lead to.
 
 What is read, per installer:
   pip    the package's `*.dist-info/RECORD`: a row whose first field is the program's path from site-packages
-  npm    `node_modules/<package>/package.json`: the program is a `bin` key, `.bin/<name>` links to that path in the package
+  npm    `node_modules/<package>/package.json`: the program is a name npm gives its `bin`, `.bin/<name>`
+         links to that path in the package
   cargo  `.crates2.json`: the crate's entry lists the program in `bins`
   gem    `specifications/<package>-<version>.gemspec`: `s.executables` lists the program
   go     nothing: `go install` keeps no record; the program has the one name it builds from the package path
@@ -108,13 +109,21 @@ def _npm(package, version, top, program, name, read):
     where = os.path.join(top, "node_modules", *package.split("/"))
     path = os.path.join(where, "package.json")
     bins = _json(read, path).get("bin")
-    if isinstance(bins, str):  # one program, named after the package without its scope
-        bins = {package.split("/")[-1]: bins}
-    target = bins.get(name) if isinstance(bins, dict) else None
-    if not isinstance(target, str):
+    # what npm links is its own reading of `bin` (npm-normalize-package-bin): a path is named after the package, a list's
+    # after themselves; a name is its last part, `\` and `:` read as `/`; a path is one from the package's root (`./x`,
+    # `/x` and `../x` are all `<package>/x`), dropped when it is no text or empty; the last of one name wins
+    pairs = bins.items() if isinstance(bins, dict) else ()
+    if isinstance(bins, str):
+        pairs = [(package, bins)]
+    elif isinstance(bins, list):
+        pairs = [(b, b) for b in bins if isinstance(b, str)]
+    target = ""
+    for key, to in pairs:
+        if isinstance(to, str) and re.split(r"[\\:/]", key.rstrip("\\:/"))[-1] == name:
+            target = posixpath.normpath("/" + to.replace("\\", "/")).lstrip("/") or target
+    if not target:
         raise _Refused(f"its install record {path} lists no bin `{name}`")
-    # npm reads the path as one from the package's root: `./x`, `/x` and `../x` are all `<package>/x`
-    want = os.path.join(where, posixpath.normpath("/" + target).lstrip("/"))
+    want = os.path.join(where, target)
     try:
         link = os.path.normpath(os.path.join(os.path.dirname(program), os.readlink(program)))
     except OSError:

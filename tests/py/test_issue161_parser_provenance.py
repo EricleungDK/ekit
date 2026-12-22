@@ -365,10 +365,40 @@ class OtherInstallers(Provenance):
                 program, record = self.npm(link, bins)
                 self.assertEqual(self.refused(*declared),
                                  f"{program} is not npm's link to the bin its install record {record} lists")
-        for bins in ("[]", "null", '{"facts": 1}', '{"other": "bin/facts.js"}'):
+        for bins in ("[]", "null", '{"facts": 1}', '{"other": "bin/facts.js"}', '[1, "bin/other.js"]', '{"facts": ""}',
+                     '{"facts": "/"}'):
             with self.subTest(bins=bins):
                 _, record = self.npm("../facts/bin/facts.js", bins)
                 self.assertEqual(self.refused(*declared), f"its install record {record} lists no bin `facts`")
+
+    def test_a_bin_is_read_as_npm_names_it(self):
+        """npm links the names and paths it makes of `bin`; the installed package.json keeps the author's. Each package was
+        written for this test, packed and installed by npm 10.9.9 (`npm pack`, `npm install --offline <tgz>`): its
+        package.json whole, and the one link npm made of it."""
+        cases = (
+            ("arr", '{"name":"arr","version":"1.0.0","bin":["bin/x.js"]}', "x.js", "../arr/bin/x.js"),
+            ("bs", '{"name":"bs","version":"1.0.0","bin":{"bs":"bin\\\\x.js"}}', "bs", "../bs/bin/x.js"),
+            ("slashkey", '{"name":"slashkey","version":"1.0.0","bin":{"./slashkey":"bin/x.js"}}', "slashkey",
+             "../slashkey/bin/x.js"),
+            ("@acme/create", '{"name":"@acme/create","version":"1.0.0","bin":{"@acme/create":"./bin/x.js"}}', "create",
+             "../@acme/create/bin/x.js"),
+            # two keys of one name: the later wins; a path that is no text, or empty, is no bin
+            ("colon", '{"name":"colon","version":"1.0.0","bin":{"a:colon":"bin/x.js","c\\\\colon":"bin/y.js","bad":1,'
+             '"none":""}}', "colon", "../colon/bin/y.js"),
+        )
+        for package, text, name, link in cases:
+            with self.subTest(package):
+                top = os.path.join(self.home, "npm", *package.split("/"), "1.0.0")
+                self.put(top, f"node_modules/{package}/package.json", text)
+                self.program(top, f"node_modules/.bin/{name}", link)
+                self.accepted("npm", package, "1.0.0", name)
+
+    def test_a_dependencys_bin_of_that_name_is_not_the_packages(self):
+        program, record = self.npm("../@dep/facts/bin/x.js", '{"other": "bin/x.js"}')
+        self.put(os.path.dirname(os.path.dirname(program)), "@dep/facts/package.json",
+                 '{"name": "@dep/facts", "version": "1.0.0", "bin": {"@dep/facts": "bin/x.js"}}')
+        self.assertEqual(self.refused("npm", "facts", "1.0.0", "facts"),
+                         f"its install record {record} lists no bin `facts`")
 
     def test_only_the_packages_own_entry_counts(self):
         cargo = os.path.join(self.home, "cargo", "facts", "1.0.0")

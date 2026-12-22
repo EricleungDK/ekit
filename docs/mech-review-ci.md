@@ -792,7 +792,7 @@ The missing parser's message then follows the record: ``not installed by the dec
 | Installer | Record | The program must be |
 |---|---|---|
 | pip | `lib/python*/site-packages` or `lib/pypy*/site-packages` (Windows `Lib/site-packages`), the package's `*.dist-info/RECORD` (CSV; any spelling of the package's name) | a row's first field, whole, as pip writes it (`../../../bin/<name>`, `../../Scripts/<name>.exe`) |
-| npm | `node_modules/<package>/package.json` | a `bin` key (or, for one path, the package's name without its scope), and `.bin/<name>` npm's link to that path in the package |
+| npm | `node_modules/<package>/package.json` | a name npm gives its `bin`: a key's last part (`@acme/create`: `create`; `\` and `:` read as `/`), for one path the package's name without its scope, for a list each path's last part; and `.bin/<name>` npm's link to that path in the package |
 | cargo | `.crates2.json` | in `bins` of the crate's entry |
 | gem | `specifications/<package>-<version>[-<platform>].gemspec` (`1.0` finds `1.0.0`) | in the one-line `s.executables = [...]` rubygems writes |
 | go | none: `go install` keeps no record | the one name it builds from the package path: the last part, or the one before a major version (`…/yq/v4`: `yq`) |
@@ -803,6 +803,7 @@ A record that is missing, unreadable, malformed (not CSV, JSON or UTF-8, nested 
 - In `red-first`, PR code can write the prefix and its record before the engine reads them: a forged record that reads well is believed. `guard` runs no PR code.
 - The pinned package and its dependencies' install scripts are trusted: they can write the prefix, the record too.
 - pip's and npm's record is not compared with the pinned version: the prefix holds that version's install only.
+- An npm package that names its programs by `directories.bin` with no `bin` is refused.
 - A package an old pip installs with no `dist-info` (an sdist through `setup.py install`: pip before 23.1 with no `wheel`) has no RECORD: refused; declare one that ships a wheel.
 - Names compare as written, in any OS: on Windows `Facts.EXE` is not the record's `facts.exe`.
 

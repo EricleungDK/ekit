@@ -28,4 +28,4 @@ Limits, stated plainly:
 - The pinned package and its dependencies' install scripts are trusted (ADR 0001): they run at install and can write the install dir, the record too.
 - R0's version probe of an adapter file's R3 tool (`probes()` marks it `"tool"`) is held to the tool list, so an unlisted `--mutants-cmd` is named `not probed`, never run with `--version`.
 
-Consequences: a new mutation tool needs an engine change (a `TOOLS` entry and a test), and an adopter asks for one in an ekit issue naming the tool and its report format. An adapter file whose parser is a dependency's program declares that dependency as its package; a package an old pip installs without a `dist-info` (`setup.py install`) cannot be the parser. See #107, #161.
+Consequences: a new mutation tool needs an engine change (a `TOOLS` entry and a test), and an adopter asks for one in an ekit issue naming the tool and its report format. An adapter file whose parser is a dependency's program declares that dependency as its package; a package an old pip installs without a `dist-info` (`setup.py install`), or an npm package with `directories.bin` and no `bin`, cannot be the parser. See #107, #161.
