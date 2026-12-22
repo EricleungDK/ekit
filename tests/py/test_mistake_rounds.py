@@ -100,6 +100,18 @@ class UncoveredRounds(unittest.TestCase):
                 self.assertIn(words, next_line)
         self.assertNotIn("Backed by:", r.stdout)
 
+    def test_a_commit_message_the_locale_cannot_decode_is_read_as_utf8(self):
+        """git log's text on a Windows code page: \u201d has a byte cp1252 leaves undefined"""
+        self.repo.change("app: a \u201csmart\u201d subject\n\nround: review")
+        real = subprocess.run
+
+        def on_cp1252(*args, text=False, **kw):
+            return real(*args, **kw, **({"encoding": "cp1252"} if text else {}))
+
+        with mock.patch("subprocess.run", on_cp1252):
+            [(_, subject)] = ekit.round_commits(ekit.script("task-verify"), self.repo.top)
+        self.assertEqual(subject, "app: a \u201csmart\u201d subject")
+
     def test_a_round_line_only_counts_whole_and_in_the_body(self):
         self.repo.change("round: review")  # the subject is not the body
         self.repo.change("app: x\n\nsee round: review above\nmech:\nround: ")

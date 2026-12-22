@@ -3,6 +3,7 @@
 
 Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
 import datetime
+import hashlib
 import json
 import os
 import subprocess
@@ -72,6 +73,11 @@ def record(repo, *words):
 TODAY = datetime.date.today().isoformat()
 
 
+def named(slug, line, branch="main"):
+    """the file rule-line writes line to on branch: the day, the line's first words, a mark of the branch and the line"""
+    return f"{TODAY}-{slug}-{hashlib.sha256(f'{branch}{chr(10)}{line}'.encode()).hexdigest()[:6]}.toml"
+
+
 class Writing(unittest.TestCase):
     """rule-line accepts the six results and the two round lines, one entry file per call."""
 
@@ -84,7 +90,7 @@ class Writing(unittest.TestCase):
                 r = record(self.repo, line)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(len(self.repo.entries()), n)
-        self.assertEqual(self.repo.read(f"{TODAY}-rule-added-a-x-from-1.toml"),
+        self.assertEqual(self.repo.read(named("rule-added-a-x-from-1", RESULTS[0])),
                          'result = "Rule added: a (x), from #1"\n'
                          'mistake = "a (x), from #1"\n'
                          'evidence = ""\n'
@@ -100,7 +106,8 @@ class Writing(unittest.TestCase):
                    f"Mistake: {two[:8]}: pushed before review, the relay's rule")
         self.assertEqual(r.returncode, 0, r.stderr)
         [name] = self.repo.entries()
-        self.assertEqual(name, f"{TODAY}-mistake-{two[:8]}-pushed-before-review-the.toml")
+        self.assertEqual(name, named(f"mistake-{two[:8]}-pushed-before-review-the",
+                                     f"Mistake: {two[:8]}: pushed before review, the relay's rule"))
         self.assertEqual(self.repo.read(name),
                          f'result = "Mistake: {two[:8]}: pushed before review, the relay\'s rule"\n'
                          'mistake = "pushed before review, the relay\'s rule"\n'
@@ -121,7 +128,7 @@ class Writing(unittest.TestCase):
         r = run("rule-line", "--repo", self.repo.top, "Rule", "added:", "a", "(x),", "from", "#1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('result = "Rule added: a (x), from #1"\n', self.repo.read(self.repo.entries()[0]))
-        self.assertIn(f"{LOG}/{TODAY}-rule-added-a-x-from-1.toml", r.stderr)
+        self.assertIn(f"{LOG}/{named('rule-added-a-x-from-1', RESULTS[0])}", r.stderr)
 
     def test_with_no_repo_named_it_records_in_the_current_folders_repo(self):
         here = os.getcwd()
@@ -131,10 +138,24 @@ class Writing(unittest.TestCase):
         self.assertEqual(len(self.repo.entries()), 1)
 
     def test_a_taken_name_gets_a_number(self):
-        for line in ("No check: a b c d e f g: x", "No check: a b c d e f g: y", "No check: a b c d e f g: z"):
-            self.assertEqual(record(self.repo, line).returncode, 0)
-        stem = f"{TODAY}-no-check-a-b-c-d"
-        self.assertEqual(self.repo.entries(), [f"{stem}-2.toml", f"{stem}-3.toml", f"{stem}.toml"])
+        line = "No check: a b c d e f g: x"
+        name = named("no-check-a-b-c-d", line)
+        stem = name[:-len(".toml")]
+        self.repo.write(f"{LOG}/{name}", 'result = "No check: by hand: x"\n')
+        self.repo.write(f"{LOG}/{stem}-2.toml", 'result = "No check: by hand: y"\n')
+        self.assertEqual(record(self.repo, line).returncode, 0)
+        self.assertEqual(self.repo.entries(), sorted([name, f"{stem}-2.toml", f"{stem}-3.toml"]))
+
+    def test_parallel_branches_recording_lines_that_start_alike_merge_without_a_conflict(self):
+        """#218 story 3: the same line too, as two units that met one environment gap record it"""
+        same = "Environment fix: jq missing: installed it in the setup script"
+        for branch, other in (("one", "no check run"), ("two", "no suite run")):
+            self.repo.git("checkout", "-q", "-b", branch, "main")
+            for line in (same, f"No check: a report was given with {other}: a class: an instance"):
+                self.assertEqual(record(self.repo, line).returncode, 0)
+            self.repo.commit(f"{branch}'s entries")
+        self.repo.git("merge", "-q", "--no-edit", "one")  # check=True: a conflict raises
+        self.assertEqual(len(self.repo.entries()), 4)
 
     def test_the_same_line_twice_is_kept_once(self):
         self.assertEqual(record(self.repo, RESULTS[0]).returncode, 0)
@@ -280,7 +301,7 @@ class Refusing(unittest.TestCase):
         self.assertEqual(self.repo.entries(), [])
 
     def test_a_name_taken_since_it_was_chosen_is_never_overwritten(self):
-        name = f"{TODAY}-rule-added-a-x-from-1.toml"
+        name = named("rule-added-a-x-from-1", RESULTS[0])
         self.repo.write(f"{LOG}/{name}", 'result = "another call wrote this"\n')
         with mock.patch.object(ekit.os.path, "lexists", return_value=False):
             r = record(self.repo, RESULTS[0])

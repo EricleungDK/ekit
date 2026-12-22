@@ -20,6 +20,7 @@ tests/py/test_entry.py.
 """
 import contextlib
 import datetime
+import hashlib
 import importlib.util
 import io
 import json
@@ -470,7 +471,8 @@ def round_commits(tv, top):
     """[(full sha, subject)] of the branch's fix-round commits, oldest first: those after branch_base (with none, every
     commit of HEAD) whose body, the message less its first line, carries a `round: <source>` or `mech: <id>` line"""
     base = branch_base(tv, top)
-    log = tv.git(top, "log", "--reverse", "-z", "--format=%H%n%B", f"{base}..HEAD" if base else "HEAD")
+    log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B",
+                    f"{base}..HEAD" if base else "HEAD").decode("utf-8", "replace")
     found = []
     for record in log.split("\0"):
         sha, _, message = record.strip("\n").partition("\n")
@@ -614,13 +616,14 @@ def rule_line(args):
         say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
                  "none of the same mistake: record the line without `--second-example`.")
         return 2
-    date = datetime.date.today().isoformat()
+    date, branch = datetime.date.today().isoformat(), tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")
     fields = {"result": line, "mistake": (opts["--mistake"] or [text])[-1],
-              "evidence": (opts["--evidence"] or [""])[-1], "rounds": rounds, "date": date,
-              "branch": tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")}
+              "evidence": (opts["--evidence"] or [""])[-1], "rounds": rounds, "date": date, "branch": branch}
     if cited is not None:
         fields["second_example"] = cited
-    stem, n = f"{date}-" + "-".join(re.findall(r"[a-z0-9]+", line.lower())[:6]), 1
+    # the mark tells apart two lines of one day that start alike, on parallel branches too, whose merge would conflict
+    mark = hashlib.sha256(f"{branch}\n{line}".encode("utf-8", "replace")).hexdigest()[:6]
+    stem, n = "-".join([date, *re.findall(r"[a-z0-9]+", line.lower())[:6], mark]), 1
     name = stem + ".toml"
     while os.path.lexists(os.path.join(top, LOG, name)):
         n += 1

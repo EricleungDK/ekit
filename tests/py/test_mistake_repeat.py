@@ -7,7 +7,7 @@ import os
 import unittest
 from unittest import mock
 
-from test_mistake_log import LOG, TODAY, Repo, record, run
+from test_mistake_log import LOG, TODAY, Repo, named, record, run
 
 INSTANCE = "No check: a test relied on RecursionError: a class: an instance"
 
@@ -31,8 +31,9 @@ class Seen(unittest.TestCase):
                                                    'resolved_by = "Rule added: e (co-change), from #2"\n')
         r = seen(self.repo)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
-        self.assertEqual(r.stdout, f"{LOG}/{TODAY}-no-check-a-test-relied-on.toml: {INSTANCE}\n"
-                                   f"{LOG}/{TODAY}-no-check-d-a-class-an.toml: No check: d: A Class: An Instance\n")
+        self.assertEqual(r.stdout, f"{LOG}/{named('no-check-a-test-relied-on', INSTANCE)}: {INSTANCE}\n"
+                                   f"{LOG}/{named('no-check-d-a-class-an', 'No check: d: A Class: An Instance')}: "
+                                   "No check: d: A Class: An Instance\n")
 
     def test_entries_merged_on_the_default_branch_are_listed_with_the_branchs_own(self):
         self.repo.write(f"{LOG}/2026-01-02-past.toml", 'result = "No check: past: a class: an instance"\n')
@@ -41,7 +42,7 @@ class Seen(unittest.TestCase):
         self.assertEqual(record(self.repo, INSTANCE).returncode, 0)
         self.assertEqual(seen(self.repo).stdout.splitlines(),
                          [f"{LOG}/2026-01-02-past.toml: No check: past: a class: an instance",
-                          f"{LOG}/{TODAY}-no-check-a-test-relied-on.toml: {INSTANCE}"])
+                          f"{LOG}/{named('no-check-a-test-relied-on', INSTANCE, 'work')}: {INSTANCE}"])
 
     def test_an_empty_log_lists_nothing_and_passes(self):
         r = seen(self.repo)
@@ -100,7 +101,8 @@ class SecondExample(unittest.TestCase):
 
     def test_a_missing_non_instance_or_resolved_entry_is_refused(self):
         self.assertEqual(record(self.repo, "No check: b: decidable: it needs judgment").returncode, 0)
-        other = f"{LOG}/{TODAY}-no-check-b-decidable-it-needs.toml"
+        other = f"{LOG}/{named('no-check-b-decidable-it-needs', 'No check: b: decidable: it needs judgment')}"
+        self.assertIn(os.path.basename(other), self.repo.entries())
         self.repo.write(f"{LOG}/{TODAY}-done.toml", 'result = "No check: e: a class: an instance"\n'
                                                     'resolved_by = "Rule added: e (co-change), from #2"\n')
         held = self.repo.entries()
