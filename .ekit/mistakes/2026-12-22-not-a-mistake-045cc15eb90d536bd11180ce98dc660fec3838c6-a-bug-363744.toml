@@ -1,0 +1,6 @@
+result = "Not a mistake: 045cc15eb90d536bd11180ce98dc660fec3838c6: a bug of the task: npm normalises bin before it links, which the issue's criteria (a key of bin) did not say"
+mistake = "a bug of the task: npm normalises bin before it links, which the issue's criteria (a key of bin) did not say"
+evidence = ""
+rounds = ["045cc15eb90d536bd11180ce98dc660fec3838c6"]
+date = "2026-12-22"
+branch = "claude/youthful-goodall-6ariyj-161"
