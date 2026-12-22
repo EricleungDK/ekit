@@ -548,11 +548,14 @@ def write_entries(top, files, line):
         os.makedirs(os.path.join(top, LOG), exist_ok=True)
         for (file, mode), text in texts.items():
             path = os.path.join(top, file)
-            with open(path if mode == "x" else path + ".new", mode + "b") as f:
-                made.append(f.name)
+            out = path if mode == "x" else path + ".new"
+            if out != path and os.path.lexists(out):  # a killed run's, or a symlink: never written through
+                os.remove(out)
+            with open(out, "xb") as f:
+                made.append(out)
                 f.write(text)
-            if mode == "w":  # replaced whole: a write cut short would leave neither the old entry nor the new
-                os.replace(path + ".new", path)
+            if out != path:  # replaced whole: a write cut short would leave neither the old entry nor the new
+                os.replace(out, path)
     except OSError as e:
         for new in made:
             os.remove(new)

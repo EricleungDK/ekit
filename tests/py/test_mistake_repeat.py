@@ -160,6 +160,20 @@ class SecondExample(unittest.TestCase):
         self.assertEqual(self.cite(line).returncode, 0)
         self.assertIn("resolved_by", self.repo.read(self.cited))
 
+    def test_a_file_left_or_linked_where_the_text_is_written_first_is_replaced(self):
+        outside, new = os.path.join(os.path.dirname(self.repo.top), "outside"), os.path.join(self.repo.top, self.path + ".new")
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write("kept")
+        for at, line in (("left", "Rule added: r (co-change), from #2"), ("linked", "Rule added: s (co-change), from #2")):
+            with self.subTest(at=at):
+                self.repo.write(self.path, self.before)
+                os.symlink(outside, new) if at == "linked" else self.repo.write(self.path + ".new", "cut sh")
+                self.assertEqual(self.cite(line).returncode, 0)
+                self.assertFalse(os.path.lexists(new) or os.path.islink(new[:-len(".new")]))
+                self.assertEqual(self.repo.read(self.cited), self.before + f"resolved_by = {_q(line)}\n")
+        with open(outside, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "kept")
+
     def test_a_symlinked_entry_is_not_listed_and_citing_it_writes_nothing_through_it(self):
         outside = os.path.join(os.path.dirname(self.repo.top), "outside.toml")
         text = 'result = "No check: outside: a class: an instance"\n'
