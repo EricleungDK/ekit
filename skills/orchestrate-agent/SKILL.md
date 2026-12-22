@@ -35,7 +35,7 @@ Done when: a seam per outcome, a verify command per unit with tests.
 - One background agent per unit, independent ones in parallel, in one message; briefs from [brief-template.md](brief-template.md); every subagent (implementer, reviewer, taster) reads [worker-contract.md](worker-contract.md) first. **Subagents cannot spawn subagents.** Review, fan-out, research skills and workflows stay yours.
 - Dispatch, verdict, dropped finding, escalation → a row in [decision-log.md](decision-log.md).
 
-Done when: the user agreed the checklist, its units (name, files, items, verify command, depends on), seams and verify commands, and every unit has a running agent.
+Done when: every unit has a running agent, and the user has its checklist, units and verify commands, agreeing first only to a choice of theirs ([human-gates.md](human-gates.md)).
 
 ## 5. While agents run
 

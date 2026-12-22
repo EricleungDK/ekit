@@ -2,12 +2,13 @@
 source "$EKIT_REPO/.ekit/scenarios/lib.sh"
 source "$EKIT_REPO/.ekit/scenarios/mech-review-baseline/python-cost/fixtures/setup.sh"
 # shard count = min(4, mutants under the cap, ceil(mutants x the suite's test time in minutes / (budget / 2)));
-# the fake pytest writes the session time FAKE_SUITE_S into the JUnit XML the baseline asks for
+# the fake mutmut's listing records one test that took FAKE_SUITE_S
 
 # a one-file PR whose 8 changed functions make 8 mutants on changed lines (budget 10 -> 5 min per shard)
 pr_head all8 8
 # 1. small: 8 x 0.5 s -> 1 shard; the measured time is in the JSON
 eq "small PR" "$(blj FAKE_SUITE_S=0.5 -- --shards 4)" "true 1 8"
+hasnt "the suite is not run again for its time" "$(cat "$FAKE_ARGV")" "--junit-xml="
 eq "small PR measured time" "$(jq -r .checks.R3.timing.baseline_test_s bl.json)" "0.5"
 has "small PR note" "$(jq -r .checks.R3.note bl.json)" "8 mutants on changed lines"
 eq "per-mutant timeout stays mutmut's" "$(jq -r .timeout bl.json)" "null"
@@ -22,6 +23,10 @@ eq "80 min, no --shards" "$(blj FAKE_SUITE_S=600)" "true 4 8"
 eq "80 min measured time" "$(jq -r .checks.R3.timing.baseline_test_s bl.json)" "600.0"
 # a bigger budget needs fewer shards: 16 min / 30 -> 1
 eq "budget 60" "$(blj FAKE_SUITE_S=120 -- --shards 4 --mutation-budget 60)" "true 1 8"
+# a listing that kept no times (no test reaches a changed function): the suite runs once for them, the same count
+: > "$FAKE_ARGV"
+eq "no recorded times" "$(blj FAKE_SUITE_S=90 FAKE_LIST_EARLY=1 -- --shards 4)" "true 3 8"
+eq "no recorded times: one suite run" "$(grep -c -- --junit-xml= "$FAKE_ARGV")" 1
 # 3. never more shards than mutants: the cap, or a PR with fewer mutants
 eq "cap 2" "$(blj FAKE_SUITE_S=600 -- --shards 4 --max-mutants 2)" "true 2 8"
 eq "cap 1" "$(blj FAKE_SUITE_S=600 -- --shards 4 --max-mutants 1)" "true 1 8"

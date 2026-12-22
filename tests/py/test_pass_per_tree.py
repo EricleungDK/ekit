@@ -162,7 +162,7 @@ class CiLocalScenariosStep(Case):
             return 0, "PASS: 1/1 scenarios\n", ""
         with contextlib.redirect_stdout(io.StringIO()):
             ci.main(["--repo", self.repo, "--base", "HEAD", "--step", "scenarios"], run=fake)
-        self.assertEqual(calls[-1][-3:], ["run", "--by", "ci-local scenarios step"])
+        self.assertEqual(calls[-1][-5:], ["run", "--by", "ci-local scenarios step", "--jobs", str(os.cpu_count() or 1)])
 
 
 class VerifyPerTree(Case):

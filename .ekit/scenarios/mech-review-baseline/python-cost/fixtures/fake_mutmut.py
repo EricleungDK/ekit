@@ -10,8 +10,11 @@ With MECH_TEST_STUB every tool mech-review runs comes here, so this answers as e
                                    killed, or survived when FAKE_SURVIVE (a regex) matches the name
   results --all True               mutmut's result lines, from the `.meta` exit codes
   apply <name>                     writes that mutant into the source file
-  -B -m pytest ... --junit-xml=F   the baseline's whole-suite run: writes F with the session `time` FAKE_SUITE_S
-                                   (default 0.5); FAKE_JUNIT=notime leaves the time out, FAKE_JUNIT=none writes no
+                                   Its stats run is the whole suite: the stats file's one test took FAKE_SUITE_S
+                                   seconds (default 0.5); FAKE_LIST_RED=1 fails it, FAKE_LIST_HANG=1 hangs in it,
+                                   FAKE_LIST_EARLY=1 stops the listing step early, no stats file (no test reaches a mutant)
+  -B -m pytest ... --junit-xml=F   the whole-suite run a listing with no times needs: writes F with the session `time`
+                                   FAKE_SUITE_S; FAKE_JUNIT=notime leaves the time out, FAKE_JUNIT=none writes no
                                    file; exits FAKE_SUITE_RC (default 0); FAKE_SUITE_HANG=1 hangs first
   -B -m pytest ...                 any other suite run (the whole-suite retry): exits FAKE_RETRY_RC (default 0)
   anything else                    the real python3 (sys.executable)
@@ -100,7 +103,7 @@ def mutants_of(body):
     return out
 
 
-def write_copies():
+def write_copies(stats=True):
     for src in sources():
         text = open(src).read()
         mod = module(src)
@@ -131,12 +134,15 @@ def write_copies():
             with open(dst + ".meta", "w") as f:
                 json.dump({"exit_code_by_key": meta, "hash_by_function_name": {}, "type_check_error_by_key": {},
                            "durations_by_key": {}, "estimated_durations_by_key": {}}, f, indent=4)
+    if not stats:
+        return
     fns = {}
     for src in sources():
         for name, _, _ in functions(open(src).read()):
             fns[f"{module(src)}.x_{name}"] = ["tests/test_core.py::test_all"]
     with open("mutants/mutmut-stats.json", "w") as f:
-        json.dump({"tests_by_mangled_function_name": fns, "duration_by_test": {"tests/test_core.py::test_all": 0.001},
+        json.dump({"tests_by_mangled_function_name": fns, "duration_by_test":
+                   {"tests/test_core.py::test_all": float(os.environ.get("FAKE_SUITE_S", "0.5"))},
                    "stats_time": 0.1, "function_hashes": {}, "function_dependencies": {}}, f, indent=4)
 
 
@@ -148,7 +154,16 @@ def metas():
 
 
 if args[0] == "run":
-    write_copies()
+    if os.environ.get("FAKE_LIST_HANG"):
+        time.sleep(600)
+    if os.environ.get("FAKE_LIST_RED"):
+        print("failed to collect stats. runner returned 1")
+        sys.exit(1)
+    early = bool(os.environ.get("FAKE_LIST_EARLY"))
+    write_copies(stats=not early)
+    if early:
+        print("Stopping early, because we could not find any test case for any mutant.")
+        sys.exit(1)
     names = args[1:]
     known = {k for _, m in metas() for k in m["exit_code_by_key"]}
     picked = [n for n in names if n in known]

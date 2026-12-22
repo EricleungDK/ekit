@@ -1,4 +1,4 @@
-"""Scenario runner: `scenarios.py [--repo DIR] run [ID] [--by WHO]|tree-hash|check|can-fail REF|seeded ID`.
+"""Scenario runner: `scenarios.py [--repo DIR] run [ID] [--by WHO] [--jobs N]|tree-hash|check|can-fail REF|seeded ID`.
 
 One record per tree (#141): a full `run` (no ID) that passes is recorded against the tree it ran on, with who ran it
 (--by: `scenarios.py run` by default; ci-local's scenarios step names itself). `check` is green when a recorded full
@@ -16,10 +16,14 @@ guide: proven by <id>` when the last full run on the files as they are has a PAS
 else `driving guide: draft (<reason>)`; then `no scenario: <name>` for each `- <name>` of .ekit/scenarios/FEATURES.md
 that no scenario's feature line names (#187). Neither file: no line.
 
+`run --jobs N` runs N scenarios at once (default 1: one at a time, for scenarios that share a port or a file);
+its lines and results.json keep the scenarios' order, whichever ends first.
+
 Runs .ekit/scenarios/<slug>/run.py (the Python running this runner), run.sh (bash) or run.ps1 (PowerShell) in fresh
 temp dirs; evidence goes to <git dir>/ekit/ (or $EKIT_STATE/scenarios/<repo key>/).
 Repo-local so the Stop hook (plugin env) and sandboxed Bash (read-only HOME) agree on one location.
 """
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -490,7 +494,7 @@ def guide_and_features(repo, proven):
         print(text)
 
 
-def cmd_run(repo, only=None, by=None):
+def cmd_run(repo, only=None, by=None, jobs=1):
     ids = known = find(repo)
     if not ids:
         print(f"no scenarios found. expected layout: {LAYOUT}")
@@ -506,7 +510,13 @@ def cmd_run(repo, only=None, by=None):
     out = outdir(repo)
     tdir = os.path.join(out, th)
     os.makedirs(tdir, exist_ok=True)
-    results = [run_one(repo, sid, known, tdir, os.path.join(out, FAILED)) for sid in ids]
+    def one(sid):
+        return run_one(repo, sid, known, tdir, os.path.join(out, FAILED))
+    if jobs == 1:
+        results = [one(sid) for sid in ids]
+    else:  # map keeps the order of ids, and on an interrupt cancels each scenario that has not started
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+            results = list(pool.map(one, ids))
     for r in results:
         name, err = marker(repo, r["id"])
         if name:
@@ -758,7 +768,8 @@ def cmd_check(repo):
 
 
 def usage():
-    print("usage: scenarios.py [--repo DIR] run [ID] [--by WHO]|tree-hash|check|can-fail REF|seeded ID", file=sys.stderr)
+    print("usage: scenarios.py [--repo DIR] run [ID] [--by WHO] [--jobs N]|tree-hash|check|can-fail REF|seeded ID",
+          file=sys.stderr)
     sys.exit(2)
 
 
@@ -780,6 +791,13 @@ def main(argv=None):
             usage()
         by = " ".join(a[i + 1].split())
         del a[i:i + 2]
+    jobs = 1
+    if "--jobs" in a:  # how many scenarios at once: run only
+        i = a.index("--jobs")
+        if i + 1 >= len(a) or not re.fullmatch(r"[1-9][0-9]*", a[i + 1]) or a[:1] != ["run"]:
+            usage()
+        jobs = int(a[i + 1])
+        del a[i:i + 2]
     if not os.path.isdir(repo):  # not "no scenarios found": the path itself is wrong
         print(f"scenarios.py: no such directory: {repo}", file=sys.stderr)
         sys.exit(2)
@@ -789,7 +807,7 @@ def main(argv=None):
     if not a or a[0] not in cmds:
         usage()
     if a[0] == "run":
-        sys.exit(cmd_run(repo, *a[1:2], by=by))
+        sys.exit(cmd_run(repo, *a[1:2], by=by, jobs=jobs))
     sys.exit(cmds[a[0]](repo, *a[1:2]) if a[0] in ("can-fail", "seeded") else cmds[a[0]](repo))
 
 

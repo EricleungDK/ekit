@@ -547,6 +547,8 @@ args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a") as f:
     f.write(json.dumps(args) + "\n")
 spec = json.load(open(os.environ["STUB_SPEC"]))
+with open(os.environ["STUB_LOG"] + ".cwd", "a") as f:
+    f.write(json.dumps([args[:1], os.getcwd()]) + "\n")
 if args[:1] == ["-B"]:  # the whole suite (mutants.SUITE with this stub for python3)
     if os.environ.get("STUB_PYTEST_HANG"):
         import time
@@ -591,6 +593,11 @@ if args[:1] == ["run"] and args[1:] == [spec["list_only"]]:
         print("failed to collect stats. runner returned 1")
         sys.exit(1)
     os.makedirs("mutants", exist_ok=True)
+    if os.environ.get("STUB_LISTING") != "early":  # an early stop comes before mutmut saves its stats
+        with open(os.path.join("mutants", "mutmut-stats.json"), "w") as f:
+            f.write(os.environ.get("STUB_STATS") or json.dumps(
+                {"tests_by_mangled_function_name": {}, "stats_time": 0.1,
+                 "duration_by_test": {"t.py::a": float(os.environ.get("STUB_TEST_S", "0.05")), "t.py::b": 0.0}}))
     with open(os.path.join("mutants", "calc.py"), "w") as f:
         f.write(spec["copies"])
     with open(os.path.join("mutants", "calc.py.meta"), "w") as f:
@@ -611,9 +618,10 @@ sys.exit(2)
 
 
 class PyCli(PyRepo):
-    """R3 for python at the CLI (in-process, `_kit.run_cli`), mutmut and pytest a stub (MECH_TEST_STUB): pytest prints
-    STUB_PYTEST and writes its JUnit XML with a session time of STUB_TEST_S seconds; mutmut's list-only run writes the
-    function copies of `mutants` (CopyingMutmut's)."""
+    """R3 for python at the CLI (in-process, `_kit.run_cli`), mutmut and pytest a stub (MECH_TEST_STUB): mutmut's
+    list-only run writes the function copies of `mutants` (CopyingMutmut's) and its stats, whose test times sum to
+    STUB_TEST_S seconds (none when it stops early); pytest prints STUB_PYTEST and writes its JUnit XML with a session
+    time of STUB_TEST_S."""
 
     def setUp(self):
         super().setUp()
@@ -645,7 +653,34 @@ class PyCli(PyRepo):
 
 class TestPythonBaselineShardCount(PyCli):
     """#64, as #26's rust shard count: min(4, mutants, ceil(estimated minutes / (budget / 2))), the estimate being the
-    mutants R3 tests (those on changed lines, under the cap) times the suite's test time, measured by the baseline."""
+    mutants R3 tests (those on changed lines, under the cap) times the suite's test time, which mutmut records in the
+    baseline's listing."""
+
+    def suite_runs(self):
+        with open(self.log) as f:
+            return [a for a in map(json.loads, f) if a[:1] == ["-B"]]
+
+    def test_the_time_is_the_listings_own_and_the_suite_is_not_run_again_for_it(self):
+        env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10", STUB_TEST_S="90",
+                       STUB_JUNIT="<testsuite name='pytest' tests='3' time='600.0'/>")
+        self.assertEqual((env["count"], env["checks"]["R3"]["timing"]["baseline_test_s"]), (2, 90.0))
+        self.assertEqual(self.suite_runs(), [])
+
+    def test_a_listing_that_kept_no_times_has_the_suite_run_once_for_them(self):
+        for kept in ({"STUB_LISTING": "early"}, {"STUB_STATS": "{"}, {"STUB_STATS": '{"duration_by_test": {}}'}):
+            open(self.log, "w").close()
+            env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10",
+                           STUB_JUNIT="<testsuite name='pytest' tests='3' time='90.0'/>", **kept)
+            self.assertEqual((env["count"], env["checks"]["R3"]["timing"]["baseline_test_s"]), (2, 90.0), kept)
+            self.assertEqual(len(self.suite_runs()), 1, kept)
+
+    def test_the_suite_run_for_its_time_is_in_the_listings_worktree_not_the_callers_folder(self):
+        self.cli("baseline", "--shards", "4", "--mutation-budget", "10", STUB_LISTING="early")
+        with open(self.log + ".cwd") as f:
+            ran = [json.loads(line) for line in f]
+        suite, listing = ([d for a, d in ran if a == [w]] for w in ("-B", "run"))
+        self.assertEqual((len(suite), suite), (1, listing))
+        self.assertNotIn(suite[0], (os.getcwd(), os.path.realpath(self.repo)))
 
     def count(self, test_s, *extra):
         env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10", *extra,
@@ -664,7 +699,7 @@ class TestPythonBaselineShardCount(PyCli):
         self.assertEqual(self.count(600), 4)
 
     def test_a_junit_report_whose_root_is_the_testsuite(self):
-        env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10",
+        env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10", STUB_LISTING="early",
                        STUB_JUNIT="<testsuite name='pytest' tests='3' time='90.0'/>")
         self.assertEqual((env["count"], env["checks"]["R3"]["timing"]["baseline_test_s"]), (2, 90.0))
 
@@ -673,7 +708,8 @@ class TestPythonBaselineShardCount(PyCli):
         side = tempfile.TemporaryDirectory()
         self.addCleanup(side.cleanup)
         with mock.patch.object(tempfile, "tempdir", side.name):
-            self.count(90)
+            self.cli("baseline", "--shards", "4", "--mutation-budget", "10", STUB_LISTING="early")
+        self.assertEqual(len(self.suite_runs()), 1)
         self.assertEqual([n for n in os.listdir(side.name) if n.startswith("mech-junit-")], [])
 
     def test_a_listing_that_stops_early_still_counts_as_the_check_reads_it(self):
@@ -688,7 +724,7 @@ class TestPythonBaselineShardCount(PyCli):
                       "2 xpassed in 0.10s", "5 skipped in 0.1s", "3 passed in 0.12 seconds",
                       "1 passed " * 10000):  # 90 KB (an env var holds 128 KB)
             env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10", STUB_PYTEST=shown,
-                           STUB_TEST_S="90.0")
+                           STUB_LISTING="early", STUB_TEST_S="90.0")
             self.assertEqual((env["count"], env["checks"]["R3"]["timing"]["baseline_test_s"]), (2, 90.0), shown[:40])
 
     def test_a_deleted_production_file_is_no_file_to_list(self):
@@ -800,8 +836,8 @@ class TestPythonShardsFromTheBaseline(PyCli):
 
 
 class TestPythonBaselineMeasuredNothing(PyCli):
-    """#64: a baseline that measured no test time keeps the file rule (one shard per changed production file, at most
-    4) and its note says so."""
+    """#64: a baseline that measured no test time (none in the listing's stats, none from a suite run) keeps the file rule
+    (one shard per changed production file, at most 4) and its note says so."""
 
     def unmeasured(self, **env):
         out = self.cli("baseline", "--shards", "4", "--mutation-budget", "10", **env)
@@ -816,7 +852,8 @@ class TestPythonBaselineMeasuredNothing(PyCli):
     SUITE = "`python3 -B -m pytest -x -q -p no:cacheprovider --ignore=mutants`"  # the whole suite, as the docs name it
 
     def test_a_red_suite(self):
-        self.assertEqual(self.unmeasured(STUB_PYTEST="1 failed, 2 passed in 3.00s", STUB_PYTEST_RC="1"),
+        self.assertEqual(self.unmeasured(STUB_LISTING="early", STUB_PYTEST="1 failed, 2 passed in 3.00s",
+                                         STUB_PYTEST_RC="1"),
                          f"1 changed production file(s) in 1 shard(s); test time not measured ({self.SUITE} ended "
                          "with 1): one shard per changed file")
 
@@ -826,12 +863,13 @@ class TestPythonBaselineMeasuredNothing(PyCli):
                       "<testsuites><testsuite name='pytest' time='-1'/></testsuites>",
                       "<testsuites><testsuite name='pytest' time='inf'/></testsuites>",
                       "<testsuites><testsuite name='pytest' time='1e400'/></testsuites>"):
-            self.assertEqual(self.unmeasured(STUB_JUNIT=junit),
+            self.assertEqual(self.unmeasured(STUB_LISTING="early", STUB_JUNIT=junit),
                              f"1 changed production file(s) in 1 shard(s); test time not measured ({self.SUITE} "
                              "wrote no session time in its JUnit XML): one shard per changed file", junit)
 
     def test_a_suite_the_budget_ends(self):
-        out = self.cli("baseline", "--shards", "4", "--mutation-budget", "0.02", STUB_PYTEST_HANG="1")
+        out = self.cli("baseline", "--shards", "4", "--mutation-budget", "0.02", STUB_LISTING="early",
+                       STUB_PYTEST_HANG="1")
         self.assertEqual(out["checks"]["R3"]["note"],
                          f"1 changed production file(s) in 1 shard(s); test time not measured ({self.SUITE} did not "
                          "finish within mutation-budget (0.02 min)): one shard per changed file")
@@ -881,7 +919,7 @@ class TestPythonBaselineMeasuredNothing(PyCli):
                 f.write(f"def g{k}():\n    return {k}\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "more files")
-        out = self.cli("baseline", "--shards", "4", STUB_JUNIT="none")  # the head commit adds the 5
+        out = self.cli("baseline", "--shards", "4", STUB_LISTING="early", STUB_JUNIT="none")  # the head commit adds the 5
         self.assertEqual(out["count"], 4)
 
 

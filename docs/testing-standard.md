@@ -118,6 +118,10 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Hand-edited mistake log (#218): an entry with malformed `rounds` names no round and still counts; `mech-head --pre-push`/`--pushed` reads the log at HEAD; a line recorded again adds its new `--round`s to the branch's own entry; a symlinked entry is never cited or written; an `Open mistake:` closes on its full sha; an option after the start of an unquoted line and non-UTF-8 text are refused, no file left ([CI doc](mech-review-ci.md#developer-machine)).
 
+- Scenarios at once: `scenarios.py run --jobs N` runs N scenarios at a time, lines and `results.json` in the scenarios' order; default 1, one at a time, for a repo whose scenarios share a port or a file. ci-local's `scenarios` step passes the machine's CPU count; [CI doc](mech-review-ci.md#developer-machine).
+
+- R3's python baseline runs the suite once: its test time is the sum of the durations mutmut's listing records; only a listing that kept none has the suite run for it; [CI doc](mech-review-ci.md#r3-cap-risk-order-and-shards).
+
 ## Contents
 
 1. [Good test](#1-good-test)
