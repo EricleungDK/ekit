@@ -10,7 +10,7 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 ## Input
 
 - **The mistake**, one line: what the agent did, and the rule or expectation it broke.
-- **Its evidence**: the failing run (CI run, check entry, transcript) and the commit or PR carrying the mistake. Find missing parts with `git log`, `gh`; none to name → `No check: <mistake>: no commit or PR to name as its incident`.
+- **Its evidence**: the failing run (CI run, check entry, transcript) and the commit or PR carrying the mistake. Find missing parts with `git log`, `gh`. The incident a rule names may be the fix commit's sha on the work branch, or `#N` once a PR exists: a mistake caught before any PR still gets its check.
 
 **From ekit's own skills**: failure-triage, the orchestrator's review relay and finish each hand over an agent's mistake they meet (the agent self-invokes). No retro run is needed.
 
@@ -23,7 +23,7 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 Answer each yes, writing the answer down, or stop at the first no with `No check: <mistake>: <the question>: <why>`.
 
 1. **Decidable**: a machine says yes or no from files, the diff or an exit code, with no judgment.
-2. **A class**: name a second, different example of the same mistake (another PR, file, run). None → an **instance**: the test that fixed it guards it.
+2. **A class**: first run `ekit rule-line --repo <checkout> --seen`: it lists the mistake log's past instances not yet resolved, those merged to the default branch too. One of the same mistake, by your judgment, is the second example: the mistake goes on to step 2's routes, and its result cites that entry (step 4). None: name a second, different example of the same mistake (another PR, file, run). None → an **instance**: the test that fixed it guards it.
 3. **Visible at check time**: what the check reads (diff, repo at head, a command's exit code) shows the mistake when it runs. Shows only on another machine (local ≠ CI, an OS the local run lacks) → step 2's environment row.
 4. **Worth its upkeep**: a repeat (CI round trips, owner's time) costs more than the check (false positives, two cases, edits as code moves).
 
@@ -54,7 +54,7 @@ id = "<what must change together>"
 trigger = ["<glob of the path that changed>"]
 require = ["<glob of a path that should have changed with it>"]
 reason = "<the rule, as the agent docs state it>"
-incident = "<the commit sha, or #N of the PR, that made the mistake>"
+incident = "<the mistake's commit or its fix commit (sha, on the work branch too), or #N of the PR>"
 flagged = ["<a path the incident changed>"]
 control = ["<a path the incident changed>", "<a path require matches>"]
 ```
@@ -80,7 +80,7 @@ The orchestrator adds, promotes and removes rules on its own: no owner approval 
 
 ## 4. Result
 
-One result per mistake: its change, committed on a branch of its own with its proof (linter's two cases, co-change rule's R0 and R2 runs, gate's red-first test), plus one line for the caller, retro and the finish report:
+One result per mistake: its change and its proof (linter's two cases, co-change rule's R0 and R2 runs, gate's red-first test), committed on the work branch in commits of their own (a promotion or a removal: in a PR of its own, step 3), plus one line for the caller, retro and the finish report:
 
 - `Rule added: <id> (<where it lives>), from <incident>`
 - `Rule promoted: <id> to fail, after <the PRs it fired on>`
@@ -89,7 +89,7 @@ One result per mistake: its change, committed on a branch of its own with its pr
 - `Environment fix: <mistake>: <the change>`
 - `No check: <mistake>: <the question or route that stopped it>: <why>`
 
-Record a `Rule added:`, `Rule promoted:` or `Rule removed:` line for the finish report with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; `ekit report --repo <checkout>` prints it.
+Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; add `--evidence '<the failing run>'`, a `--round <sha>` for each fix-round commit it covers, and `--second-example <the path --seen printed>` when question 2 matched a past entry; a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both files. It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work branch. `ekit report --repo <checkout>` prints every entry new on the branch.
 
 ## Worked examples (the #74–#77 run)
 

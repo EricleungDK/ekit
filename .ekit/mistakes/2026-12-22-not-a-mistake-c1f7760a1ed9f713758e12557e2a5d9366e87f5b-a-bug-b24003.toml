@@ -1,0 +1,6 @@
+result = "Not a mistake: c1f7760a1ed9f713758e12557e2a5d9366e87f5b: a bug of the round before it; review found it, no step was skipped"
+mistake = "a bug of the round before it; review found it, no step was skipped"
+evidence = "review of 6df5b84..da10e97: x.toml.new linked outside the repo was written through"
+rounds = ["c1f7760a1ed9f713758e12557e2a5d9366e87f5b"]
+date = "2026-12-22"
+branch = "claude/cool-mayer-n8cwhc"

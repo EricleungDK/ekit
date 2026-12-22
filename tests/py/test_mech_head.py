@@ -3,6 +3,8 @@ for any other commit. The stack flags come from the repo's mech-review caller, s
 
 main(argv) in this process (R3's mutmut sees only in-process calls). git runs for real on throwaway repos; the engine
 runs for real on a one-file python project (R2 and R1 take about a second)."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -14,6 +16,7 @@ from unittest import mock
 import _kit
 
 mh = _kit.load("mech-head")
+ekit = _kit.load("ekit")
 
 CALLER = """name: mech-review
 on: pull_request
@@ -292,6 +295,155 @@ class NoCaller(Repo):
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, "")
         self.assertIn("mech-head: no result: mech-review all exited 2", r.stderr)
+
+
+class OpenMistakeAtThePush(Repo):
+    """#220: with `--pre-push` (the to-be-pushed head) or `--pushed`, mech-head refuses while the worktree holds a
+    `Mistake:` entry new on the branch that no mistake-to-check result cites; the review request's call never does.
+    Run as main(argv), which R3 sees; through the entry command, as an orchestrator runs it, where its step is read."""
+
+    def setUp(self):
+        super().setUp()
+        self.line = f"Mistake: {self.head[:8]}: verified the wrong commit, the relay's rule"
+        self.assertEqual(self.ekit("rule-line", "--repo", self.wt, self.line).returncode, 0)
+        self.head = self.commit_log()
+
+    def ekit(self, *argv):
+        return _kit.run_cli(argv, main=ekit.main)
+
+    def commit_log(self):
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "mistakes: an entry")
+        return git(self.wt, "rev-parse", "HEAD")
+
+    def mech_head(self, *extra, entry=False):
+        argv = ["--repo", self.wt, "--base", self.base, "--head", self.head, *extra]
+        return self.ekit("mech-head", *argv) if entry else _kit.run_cli(argv, main=mh.main)
+
+    def test_the_to_be_pushed_head_is_refused_naming_the_mistake_and_what_to_run(self):
+        ran = AssertionError("the checks ran for a refused head")
+        with mock.patch("scripts.mech_review.cli.main", side_effect=ran):
+            r = self.mech_head("--pre-push", entry=True)
+            own = self.mech_head("--pre-push")
+        self.assertEqual((own.returncode, own.stdout), (3, ""), own.stderr)
+        self.assertIn(f"refused: Open mistake: {self.line.removeprefix('Mistake: ')}\n", own.stderr)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn(f"refused: Open mistake: {self.line.removeprefix('Mistake: ')}", r.stderr)
+        self.assertEqual(r.stderr.count("[ekit] Next: "), 1, r.stderr)
+        step = r.stderr.split("[ekit] Next: ", 1)[1]
+        for words in ("mistake-to-check", f"rule-line --repo {self.wt} --round <sha> '<result>'", "commit",
+                      "run this again"):
+            with self.subTest(words=words):
+                self.assertIn(words, step)
+
+    def test_a_pushed_head_is_refused_too(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x")
+        r = self.mech_head("--pushed")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("refused: Open mistake: ", r.stderr)
+
+    def test_the_review_requests_call_is_never_refused_for_it(self):
+        r = self.mech_head()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["head"], self.head)
+        self.assertNotIn("Open mistake", r.stderr)
+
+    def test_a_result_the_pushed_head_does_not_hold_leaves_the_mistake_open(self):
+        """never committed, committed and then edited, or git-ignored: the push would leave it behind"""
+        fix = git(self.wt, "rev-parse", "HEAD~1")
+        line = "No check: verified the wrong commit: a class: an instance"
+        self.assertEqual(self.ekit("rule-line", "--repo", self.wt, "--round", fix, line).returncode, 0)
+        r = self.mech_head("--pre-push", entry=True)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("refused: Open mistake: ", r.stderr)
+        self.assertIn("a result not committed does not count", r.stderr.split("[ekit] Next: ", 1)[1])
+        self.assertNotIn("Open mistake", self.ekit("report", "--repo", self.wt).stdout)  # the report reads both
+        with open(self.exclude(), "a") as f:
+            f.write(".ekit/\n")
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+        git(self.wt, "add", "-f", ".ekit")
+        self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)
+        [name] = [n for n in os.listdir(os.path.join(self.wt, ekit.LOG)) if "-no-check-" in n]
+        with open(os.path.join(self.wt, ekit.LOG, name), "a", encoding="utf-8") as f:
+            f.write('resolved_by = "Rule added: x (y), from #1"\n')
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)  # HEAD's version of it still closes the mistake
+
+    def test_a_mistake_the_head_holds_is_open_whatever_the_worktree_did_to_it(self):
+        [name] = os.listdir(os.path.join(self.wt, ekit.LOG))
+        path = os.path.join(self.wt, ekit.LOG, name)
+        os.remove(path)
+        r = self.mech_head("--pre-push")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stderr.count("refused: Open mistake: "), 1, r.stderr)
+        write(path, f'result = "Not a mistake: {self.head[:8]}: on second thought"\n')
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+
+    def test_the_head_is_read_as_utf8_whatever_the_locale_and_the_file_names(self):
+        """a Windows code page cannot decode every UTF-8 text: the committed result must count all the same"""
+        r = self.ekit("rule-line", "--repo", self.wt, "--round", git(self.wt, "rev-parse", "HEAD~1"),
+                      "No check: \u201csmart\u201d quotes: a class: an instance")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)
+        # the name goes into the index, not the worktree: APFS (macOS) refuses non-UTF-8 file names, and so the engine's
+        # checkout of this head
+        blob = subprocess.run(["git", "-C", self.wt, "hash-object", "-w", "--stdin"], check=True, capture_output=True,
+                              input=b'result = "No check: \xe9: an instance"\n').stdout.strip()
+        git(self.wt, "update-index", "--add", "--cacheinfo", b"100644," + blob + b"," + ekit.LOG.encode() + b"/caf\xe9.toml")
+        git(self.wt, "commit", "-q", "-m", "an entry of another encoding")
+        real = subprocess.run
+
+        def on_cp1252(*args, text=False, **kw):
+            return real(*args, **kw, **({"encoding": "cp1252"} if text else {}))
+
+        top = ekit.checkout_of(ekit.script("task-verify"), self.wt)
+        for run in (on_cp1252, real):
+            with self.subTest(run=run), mock.patch("subprocess.run", run):
+                self.assertEqual(ekit.open_mistakes(ekit.script("task-verify"), top, ekit.entries(top),
+                                                    ekit.entries(top, at_head=True)), [])
+
+    def test_a_mistake_entry_edited_by_hand_still_stops_the_push(self):
+        """malformed rounds, or a symlink to the entry: skipping it would let the push through"""
+        [name] = os.listdir(os.path.join(self.wt, ekit.LOG))
+        path = os.path.join(self.wt, ekit.LOG, name)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        write(path, f'result = "{self.line}"\nrounds = [1]\n')
+        self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+        write(os.path.join(self.wt, "kept.toml"), text)
+        os.remove(path)
+        os.symlink(os.path.join(self.wt, "kept.toml"), path)
+        self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+
+    def exclude(self):
+        return git(self.wt, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+
+    def test_before_and_after_the_push_are_two_calls(self):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+            mh.parse(["--repo", ".", "--base", "a", "--head", "b", "--pre-push", "--pushed"])
+        self.assertEqual(e.exception.code, 2)
+        shown = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stdout(shown):
+            mh.parse(["-h"])
+        text = " ".join(shown.getvalue().split())
+        self.assertIn(" after the push: the remote tip must be the head itself", text)
+        self.assertIn(" before a push: refused while a mistake is open", text)
+
+    def test_a_result_citing_the_mistake_lets_the_push_through(self):
+        cited = self.head
+        r = self.ekit("rule-line", "--repo", self.wt, "--round", git(self.wt, "rev-parse", "HEAD~1"),
+                      "No check: verified the wrong commit: a class: an instance")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.head = self.commit_log()
+        self.assertNotEqual(cited, self.head)
+        r = self.mech_head("--pre-push")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["head"], self.head)
 
 
 if __name__ == "__main__":

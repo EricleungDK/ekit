@@ -1,0 +1,6 @@
+result = "No check: reworded a skill's template and left the scenario that fills it by its old text: worth its upkeep: the scenario itself fails, before any push that ran it"
+mistake = "reworded a skill's template and left the scenario that fills it by its old text: worth its upkeep: the scenario itself fails, before any push that ran it"
+evidence = "ci-local --step scenarios on f452156: FAIL mistake-to-check, placeholders the scenario does not know"
+rounds = []
+date = "2026-12-22"
+branch = "claude/cool-mayer-n8cwhc"

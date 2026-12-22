@@ -1,0 +1,6 @@
+result = "Not a mistake: 5d8ed029d577a61d76780bc27c4b0ec5594255ef: bugs of the task in the follow-up fixes and in eae25bc's rewrite check; review found them"
+mistake = "bugs of the task in the follow-up fixes and in eae25bc's rewrite check; review found them"
+evidence = "review of 333c5cf, 77b3db5 and eae25bc: M1, M2, M3, each reproduced"
+rounds = ["5d8ed029d577a61d76780bc27c4b0ec5594255ef"]
+date = "2026-12-22"
+branch = "claude/cool-mayer-n8cwhc"

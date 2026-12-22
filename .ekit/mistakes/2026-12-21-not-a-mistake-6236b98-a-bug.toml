@@ -1,0 +1,6 @@
+result = "Not a mistake: 6236b98: a bug of the task: the mistake log reader for Python below 3.11 split entry lines on U+2028, U+2029 and U+0085, which the writer leaves unescaped; review found it, no step was skipped"
+mistake = "a bug of the task: the mistake log reader for Python below 3.11 split entry lines on U+2028, U+2029 and U+0085, which the writer leaves unescaped; review found it, no step was skipped"
+evidence = "review of aaac2e8 (#219), reproduced on Python 3.9"
+rounds = ["6236b98dce7fded555478ab4006faa7b914a37ae"]
+date = "2026-12-21"
+branch = "claude/cool-mayer-n8cwhc"

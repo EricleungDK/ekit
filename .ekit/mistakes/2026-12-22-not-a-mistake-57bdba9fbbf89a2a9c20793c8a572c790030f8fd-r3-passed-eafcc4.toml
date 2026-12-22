@@ -1,0 +1,6 @@
+result = "Not a mistake: 57bdba9fbbf89a2a9c20793c8a572c790030f8fd: R3 passed within its cap of 160 on each PR head; the full run was extra and found untested lines, no step was skipped"
+mistake = "R3 passed within its cap of 160 on each PR head; the full run was extra and found untested lines, no step was skipped"
+evidence = "r3-local over every mutant of e9773aa: 90 of about 960 alive, stopped before its re-confirmation ended"
+rounds = ["57bdba9fbbf89a2a9c20793c8a572c790030f8fd"]
+date = "2026-12-22"
+branch = "claude/cool-mayer-n8cwhc"
