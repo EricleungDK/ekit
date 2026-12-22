@@ -514,12 +514,9 @@ def cmd_run(repo, only=None, by=None, jobs=1):
         return run_one(repo, sid, known, tdir, os.path.join(out, FAILED))
     if jobs == 1:
         results = [one(sid) for sid in ids]
-    else:  # map keeps the order of ids; an interrupt runs no scenario that had not started
-        pool = concurrent.futures.ThreadPoolExecutor(jobs)
-        try:
+    else:  # map keeps the order of ids, and on an interrupt cancels each scenario that has not started
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             results = list(pool.map(one, ids))
-        finally:
-            pool.shutdown(cancel_futures=True)
     for r in results:
         name, err = marker(repo, r["id"])
         if name:

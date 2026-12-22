@@ -225,6 +225,14 @@ class Inputs(Tmp):
         self.assertEqual(argv, [os.path.join(fake.venv_dir, "bin", "python3"), "-I", RUNNER, "--repo", self.tmp, "run",
                                 "--by", "ci-local scenarios step", "--jobs", str(os.cpu_count() or 1)])
 
+    def test_the_scenarios_step_runs_as_many_at_once_as_there_are_cpus_one_when_unknown(self):
+        for cpus, jobs in ((6, "6"), (None, "1")):
+            with self.subTest(cpus=cpus), mock.patch("os.cpu_count", return_value=cpus):
+                fake = Fake()
+                self.main(fake)
+                (argv, _), = fake.step("scenarios")
+                self.assertEqual(argv[-2:], ["--jobs", jobs])
+
     def test_the_default_repo_and_base_are_this_checkout_and_origin_main(self):
         a = ci.parse([])
         self.assertEqual((a.repo, a.base, a.head_branch, a.r3_env_dir), (_kit.ROOT, "origin/main", None, None))

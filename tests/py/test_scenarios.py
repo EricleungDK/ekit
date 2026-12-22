@@ -1021,6 +1021,47 @@ class TestJobs(unittest.TestCase):
         code, out, _ = self.main()
         self.assertEqual((code, out), (1, "FAIL a: exit 1\nPASS b\nFAIL: 1/2 scenarios\n"))
 
+    def test_cmd_run_called_with_no_jobs_runs_one_at_a_time(self):
+        self.meeting()
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "s")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = scenarios.cmd_run(self.repo)
+        self.assertEqual((code, out.getvalue()), (1, "FAIL a: exit 1\nPASS b\nFAIL: 1/2 scenarios\n"))
+
+    def test_never_more_than_jobs_run_at_once(self):
+        # each marks itself live, and fails when it sees a third one live; its mark goes before it ends
+        for sid in "abcd":
+            self.scenario(sid, f'touch "$MEET/{sid}"; sleep 1; n=$(ls "$MEET" | wc -l); rm "$MEET/{sid}"; [ "$n" -le 2 ]\n')
+        code, out, _ = self.main("--jobs", "2")
+        self.assertEqual((code, out), (0, "PASS a\nPASS b\nPASS c\nPASS d\nPASS: 4/4 scenarios\n"))
+
+    def test_an_interrupt_starts_no_scenario_that_was_waiting(self):
+        started = []
+
+        def run_one(repo, sid, *rest):
+            started.append(sid)
+            if sid == "a":
+                raise KeyboardInterrupt
+            time.sleep(0.5)
+        for sid in "abcdefgh":
+            self.scenario(sid, "exit 0\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "s")
+        with mock.patch.object(scenarios, "run_one", run_one), self.assertRaises(KeyboardInterrupt):
+            scenarios.cmd_run(self.repo, jobs=2)
+        self.assertIn("a", started)
+        self.assertNotIn("h", started)
+
+    def test_an_id_after_jobs_is_the_one_scenario_run(self):
+        self.scenario("a", "exit 0\n")
+        self.scenario("b", "exit 0\n")
+        for argv in (["--jobs", "2", "b"], ["b", "--jobs", "2"], ["b", "ignored"]):
+            with self.subTest(argv=argv):
+                code, out, _ = self.main(*argv)
+                self.assertEqual((code, out.splitlines()[0]), (0, "PASS b"))
+                self.assertNotIn("PASS a", out)
+
     def test_lines_and_results_keep_the_order_of_the_scenarios_whichever_ends_first(self):
         self.scenario("a", "sleep 1\n")
         self.scenario("b", "exit 3\n")
@@ -1038,7 +1079,8 @@ class TestJobs(unittest.TestCase):
                     self.assertRaises(SystemExit) as e:
                 scenarios.main(["--repo", self.repo, *argv])
             self.assertEqual(e.exception.code, 2)
-            self.assertIn("--jobs N", err.getvalue())
+            self.assertEqual(err.getvalue(), "usage: scenarios.py [--repo DIR] run [ID] [--by WHO] [--jobs N]|tree-hash|"
+                                             "check|can-fail REF|seeded ID\n")
 
 
 class TestFeatures(unittest.TestCase):
