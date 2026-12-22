@@ -386,19 +386,24 @@ class OpenMistakeAtThePush(Repo):
         r = self.ekit("rule-line", "--repo", self.wt, "--round", git(self.wt, "rev-parse", "HEAD~1"),
                       "No check: \u201csmart\u201d quotes: a class: an instance")
         self.assertEqual(r.returncode, 0, r.stderr)
-        with open(os.path.join(os.fsencode(self.wt), ekit.LOG.encode(), b"caf\xe9.toml"), "wb") as f:
-            f.write(b'result = "No check: \xe9: an instance"\n')
         self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)
+        # the name goes into the index, not the worktree: APFS (macOS) refuses non-UTF-8 file names, and so the engine's
+        # checkout of this head
+        blob = subprocess.run(["git", "-C", self.wt, "hash-object", "-w", "--stdin"], check=True, capture_output=True,
+                              input=b'result = "No check: \xe9: an instance"\n').stdout.strip()
+        git(self.wt, "update-index", "--add", "--cacheinfo", b"100644," + blob + b"," + ekit.LOG.encode() + b"/caf\xe9.toml")
+        git(self.wt, "commit", "-q", "-m", "an entry of another encoding")
         real = subprocess.run
 
         def on_cp1252(*args, text=False, **kw):
             return real(*args, **kw, **({"encoding": "cp1252"} if text else {}))
 
         top = ekit.checkout_of(ekit.script("task-verify"), self.wt)
-        with mock.patch("subprocess.run", on_cp1252):
-            found = ekit.open_mistakes(ekit.script("task-verify"), top, ekit.entries(top), ekit.entries(top, at_head=True))
-        self.assertEqual(found, [])
-        self.assertEqual(self.mech_head("--pre-push").returncode, 0)
+        for run in (on_cp1252, real):
+            with self.subTest(run=run), mock.patch("subprocess.run", run):
+                self.assertEqual(ekit.open_mistakes(ekit.script("task-verify"), top, ekit.entries(top),
+                                                    ekit.entries(top, at_head=True)), [])
 
     def test_a_mistake_entry_edited_by_hand_still_stops_the_push(self):
         """malformed rounds, or a symlink to the entry: skipping it would let the push through"""
