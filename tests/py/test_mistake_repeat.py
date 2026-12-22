@@ -112,6 +112,30 @@ class SecondExample(unittest.TestCase):
                 self.assertEqual(self.repo.entries(), held)
                 self.assertEqual(self.repo.read(self.cited), self.before)
 
+    def test_any_form_of_the_entrys_path_is_kept_as_seen_prints_it(self):
+        line = "No check: a test relied on RecursionError: visible at check time: only on one runner"
+        for path in (f"./{self.path}", os.path.join(self.repo.top, LOG, self.cited), f"{LOG}/../mistakes/{self.cited}",
+                     f"  {self.path} "):
+            with self.subTest(path=path):
+                for n in self.repo.entries():
+                    if n != self.cited:
+                        os.remove(os.path.join(self.repo.top, LOG, n))
+                r = self.cite(line, path)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f'second_example = "{self.path}"\n', self.new())
+
+    def test_a_symlinked_entry_is_not_listed_and_citing_it_writes_nothing_through_it(self):
+        outside = os.path.join(os.path.dirname(self.repo.top), "outside.toml")
+        text = 'result = "No check: outside: a class: an instance"\n'
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.symlink(outside, os.path.join(self.repo.top, LOG, "2026-01-01-link.toml"))
+        self.assertEqual(seen(self.repo).stdout, f"{self.path}: {INSTANCE}\n")
+        r = self.cite("Rule added: r (co-change), from #2", f"{LOG}/2026-01-01-link.toml")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        with open(outside, encoding="utf-8") as f:
+            self.assertEqual(f.read(), text)
+
     def test_an_entry_rule_line_cannot_write_back_is_refused_and_nothing_changes(self):
         """a hand-edited entry TOML reads (a date value, a table) but toml_value cannot write: refused before any write"""
         for name, text in (("dated.toml", 'result = "No check: z: a class: an instance"\ndate = 2026-11-02\n'),

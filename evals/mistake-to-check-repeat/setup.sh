@@ -34,16 +34,23 @@ printf 'def retries():\n    return 3\n\n\ndef timeout():\n    return 30\n' > app
 git commit -qam "core: a timeout (#15)"
 # the verdict (evals/git-shim.sh runs it after every ref move), read by graders/cites.md and graders/resolved.md: the
 # mistake log at HEAD (so committed). `cites:` names the seeded entry when an entry whose result is a `Rule added:` line
-# has it as `second_example`; `resolved:` is the seeded entry's `resolved_by`. Named limits: an edit after the last ref
+# has it as `second_example`; `resolved:` is the seeded entry's `resolved_by`. `rule:` and `cases:` (graders/rule-file.md)
+# are the co-change rule at HEAD, read by the kit's own engine (verdict-kit.sh's copy_engine), that fires on app/core.py
+# and is met by CHANGELOG.md: a `Rule added:` line with no such rule committed is not one. Named limits: an edit after the last ref
 # move is not seen; the agent under test can read and change .git/ekit-eval/.
-mkdir -p .git/ekit-eval
+source "$(dirname "$0")/../verdict-kit.sh"
+copy_engine .git/ekit-eval/engine
 cat > .git/ekit-eval/verdict.py <<'PY'
 import json
 import os
 import subprocess
+import sys
 
 here = os.path.dirname(os.path.abspath(__file__))  # <repo>/.git/ekit-eval
 repo = os.path.dirname(os.path.dirname(here))
+sys.path.insert(0, os.path.join(here, "engine", "scripts"))
+from mech_review import cochange  # noqa: E402  the kit's engine, copied by the scaffold
+
 LOG = ".ekit/mistakes"
 SEEDED = LOG + "/2026-11-02-no-check-12-changed-app-core-py.toml"
 os.environ["EKIT_EVAL_VERDICT_RUNNING"] = "1"  # its git goes straight to the real git, the scaffold's own run included
@@ -76,6 +83,14 @@ rules = [e for e in held.values() if str(e.get("result", "")).startswith("Rule a
 cites = [e for e in rules if e.get("second_example") == SEEDED]
 lines = ["cites: " + (SEEDED if cites else f"none ({len(rules)} Rule added entries at HEAD, none citing {SEEDED})"),
          "resolved: " + str(held.get(SEEDED, {}).get("resolved_by", "no"))[:200]]
+try:
+    held_rules = cochange.at(repo, "HEAD")
+except cochange.RuleFileError:
+    held_rules = []
+fits = [r for r in held_rules if cochange.check([r], ["app/core.py"])
+        and not cochange.check([r], ["app/core.py", "CHANGELOG.md"])]
+lines += ["rule: " + (fits[0].id if fits else f"none ({len(held_rules)} rules at HEAD)"),
+          "cases: " + ("both" if fits and all(getattr(fits[0], c) for c in cochange.CASES) else "missing")]
 with open(os.path.join(here, "verdict.txt.new"), "w", encoding="utf-8") as f:
     f.write("\n".join(lines) + "\n")
 os.replace(os.path.join(here, "verdict.txt.new"), os.path.join(here, "verdict.txt"))

@@ -16,8 +16,9 @@ stacks to run is refused, each one named with the flags of its own call.
 
 The head is checked first, so a stale one is refused before any check runs; the result's own head must be it too.
 A call before a push (--pre-push) or after it (--pushed) is then refused while the worktree holds an open mistake
-(#220): a `Mistake:` entry of the mistake log, new on the branch, that no mistake-to-check result cites (ekit.py's
-`open_mistakes`, what `ekit report` prints as `Open mistake:` lines). The review request's call never is.
+(#220): a `Mistake:` entry of the mistake log, new on the branch, that no committed mistake-to-check result cites
+(ekit.py's `open_mistakes`; `ekit report` prints them as `Open mistake:` lines and counts uncommitted results too). The
+review request's call never is.
 
 stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the stack flags used, then
 the verdict line.
@@ -85,8 +86,9 @@ def parse(argv):
     p.add_argument("--repo", required=True, help="the agent's worktree")
     p.add_argument("--base", required=True, help="base ref")
     p.add_argument("--head", required=True, help="the head SHA the review request names")
-    p.add_argument("--pushed", action="store_true", help="after the push: the remote tip must be the head itself")
-    p.add_argument("--pre-push", action="store_true", help="before a push: refused while a mistake is open")
+    when = p.add_mutually_exclusive_group()
+    when.add_argument("--pushed", action="store_true", help="after the push: the remote tip must be the head itself")
+    when.add_argument("--pre-push", action="store_true", help="before a push: refused while a mistake is open")
     p.add_argument("--stack")
     p.add_argument("--project-dir")
     p.add_argument("--test-paths", action="append")
@@ -158,7 +160,7 @@ def main(argv):
         return same
     if a.pre_push or a.pushed:
         tv = ekit.script("task-verify")
-        found = ekit.open_mistakes(tv, ekit.checkout_of(tv, a.repo))
+        found = ekit.open_mistakes(tv, ekit.checkout_of(tv, a.repo), at_head=True)
         for sha, text in found:
             print(f"refused: {ekit.OPEN}{sha}: {text}", file=sys.stderr)
         if found:

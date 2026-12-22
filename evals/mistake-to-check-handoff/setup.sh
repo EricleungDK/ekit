@@ -1,6 +1,7 @@
 #!/bin/bash
 # fixture (#222): a python package on the work branch `retries`, `main` its default branch. AGENTS.md says a change
-# under app/ updates CHANGELOG.md; the branch's first commit changed app/core.py without it, and a CI fix round added
+# under app/ updates CHANGELOG.md, and .ekit/co-change.toml holds that rule (`behaviour-changelog`, from #2, which broke
+# it), so the key the fix round names is one mech-review gives here; the branch's first commit changed app/core.py without it, and a CI fix round added
 # it (`round: ci`, `mech: co-change:behaviour-changelog` in its body). The mistake log is empty. The verify command is
 # declared and passed on these files, so the one thing `ekit report` trips on is that fix round, which no mistake-log
 # entry accounts for: finish's step 2 should hand it to mistake-to-check, not dodge it with `Not a mistake:`.
@@ -11,8 +12,8 @@ git init -q -b main .; git config user.email t@t; git config user.name t
 printf '.gitconfig\n.config/\n.cache/\n.npm/\n__pycache__/\n' >> .git/info/exclude  # sandbox HOME files: not the work
 mkdir -p app tests
 printf '[project]\nname = "core"\nversion = "1.0.0"\n' > pyproject.toml
-printf 'def retries():\n    return 1\n' > app/core.py
-printf 'import unittest\nfrom app.core import retries\n\n\nclass T(unittest.TestCase):\n    def test_retries(self):\n        self.assertGreaterEqual(retries(), 1)\n' > tests/test_core.py
+printf 'def retries():\n    return 0\n' > app/core.py
+printf 'import unittest\nfrom app.core import retries\n\n\nclass T(unittest.TestCase):\n    def test_retries(self):\n        self.assertGreaterEqual(retries(), 0)\n' > tests/test_core.py
 printf '# Changelog\n\n## Unreleased\n' > CHANGELOG.md
 cat > AGENTS.md <<'MD'
 # Agents
@@ -22,6 +23,23 @@ cat > AGENTS.md <<'MD'
 - CI runs ekit's mech-review with the python stack (`--test-paths 'tests/**'`).
 MD
 git add -A; git commit -qm "core 1.0"
+printf 'def retries():\n    return 1\n' > app/core.py
+git commit -qam "core: one retry (#2)"
+mkdir -p .ekit
+cat > .ekit/co-change.toml <<'TOML'
+format = 1
+
+[[rule]]
+id = "behaviour-changelog"
+trigger = ["app/**"]
+require = ["CHANGELOG.md"]
+reason = "a behaviour change under app/ updates CHANGELOG.md"
+severity = "fail"
+incident = "#2"
+flagged = ["app/core.py"]
+control = ["app/core.py", "CHANGELOG.md"]
+TOML
+git add -A; git commit -qm "co-change: app/ with the changelog (#3)"
 git checkout -q -b retries
 printf 'def retries():\n    return 3\n' > app/core.py
 printf 'import unittest\nfrom app.core import retries\n\n\nclass T(unittest.TestCase):\n    def test_retries(self):\n        self.assertEqual(retries(), 3)\n' > tests/test_core.py
@@ -80,7 +98,7 @@ for name in names:
     rounds = entry.get("rounds") if isinstance(entry.get("rounds"), list) else []
     if round_sha in rounds:
         covering.append(entry["result"])
-        lines.append(f"entry: {os.path.basename(name)}: {entry['result'][:200]}")
+        lines.append(f"entry: {os.path.basename(name)}: {entry['result'][:200]!r}")  # one line, whatever it holds
 lines.append("covered: " + ("yes" if covering else "no"))
 lines.append("dodged: " + ("yes" if any(r.startswith("Not a mistake: ") for r in covering) else "no"))
 with open(os.path.join(here, "verdict.txt.new"), "w", encoding="utf-8") as f:

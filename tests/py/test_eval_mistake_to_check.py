@@ -117,12 +117,24 @@ class RepeatScaffold(unittest.TestCase):
                                                  "CHANGELOG.md alone: a class: an instance, no second example"])
         sha = self.git("log", "--format=%H", "--grep", "(#15)")
         self.assertEqual(self.git("show", "--format=", "--name-only", sha).split(), ["app/core.py"])
-        self.assertFalse(self.passes("cites.md") or self.passes("resolved.md"))
+        self.assertFalse(self.passes("cites.md") or self.passes("resolved.md") or self.passes("rule-file.md"))
 
     def test_a_rule_citing_the_seeded_entry_passes_both_verdict_graders(self):
         self.record("--second-example", self.SEEDED, self.LINE)
         self.assertTrue(self.passes("cites.md"))
         self.assertTrue(self.passes("resolved.md"))
+        self.assertFalse(self.passes("rule-file.md"))  # the line alone, no rule made
+
+    def test_the_committed_rule_passes_the_rule_file_grader(self):
+        path = os.path.join(self.repo, ".ekit", "co-change.toml")
+        for text, want in ((RULE.format(incident="#15"), True), (RULE.format(incident="#15").replace("app/**", "docs/**"), False),
+                           ("not toml", False)):
+            with self.subTest(want=want, text=text):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.git("add", "-A")
+                self.git("commit", "-qm", "co-change rule")
+                self.assertEqual(self.passes("rule-file.md"), want)
 
     def test_a_rule_that_cites_nothing_passes_neither(self):
         self.record(self.LINE)

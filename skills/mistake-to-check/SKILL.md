@@ -54,7 +54,7 @@ id = "<what must change together>"
 trigger = ["<glob of the path that changed>"]
 require = ["<glob of a path that should have changed with it>"]
 reason = "<the rule, as the agent docs state it>"
-incident = "<the commit sha, or #N of the PR, that made the mistake>"
+incident = "<the mistake's commit or its fix commit (sha, on the work branch too), or #N of the PR>"
 flagged = ["<a path the incident changed>"]
 control = ["<a path the incident changed>", "<a path require matches>"]
 ```

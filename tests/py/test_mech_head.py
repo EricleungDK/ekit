@@ -3,6 +3,8 @@ for any other commit. The stack flags come from the repo's mech-review caller, s
 
 main(argv) in this process (R3's mutmut sees only in-process calls). git runs for real on throwaway repos; the engine
 runs for real on a one-file python project (R2 and R1 take about a second)."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -343,6 +345,35 @@ class OpenMistakeAtThePush(Repo):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["head"], self.head)
         self.assertNotIn("Open mistake", r.stderr)
+
+    def test_a_result_the_pushed_head_does_not_hold_leaves_the_mistake_open(self):
+        """never committed, committed and then edited, or git-ignored: the push would leave it behind"""
+        fix = git(self.wt, "rev-parse", "HEAD~1")
+        line = "No check: verified the wrong commit: a class: an instance"
+        self.assertEqual(self.ekit("rule-line", "--repo", self.wt, "--round", fix, line).returncode, 0)
+        r = self.mech_head("--pre-push")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("refused: Open mistake: ", r.stderr)
+        self.assertIn("a result not committed does not count", r.stderr.split("[ekit] Next: ", 1)[1])
+        self.assertNotIn("Open mistake", self.ekit("report", "--repo", self.wt).stdout)  # the report reads both
+        with open(self.exclude(), "a") as f:
+            f.write(".ekit/\n")
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+        git(self.wt, "add", "-f", ".ekit")
+        self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)
+        [name] = [n for n in os.listdir(os.path.join(self.wt, ekit.LOG)) if "-no-check-" in n]
+        with open(os.path.join(self.wt, ekit.LOG, name), "a", encoding="utf-8") as f:
+            f.write('note = "x"\n')
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+
+    def exclude(self):
+        return git(self.wt, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+
+    def test_before_and_after_the_push_are_two_calls(self):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+            mh.parse(["--repo", ".", "--base", "a", "--head", "b", "--pre-push", "--pushed"])
+        self.assertEqual(e.exception.code, 2)
 
     def test_a_result_citing_the_mistake_lets_the_push_through(self):
         cited = self.head

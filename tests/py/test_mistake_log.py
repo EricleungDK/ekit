@@ -176,6 +176,18 @@ class Refusing(unittest.TestCase):
                 self.assertIn("[ekit] Next: name each round by a commit of this repo", r.stderr)
         self.assertEqual(record(self.repo, "--round", sha, RESULTS[0]).returncode, 0)
 
+    def test_a_sha256_repos_full_sha_is_a_round(self):
+        top = os.path.join(os.path.dirname(self.repo.top), "sha256")
+        os.mkdir(top)
+        self.repo.top = top
+        self.repo.git("init", "-q", "-b", "main", "--object-format=sha256")
+        self.repo.write("app.txt", "v1\n")
+        sha = self.repo.commit("one")
+        self.assertEqual(len(sha), 64)
+        self.assertEqual(record(self.repo, f"Not a mistake: {sha}: the spec moved").returncode, 0)
+        self.assertIn(f'rounds = ["{sha}"]\n', self.repo.read(self.repo.entries()[0]))
+        self.assertEqual(record(self.repo, f"Not a mistake: {sha}0: the spec moved").returncode, 2)
+
     def test_an_option_with_no_value_is_refused(self):
         for opt in ("--repo", "--mistake", "--evidence", "--round"):
             with self.subTest(opt=opt):
@@ -183,6 +195,37 @@ class Refusing(unittest.TestCase):
                 self.assertEqual(r.returncode, 2, r.stderr)
                 self.assertIn("[ekit] Next:", r.stderr)
         self.assertEqual(self.repo.entries(), [])
+
+    def test_an_option_after_the_start_of_an_unquoted_line_is_refused(self):
+        """it may be the line's own word or an option: only a quoted line tells"""
+        for words in (["No", "check:", "use", "--evidence", "flag:", "x"], ["No check: a", "--round", "HEAD", "b"],
+                      ["No", "check:", "x", "--seen"]):
+            with self.subTest(words=words):
+                r = record(self.repo, *words)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("the line quoted as one word", r.stderr.split("[ekit] Next: ", 1)[1])
+        self.assertEqual(self.repo.entries(), [])
+        r = record(self.repo, RESULTS[0], "--evidence", "--seen")  # after a quoted line; a value is never an option
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('evidence = "--seen"\n', self.repo.read(self.repo.entries()[0]))
+
+    def test_text_that_is_not_utf8_is_refused_and_leaves_no_file(self):
+        for words in (["No check: caf\udce9: x"], ["--evidence", "caf\udce9", RESULTS[0]]):
+            with self.subTest(words=words):
+                r = record(self.repo, *words)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("ekit: nothing recorded, ", r.stderr)
+                self.assertIn("[ekit] Next: ", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.repo.entries(), [])
+
+    def test_a_name_taken_since_it_was_chosen_is_never_overwritten(self):
+        name = f"{TODAY}-rule-added-a-x-from-1.toml"
+        self.repo.write(f"{LOG}/{name}", 'result = "another call wrote this"\n')
+        with mock.patch.object(ekit.os.path, "lexists", return_value=False):
+            r = record(self.repo, RESULTS[0])
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(self.repo.read(name), 'result = "another call wrote this"\n')
 
     def test_not_a_git_repo_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -297,6 +340,33 @@ class Reporting(unittest.TestCase):
         self.assertIn("ekit: skipped ", r.stderr)
         self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
         self.assertNotIn("no-result", r.stderr)
+
+    def test_an_entry_with_malformed_rounds_or_a_symlink_is_skipped_and_named(self):
+        """report reads every entry's rounds, so one hand-edited value must not crash it"""
+        self.repo.git("checkout", "-q", "-b", "feat")
+        sha = self.repo.git("rev-parse", "HEAD")
+        self.repo.write("app.txt", "v2\n")
+        self.repo.commit("a fix\n\nround: review")
+        self.entry("2026-01-01-x.toml", f"Mistake: {sha}: pushed early")
+        for n, value in enumerate(("[1]", '[["x"]]', '"abc1234"', "7")):
+            self.repo.write(f"{LOG}/2026-01-02-bad{n}.toml", f'result = "No check: bad {n}: an instance"\nrounds = {value}\n')
+        outside = os.path.join(os.path.dirname(self.repo.top), "outside.toml")
+        with open(outside, "w", encoding="utf-8") as f:
+            f.write('result = "No check: outside: a class: an instance"\n')
+        os.symlink(outside, os.path.join(self.repo.top, LOG, "2026-01-03-link.toml"))
+        r, tail = self.report()
+        self.assertEqual(r.returncode, 1, r.stderr)  # the round is in no entry that reads
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(tail, [f"Mistake: {sha}: pushed early", f"Open mistake: {sha}: pushed early"])
+        for name in ("bad0", "bad1", "bad2", "bad3"):
+            self.assertRegex(r.stderr, rf"2026-01-02-{name}\.toml: not a mistake-log entry \(`rounds` is no list of strings\)")
+        self.assertRegex(r.stderr, r"2026-01-03-link\.toml: not a mistake-log entry \(a symlink\)")
+
+    def test_the_kits_own_reader_passes_over_a_comment_as_tomllib_does(self):
+        self.repo.write(f"{LOG}/2026-01-01-x.toml", '# by hand = yes\nresult = "No check: x: an instance"\n')
+        self.assertEqual(self.report()[1], ["No check: x: an instance"])
+        with mock.patch.object(ekit, "tomllib", None):
+            self.assertEqual(self.report()[1], ["No check: x: an instance"])
 
     def test_without_tomllib_the_kits_own_reader_reads_what_rule_line_wrote(self):
         sha = self.repo.git("rev-parse", "HEAD")

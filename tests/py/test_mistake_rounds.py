@@ -175,6 +175,22 @@ class UncoveredRounds(unittest.TestCase):
         self.assertIn("task-verify --repo", next_line)
         self.assertIn("Not a mistake: <sha>:", next_line)
         self.assertEqual(r.stderr.count("[ekit] Next: "), 1)
+        self.assertIn("fix what the verify lines above name", next_line)
+        self.assertIn(" Account for each fix round named above", next_line)
+
+    def test_after_a_rebase_the_next_step_says_why_the_entry_no_longer_counts(self):
+        sha = self.repo.change("app: one\n\nround: review")
+        self.repo.record(f"Not a mistake: {sha}: the task's own bug")
+        self.repo.commit_log()
+        self.repo.git("checkout", "-q", "main")
+        self.repo.write("other.txt", "x\n")
+        self.repo.git("add", "-A")
+        self.repo.git("commit", "-qm", "main moves on")
+        self.repo.git("checkout", "-q", "feat")
+        self.repo.git("rebase", "-q", "main")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("a rebase gives a round a new sha", r.stderr.split("[ekit] Next: ", 1)[1])
 
 
 class OpenMistakes(unittest.TestCase):
@@ -198,6 +214,15 @@ class OpenMistakes(unittest.TestCase):
         r = self.repo.report()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([ln for ln in tail(r) if ln.startswith("Open mistake: ")], [])
+
+    def test_a_result_for_another_commit_with_the_same_short_sha_leaves_it_open(self):
+        short, other = self.sha[:4], self.sha[:4] + "0" * 36
+        self.repo.write(f"{LOG}/2026-01-01-short.toml", f'result = "Mistake: {short}: x"\nrounds = ["{self.sha}"]\n')
+        self.repo.write(f"{LOG}/2026-01-02-other.toml",
+                        f'result = "No check: y: a class: an instance"\nrounds = ["{other}"]\n')
+        self.assertIn(f"Open mistake: {short}: x", tail(self.repo.report()))
+        self.repo.record("--round", self.sha, "No check: pushing early: a class: an instance")
+        self.assertNotIn(f"Open mistake: {short}: x", tail(self.repo.report()))
 
     def test_a_round_line_citing_its_sha_leaves_it_open(self):
         self.repo.record("--round", self.sha, f"Not a mistake: {self.sha}: a second look")
