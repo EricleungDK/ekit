@@ -192,6 +192,19 @@ class UncoveredRounds(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("a rebase gives a round a new sha", r.stderr.split("[ekit] Next: ", 1)[1])
 
+    def test_the_rebase_step_works_for_a_result_and_for_a_round_line(self):
+        self.repo.change("app: one\n\nround: review")
+        for line in ("No check: pushed early: a class: an instance", "Not a mistake: {}: the task's own bug"):
+            with self.subTest(line=line):
+                old = self.repo.git("rev-parse", "HEAD")
+                self.repo.record("--round", old, line.format(old))
+                self.assertEqual(self.repo.report().returncode, 0)
+                self.repo.git("commit", "-q", "--amend", "--only", "-m", f"app: {len(line)}\n\nround: review")
+                self.assertEqual(self.repo.report().returncode, 1)
+                new = self.repo.git("rev-parse", "HEAD")
+                self.repo.record("--round", new, line.format(new))
+                self.assertEqual(self.repo.report().returncode, 0)
+
 
 class OpenMistakes(unittest.TestCase):
     """A `Mistake:` entry new on the branch that no result entry (one of the six result prefixes) cites in its `rounds`

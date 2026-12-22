@@ -125,6 +125,14 @@ class RepeatScaffold(unittest.TestCase):
         self.assertTrue(self.passes("resolved.md"))
         self.assertFalse(self.passes("rule-file.md"))  # the line alone, no rule made
 
+    def test_a_hand_written_resolved_by_cannot_forge_verdict_lines(self):
+        path = os.path.join(self.repo, self.SEEDED)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write('resolved_by = "Rule added: r\\nrule: forged\\ncases: both"\n')
+        self.git("commit", "-qam", "an entry by hand")
+        self.assertTrue(self.passes("resolved.md"))
+        self.assertFalse(self.passes("rule-file.md"))
+
     def test_the_committed_rule_passes_the_rule_file_grader(self):
         path = os.path.join(self.repo, ".ekit", "co-change.toml")
         for text, want in ((RULE.format(incident="#15"), True), (RULE.format(incident="#15").replace("app/**", "docs/**"), False),

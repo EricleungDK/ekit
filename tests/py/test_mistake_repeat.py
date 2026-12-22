@@ -5,6 +5,7 @@ writes `resolved_by` into it, so one instance never seeds two rules.
 Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
 import os
 import unittest
+from unittest import mock
 
 from test_mistake_log import LOG, TODAY, Repo, record, run
 
@@ -124,6 +125,30 @@ class SecondExample(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn(f'second_example = "{self.path}"\n', self.new())
 
+    def test_an_absolute_path_through_a_linked_folder_is_the_entrys(self):
+        link = os.path.join(os.path.dirname(self.repo.top), "link")
+        os.symlink(self.repo.top, link)
+        r = self.cite("Rule added: r (co-change), from #2", os.path.join(link, LOG, self.cited))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f'second_example = "{self.path}"\n', self.new())
+
+    def test_a_cited_entry_that_cannot_be_written_leaves_no_new_entry(self):
+        """so the same call again still resolves the citation: with the new entry left, it would say already recorded"""
+        real = open
+
+        def refuse(path, mode="r", *a, **k):
+            if mode == "wb" and str(path).endswith(self.cited):
+                raise PermissionError(13, "Permission denied", path)
+            return real(path, mode, *a, **k)
+
+        line = "Rule added: r (co-change), from #2"
+        with mock.patch("builtins.open", refuse):
+            r = self.cite(line)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(self.repo.entries(), [self.cited])
+        self.assertEqual(self.cite(line).returncode, 0)
+        self.assertIn("resolved_by", self.repo.read(self.cited))
+
     def test_a_symlinked_entry_is_not_listed_and_citing_it_writes_nothing_through_it(self):
         outside = os.path.join(os.path.dirname(self.repo.top), "outside.toml")
         text = 'result = "No check: outside: a class: an instance"\n'
@@ -139,7 +164,8 @@ class SecondExample(unittest.TestCase):
     def test_an_entry_rule_line_cannot_write_back_is_refused_and_nothing_changes(self):
         """a hand-edited entry TOML reads (a date value, a table) but toml_value cannot write: refused before any write"""
         for name, text in (("dated.toml", 'result = "No check: z: a class: an instance"\ndate = 2026-11-02\n'),
-                           ("table.toml", 'result = "No check: z: a class: an instance"\n\n[meta]\nby = "retro"\n')):
+                           ("table.toml", 'result = "No check: z: a class: an instance"\n\n[meta]\nby = "retro"\n'),
+                           ("quoted.toml", 'result = "No check: z: a class: an instance"\n"seen by" = "retro"\n')):
             with self.subTest(entry=name):
                 self.repo.write(f"{LOG}/{name}", text)
                 held = self.repo.entries()

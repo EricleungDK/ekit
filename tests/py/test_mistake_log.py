@@ -143,6 +143,32 @@ class Writing(unittest.TestCase):
         self.assertIn("already recorded", r.stderr)
         self.assertEqual(len(self.repo.entries()), 1)
 
+    def test_the_same_line_with_a_new_round_adds_the_round_to_its_entry(self):
+        """a rebased round, or a second fix round of one mistake: the line is recorded once, each round in it"""
+        one = self.repo.git("rev-parse", "HEAD")
+        self.repo.write("app.txt", "v2\n")
+        two = self.repo.commit("two")
+        self.assertEqual(record(self.repo, "--evidence", "CI", "--round", one, RESULTS[0]).returncode, 0)
+        [name] = self.repo.entries()
+        before = self.repo.read(name)
+        r = record(self.repo, "--round", one, "--round", two, RESULTS[0])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.repo.entries(), [name])
+        self.assertEqual(self.repo.read(name), before.replace(f'["{one}"]', f'["{one}", "{two}"]'))
+        self.assertIn(f"{LOG}/{name}; commit it", r.stderr)
+        self.assertIn("already recorded", record(self.repo, "--round", two, RESULTS[0]).stderr)
+
+    def test_a_round_is_not_added_to_an_entry_rule_line_cannot_write_back(self):
+        for extra in ("count = 3\n", '"seen by" = "retro"\n'):
+            with self.subTest(extra=extra):
+                text = f'result = "{RESULTS[5]}"\n{extra}'
+                self.repo.write(f"{LOG}/x.toml", text)
+                r = record(self.repo, "--round", "HEAD", RESULTS[5])
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"{LOG}/x.toml", r.stderr)
+                self.assertIn("[ekit] Next: ", r.stderr)
+                self.assertEqual((self.repo.entries(), self.repo.read("x.toml")), (["x.toml"], text))
+
     def test_a_detached_head_has_no_branch(self):
         self.repo.git("checkout", "-q", "--detach")
         self.assertEqual(record(self.repo, RESULTS[0]).returncode, 0)
@@ -341,26 +367,30 @@ class Reporting(unittest.TestCase):
         self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
         self.assertNotIn("no-result", r.stderr)
 
-    def test_an_entry_with_malformed_rounds_or_a_symlink_is_skipped_and_named(self):
-        """report reads every entry's rounds, so one hand-edited value must not crash it"""
+    def test_malformed_rounds_name_no_round_and_the_entry_still_counts(self):
+        """report reads every entry's rounds, so one hand-edited value must not crash it, nor drop the entry's line"""
         self.repo.git("checkout", "-q", "-b", "feat")
         sha = self.repo.git("rev-parse", "HEAD")
         self.repo.write("app.txt", "v2\n")
         self.repo.commit("a fix\n\nround: review")
         self.entry("2026-01-01-x.toml", f"Mistake: {sha}: pushed early")
-        for n, value in enumerate(("[1]", '[["x"]]', '"abc1234"', "7")):
+        for n, value in enumerate(("[1]", '[["x"]]', f'"{sha}"', "7")):
             self.repo.write(f"{LOG}/2026-01-02-bad{n}.toml", f'result = "No check: bad {n}: an instance"\nrounds = {value}\n')
-        outside = os.path.join(os.path.dirname(self.repo.top), "outside.toml")
-        with open(outside, "w", encoding="utf-8") as f:
-            f.write('result = "No check: outside: a class: an instance"\n')
-        os.symlink(outside, os.path.join(self.repo.top, LOG, "2026-01-03-link.toml"))
         r, tail = self.report()
-        self.assertEqual(r.returncode, 1, r.stderr)  # the round is in no entry that reads
+        self.assertEqual(r.returncode, 1, r.stderr)  # the round is in no entry's rounds
         self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual(tail, [f"Mistake: {sha}: pushed early", f"Open mistake: {sha}: pushed early"])
-        for name in ("bad0", "bad1", "bad2", "bad3"):
-            self.assertRegex(r.stderr, rf"2026-01-02-{name}\.toml: not a mistake-log entry \(`rounds` is no list of strings\)")
-        self.assertRegex(r.stderr, r"2026-01-03-link\.toml: not a mistake-log entry \(a symlink\)")
+        self.assertEqual(tail, [f"Mistake: {sha}: pushed early", *(f"No check: bad {n}: an instance" for n in range(4)),
+                                f"Open mistake: {sha}: pushed early"])
+        for n in range(4):
+            self.assertRegex(r.stderr, rf"2026-01-02-bad{n}\.toml names no round: its `rounds` is no list of strings")
+
+    def test_the_kits_own_reader_skips_text_that_no_output_can_print(self):
+        self.repo.write(f"{LOG}/2026-01-01-x.toml", 'result = "No check: \\ud800: an instance"\n')
+        for own in (False, True):
+            with self.subTest(own=own), mock.patch.object(ekit, "tomllib", None if own else ekit.tomllib):
+                r, tail = self.report()
+                self.assertEqual(tail, [])
+                self.assertIn("2026-01-01-x.toml: not a mistake-log entry", r.stderr)
 
     def test_the_kits_own_reader_passes_over_a_comment_as_tomllib_does(self):
         self.repo.write(f"{LOG}/2026-01-01-x.toml", '# by hand = yes\nresult = "No check: x: an instance"\n')

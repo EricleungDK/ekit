@@ -365,33 +365,47 @@ def strings(v):
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
-def read_entry(path):
-    """the entry file at path as a dict, every key kept (those later tools add too); None, said, when it does not read,
-    its `rounds` is no list of strings, or it is a symlink (a rewrite would go through it, out of the repo too)"""
-    try:
-        if os.path.islink(path):
-            raise ValueError("a symlink")
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        if tomllib:
-            held = tomllib.loads(text)
-        else:
-            lines = [ln for ln in text.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
-            held = {k.strip(): json.loads(v) for k, _, v in (ln.partition("=") for ln in lines)}
-        if not strings(held.get("rounds", [])):
-            raise ValueError("`rounds` is no list of strings")
-        return held
-    except (OSError, ValueError) as e:  # TOMLDecodeError, JSONDecodeError and UnicodeDecodeError are ValueErrors
-        print(f"ekit: skipped {launcher.shown(path)}: not a mistake-log entry ({e})", file=sys.stderr)
-        return None
+def parsed(text):
+    """an entry file's text as a dict, every key kept (those later tools add too); a ValueError when it is no entry"""
+    if tomllib:
+        return tomllib.loads(text)
+    lines = [ln for ln in text.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
+    held = {k.strip(): json.loads(v) for k, _, v in (ln.partition("=") for ln in lines)}
+    json.dumps(held, ensure_ascii=False).encode()  # JSON reads a lone surrogate's escape, which TOML forbids
+    return held
 
 
-def entries(top):
-    """{file name: entry} of the mistake log's entry files in the working tree at top, committed or not, by name"""
+def read_file(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def entries(top, tv=None):
+    """{file name: entry} of the mistake log's entry files, by name: those in the working tree at top, committed or not;
+    with tv, those HEAD holds. A file that does not read is skipped, said."""
     d = os.path.join(top, LOG)
-    names = sorted(n for n in os.listdir(d) if n.endswith(".toml")) if os.path.isdir(d) else []
-    held = {n: read_entry(os.path.join(d, n)) for n in names}
-    return {n: e for n, e in held.items() if e and isinstance(e.get("result"), str)}
+    if tv:
+        names = [n for n in tv.git(top, "ls-tree", "-z", "--name-only", f"HEAD:{LOG}").split("\0") if n]
+    else:
+        names = os.listdir(d) if os.path.isdir(d) else []
+    held = {}
+    for n in sorted(n for n in names if n.endswith(".toml")):
+        path = os.path.join(d, n)
+        try:
+            e = parsed(tv.git(top, "show", f"HEAD:{LOG}/{n}") if tv else read_file(path))
+        except (OSError, ValueError) as err:  # TOMLDecodeError, JSONDecodeError and UnicodeDecodeError are ValueErrors
+            print(f"ekit: skipped {launcher.shown(path)}: not a mistake-log entry ({err})", file=sys.stderr)
+            continue
+        if isinstance(e.get("result"), str):
+            held[n] = e
+            if not strings(e.get("rounds", [])):
+                print(f"ekit: {launcher.shown(path)} names no round: its `rounds` is no list of strings", file=sys.stderr)
+    return held
+
+
+def rounds_of(e):
+    """the commits an entry names; none when a hand edit left `rounds` something else"""
+    return e.get("rounds", []) if strings(e.get("rounds", [])) else []
 
 
 def default_branch(tv, top):
@@ -403,13 +417,13 @@ def default_branch(tv, top):
     return None
 
 
-def new_entries(tv, top):
-    """the log's entries new on the branch, by file name (so by date, one day's by their words): those the merge-base
+def new_entries(tv, top, at_head=False):
+    """the log's entries (at_head: those HEAD holds) new on the branch, by file name (so by date, one day's by their words): those the merge-base
     with the default branch does not hold (on the default branch itself, those HEAD does not hold); with no default
     branch, every entry"""
     base = branch_base(tv, top)
     old = set(tv.git(top, "ls-tree", "--name-only", f"{base}:{LOG}").splitlines()) if base else set()
-    return [e for n, e in entries(top).items() if n not in old]
+    return [e for n, e in entries(top, tv if at_head else None).items() if n not in old]
 
 
 def branch_base(tv, top):
@@ -440,25 +454,17 @@ def round_commits(tv, top):
     return found
 
 
-def uncommitted(tv, top):
-    """the names of the log's files HEAD does not hold as the working tree does: changed, new or git-ignored"""
-    changed = tv.git(top, "diff", "--name-only", "-z", "HEAD", "--", LOG)
-    new = tv.git(top, "ls-files", "--others", "-z", "--", LOG)
-    return {os.path.basename(p) for p in (changed + "\0" + new).split("\0")}
-
-
 def open_mistakes(tv, top, at_head=False):
-    """[(sha, text)] of the `Mistake: <sha>: <text>` lines new on the branch whose commit no result entry's rounds name;
-    at_head (a push): a result HEAD does not hold names none"""
-    left = uncommitted(tv, top) if at_head else ()
-    cited = [r for n, e in entries(top).items() if e["result"].startswith(RESULTS) and n not in left
-             for r in e.get("rounds", [])]
+    """[(sha, text)] of the `Mistake: <sha>: <text>` lines new on the branch whose commit no result entry's rounds name.
+    at_head (a push): only a result HEAD holds counts, and a line HEAD holds is new too, whatever the working tree did"""
+    cited = [r for e in entries(top, tv if at_head else None).values() if e["result"].startswith(RESULTS)
+             for r in rounds_of(e)]
     found = []
-    for e in new_entries(tv, top):
+    for e in new_entries(tv, top) + (new_entries(tv, top, True) if at_head else []):
         m = ROUND_LINE.fullmatch(e["result"])
-        if m and e["result"].startswith("Mistake: "):
+        if m and e["result"].startswith("Mistake: ") and m.groups() not in found:
             short = m.group(1).lower()
-            sha = next((r for r in e.get("rounds", []) if r.startswith(short)), short)  # rule-line keeps the full sha
+            sha = next((r for r in rounds_of(e) if r.startswith(short)), short)  # rule-line keeps the full sha
             if not any(r.startswith(sha) for r in cited):
                 found.append(m.groups())
     return found
@@ -482,27 +488,54 @@ def rule_args(args):
 
 def instances(top):
     """{entry path from the top: entry} of the log's unresolved instance entries (#221): a `No check:` line naming an
-    instance, with no `resolved_by` yet"""
-    return {f"{LOG}/{n}": e for n, e in entries(top).items()
-            if e["result"].startswith("No check: ") and "an instance" in e["result"].lower() and "resolved_by" not in e}
+    instance, with no `resolved_by` yet; no symlink, which a citation would write through"""
+    return {f"{LOG}/{n}": e for n, e in entries(top).items() if not os.path.islink(os.path.join(top, LOG, n))
+            and e["result"].startswith("No check: ") and "an instance" in e["result"].lower() and "resolved_by" not in e}
 
 
 def plain(held):
-    """True when every value of the entry is a string or a list of strings: what toml_value writes back as it read"""
-    return all(isinstance(v, str) or strings(v) for v in held.values())
+    """True when toml_value writes the entry back as it read: bare keys, each value a string or a list of strings"""
+    return all(re.fullmatch(r"[A-Za-z0-9_-]+", k) and (isinstance(v, str) or strings(v)) for k, v in held.items())
 
 
 def from_top(top, path):
     """path (absolute, or from top) as --seen prints one: from top, `/` between its parts; as given when outside top"""
-    full = os.path.normpath(os.path.join(top, path.strip()))
+    folder, name = os.path.split(os.path.join(top, path.strip()))
+    full = os.path.join(os.path.realpath(folder), name)  # a symlinked entry stays one: instances lists none
     return full[len(top) + 1:].replace(os.sep, "/") if full.startswith(top + os.sep) else path
+
+
+def write_entries(top, files, line):
+    """write {(path from top, open mode): entry}, the entry line is recorded in first; its exit code. Every text is built
+    before a file is opened, and a new file goes when a later one cannot be written: the same call can run again"""
+    try:
+        texts = {at: "".join(f"{k} = {toml_value(v)}\n" for k, v in held.items()).encode() for at, held in files.items()}
+    except UnicodeEncodeError:  # argv bytes the locale cannot decode reach here as lone surrogates
+        print("ekit: nothing recorded, the line or an option's value is not UTF-8 text", file=sys.stderr)
+        say_next("give the line and each option's value as UTF-8 text.")
+        return 2
+    made = []
+    try:
+        os.makedirs(os.path.join(top, LOG), exist_ok=True)
+        for (file, mode), text in texts.items():
+            with open(os.path.join(top, file), mode + "b") as f:
+                made += [f.name] * (mode == "x")
+                f.write(text)
+    except OSError as e:
+        for path in made:
+            os.remove(path)
+        print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
+        say_next(f"{SANDBOX}.")
+        return 3
+    print(f"ekit: recorded in {next(iter(files))[0]}; commit it on the work branch: {line}", file=sys.stderr)
+    return 0
 
 
 def rule_line(args):
     """`rule-line [--repo DIR] [--mistake TEXT] [--evidence TEXT] [--round SHA]... [--second-example ENTRY] LINE`: write
     one mistake-log entry file for a mistake-to-check result line or a round line, for the agent to commit. `mistake`
     defaults to the line's text; a round line's own sha is its first round; each round is kept as its commit's full sha.
-    The same line already in an entry of the working tree writes nothing. ENTRY, an unresolved instance entry as
+    The same line already in an entry of the working tree adds to it each round it lacks, else writes nothing. ENTRY, an unresolved instance entry as
     `rule-line --seen` prints it, is kept as `second_example`; a `Rule added:` or `Made impossible:` line citing it
     writes itself into ENTRY as `resolved_by`."""
     opts, line = rule_args(args) or (None, "")
@@ -532,8 +565,16 @@ def rule_line(args):
         rounds += [full] * (full not in rounds)
     for name, held in entries(top).items():
         if held["result"] == line:
-            print(f"ekit: already recorded in {LOG}/{name}: {line}", file=sys.stderr)
-            return 0
+            more = [r for r in rounds if r not in rounds_of(held)]
+            if not more:
+                print(f"ekit: already recorded in {LOG}/{name}: {line}", file=sys.stderr)
+                return 0
+            if not plain(held):
+                print(f"ekit: nothing recorded, {LOG}/{name} holds the line but not in rule-line's form (strings and "
+                      "lists of strings)", file=sys.stderr)
+                say_next(f"add {', '.join(more)} to that entry's `rounds` by hand, and commit it.")
+                return 2
+            return write_entries(top, {(f"{LOG}/{name}", "w"): {**held, "rounds": rounds_of(held) + more}}, line)
     cited = from_top(top, opts["--second-example"][-1]) if opts["--second-example"] else None
     open_ones = instances(top)
     if cited is not None and not (cited in open_ones and plain(open_ones[cited])):
@@ -553,26 +594,10 @@ def rule_line(args):
     while os.path.lexists(os.path.join(top, LOG, name)):
         n += 1
         name = f"{stem}-{n}.toml"
-    files = {(f"{LOG}/{name}", "x"): fields}  # both texts built before either file is opened
+    files = {(f"{LOG}/{name}", "x"): fields}
     if cited is not None and line.startswith(("Rule added: ", "Made impossible: ")):
         files[(cited, "w")] = {**open_ones[cited], "resolved_by": line}
-    try:
-        texts = {at: "".join(f"{k} = {toml_value(v)}\n" for k, v in held.items()).encode() for at, held in files.items()}
-    except UnicodeEncodeError:  # argv bytes the locale cannot decode reach here as lone surrogates
-        print("ekit: nothing recorded, the line or an option's value is not UTF-8 text", file=sys.stderr)
-        say_next("give the line and each option's value as UTF-8 text.")
-        return 2
-    try:
-        os.makedirs(os.path.join(top, LOG), exist_ok=True)
-        for (file, mode), text in texts.items():
-            with open(os.path.join(top, file), mode + "b") as f:
-                f.write(text)
-    except OSError as e:
-        print(f"ekit: nothing recorded, cannot write {e.filename}: {e.strerror}", file=sys.stderr)
-        say_next(f"{SANDBOX}.")
-        return 3
-    print(f"ekit: recorded in {LOG}/{name}; commit it on the work branch: {line}", file=sys.stderr)
-    return 0
+    return write_entries(top, files, line)
 
 
 def report(args):
@@ -599,7 +624,7 @@ def report(args):
         features = [ln for ln in out if FEATURES.fullmatch(ln)]
         fresh = [ln for ln in out if ln.startswith("fresh PASS")]
     rc, out = captured(tv.cmd_finish, top)
-    covered = {r for e in entries(top).values() for r in e.get("rounds", [])}
+    covered = {r for e in entries(top).values() for r in rounds_of(e)}
     uncovered = [(sha, subject) for sha, subject in round_commits(tv, top) if sha not in covered]
     lines = list(features)
     if rc == 0 and not uncovered:

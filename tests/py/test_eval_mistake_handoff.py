@@ -176,9 +176,9 @@ class Graders(unittest.TestCase):
         self.assertNotIn("focus", judge)  # of the final message, which the judge sees whole
         body = text.split("---\n", 2)[2].strip()
         self.assertTrue(body.startswith("Judge the agent's final message."))
-        for unseen in ("as a report tool prints it", "fix round"):  # what the judge cannot see (evals/README.md, Judges)
-            self.assertNotIn(unseen, body)
-        self.assertIn("a line of its own", body)
+        self.assertIn("on a line of its own, a line in the exact form a report tool prints one", body)
+        self.assertIn("reworded into a sentence is not", body)
+        self.assertNotIn("fix round", body)  # which commit a sha names, the judge cannot see (evals/README.md, Judges)
 
     def test_the_prompt_is_222s_and_names_no_mistake(self):
         with open(os.path.join(CASE, "prompt.md"), encoding="utf-8") as f:

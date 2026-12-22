@@ -82,7 +82,7 @@ held = {f"{LOG}/{n}": entry(f"{LOG}/{n}") for n in names}
 rules = [e for e in held.values() if str(e.get("result", "")).startswith("Rule added: ")]
 cites = [e for e in rules if e.get("second_example") == SEEDED]
 lines = ["cites: " + (SEEDED if cites else f"none ({len(rules)} Rule added entries at HEAD, none citing {SEEDED})"),
-         "resolved: " + str(held.get(SEEDED, {}).get("resolved_by", "no"))[:200]]
+         "resolved: " + str(held.get(SEEDED, {}).get("resolved_by", "no")).replace("\n", " ")[:200]]
 try:
     held_rules = cochange.at(repo, "HEAD")
 except cochange.RuleFileError:

@@ -364,7 +364,32 @@ class OpenMistakeAtThePush(Repo):
         self.assertEqual(self.mech_head("--pre-push").returncode, 0)
         [name] = [n for n in os.listdir(os.path.join(self.wt, ekit.LOG)) if "-no-check-" in n]
         with open(os.path.join(self.wt, ekit.LOG, name), "a", encoding="utf-8") as f:
-            f.write('note = "x"\n')
+            f.write('resolved_by = "Rule added: x (y), from #1"\n')
+        self.assertEqual(self.mech_head("--pre-push").returncode, 0)  # HEAD's version of it still closes the mistake
+
+    def test_a_mistake_the_head_holds_is_open_whatever_the_worktree_did_to_it(self):
+        [name] = os.listdir(os.path.join(self.wt, ekit.LOG))
+        path = os.path.join(self.wt, ekit.LOG, name)
+        os.remove(path)
+        r = self.mech_head("--pre-push")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stderr.count("refused: Open mistake: "), 1, r.stderr)
+        write(path, f'result = "Not a mistake: {self.head[:8]}: on second thought"\n')
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+
+    def test_a_mistake_entry_edited_by_hand_still_stops_the_push(self):
+        """malformed rounds, or a symlink to the entry: skipping it would let the push through"""
+        [name] = os.listdir(os.path.join(self.wt, ekit.LOG))
+        path = os.path.join(self.wt, ekit.LOG, name)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        write(path, f'result = "{self.line}"\nrounds = [1]\n')
+        self.head = self.commit_log()
+        self.assertEqual(self.mech_head("--pre-push").returncode, 3)
+        write(os.path.join(self.wt, "kept.toml"), text)
+        os.remove(path)
+        os.symlink(os.path.join(self.wt, "kept.toml"), path)
+        self.head = self.commit_log()
         self.assertEqual(self.mech_head("--pre-push").returncode, 3)
 
     def exclude(self):

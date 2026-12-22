@@ -16,7 +16,7 @@ stacks to run is refused, each one named with the flags of its own call.
 
 The head is checked first, so a stale one is refused before any check runs; the result's own head must be it too.
 A call before a push (--pre-push) or after it (--pushed) is then refused while the worktree holds an open mistake
-(#220): a `Mistake:` entry of the mistake log, new on the branch, that no committed mistake-to-check result cites
+(#220): a `Mistake:` entry of the mistake log, new on the branch, that no mistake-to-check result committed at HEAD cites
 (ekit.py's `open_mistakes`; `ekit report` prints them as `Open mistake:` lines and counts uncommitted results too). The
 review request's call never is.
 

@@ -116,7 +116,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - R3 control detail (#216): a failing R0 R3 control's case and stderr name its MISSED mutants (`file:line: description`), or with none what R3 reported; [CI doc](mech-review-ci.md#r0-adapter-proof).
 
-- Hand-edited mistake log (#218): an entry with malformed `rounds` or a symlink is skipped and named; `mech-head --pre-push`/`--pushed` counts only committed results; an `Open mistake:` closes on its full sha; an option after the start of an unquoted line and non-UTF-8 text are refused, no file left ([CI doc](mech-review-ci.md#developer-machine)).
+- Hand-edited mistake log (#218): an entry with malformed `rounds` names no round and still counts; `mech-head --pre-push`/`--pushed` reads the log at HEAD; a line recorded again adds its new `--round`s to its entry; a symlinked entry is never cited or written; an `Open mistake:` closes on its full sha; an option after the start of an unquoted line and non-UTF-8 text are refused, no file left ([CI doc](mech-review-ci.md#developer-machine)).
 
 ## Contents
 
