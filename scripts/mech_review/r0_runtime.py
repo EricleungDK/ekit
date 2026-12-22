@@ -504,7 +504,9 @@ def census(adapter, listed, found, paths=None, project_dir="."):
     tests in scope that are not marked skipped (an empty listing beside them is a failed census, never 0/0).
     A listing with a file matches a test of that file (it.each placeholders match any value). A listing with no file
     (rust) matches each scanner test once, by its listed name (adapter.listed_name: the module path from its file),
-    exact matches first, then by suffix (`#[path]`, a mod the path does not show)."""
+    exact matches first, then by suffix (`#[path]`, a mod the path does not show). A name matched by suffix is a
+    module some test binary includes (`mod helpers;`): each including binary lists it, so every further listing of
+    that same name is found too; an exact match (a crate root's test) still counts once."""
     scope = {p: names for p, names in found.items() if paths is None or p in paths}
     scanned = sum(1 for names in scope.values() for m in names.values() if "ignore" not in m)
     tied = [(p, n) for p, n in listed if p is not None and (paths is None or p in paths)]
@@ -524,12 +526,16 @@ def census(adapter, listed, found, paths=None, project_dir="."):
             else:
                 left.append(n)
         sep = getattr(adapter, "list_separator", None) or "::"
+        shared = set()  # names matched by suffix: a module several binaries include, listed once by each (#217)
         for n in left:
+            if n in shared:
+                continue
             key = next((k for k, c in pool.items() if c and n.endswith(sep + k)), None)
             if key is None:
                 misses.append(n)
             else:
                 pool[key] -= 1
+                shared.add(n)
     n = len(tied) + len(loose)
     return Census(n - len(misses), n, misses, scanned)
 
@@ -743,7 +749,29 @@ def _r3_case(case, check, ents, weak):
         ok = not missed and status in ("pass", "partial")
         want = "no MISSED mutant"
     got = f"R3 {status}, {len(missed)} MISSED: {note}"
-    return _case(case, "r3", "pass" if ok else "fail", want, got[:400])
+    if ok:
+        return _case(case, "r3", "pass", want, got[:400])
+    out = _r3_output(status, note, ents, missed)
+    # stderr is what the CI job log shows: the mutants behind the verdict are read there, not only in the result file
+    print(f"mech-review: R0 R3 control `{case}` gave R3 {status}, {len(missed)} MISSED (want {want}):\n{out}",
+          file=sys.stderr)
+    return _case(case, "r3", "fail", want, got[:400], output=out)
+
+
+def _r3_output(status, note, ents, missed):
+    """what the tool reported, for an R3 control that reads wrong (#216): each MISSED mutant as
+    `file:line: description`; with none, R3's status and note and each of its entries. Bounded as a runner control's
+    output (_tail)."""
+    if missed:
+        lines = []
+        for e in missed:
+            head, tail = "MISSED mutant `", f"` in `{e['file']}`"
+            f = e["forbidden"]
+            desc = f[len(head):-len(tail)] if f.startswith(head) and f.endswith(tail) else e["problem"]
+            lines.append(f"{e['file']}:{e['line']}: {desc}")
+    else:
+        lines = [f"R3 {status}: {note}"] + [f"{e['check']} {e['file']}:{e['line']}: {e['problem']}" for e in ents]
+    return _tail("\n".join(lines))
 
 
 def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
