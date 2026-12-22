@@ -938,6 +938,16 @@ class InstallStep(Fixture):
         with mock.patch.object(os, "read", counted):
             self.assertTrue(self.note().endswith(self.unreadable("larger than 16384 bytes")))
         self.assertTrue(got and set(got) == {16385}, got[:5])  # each read of it (R1's, R4's): the cap and one byte
+        got.clear()
+
+        def short_first(fd, n):  # an OS may give less than asked: the next read asks for the rest alone
+            if os.fstat(fd).st_size == 64 * 2 ** 20 and os.lseek(fd, 0, os.SEEK_CUR) == 0:
+                n = min(n, 4096)
+            return counted(fd, n)
+
+        with mock.patch.object(os, "read", short_first):
+            self.assertTrue(self.note().endswith(self.unreadable("larger than 16384 bytes")))
+        self.assertTrue(got and set(got) == {4096, 12289}, got[:5])
         with open(path, "wb") as f:
             f.truncate(4 * 2 ** 30)
         child = bounded(f"sys.path.insert(0, {_kit.ROOT!r})\nfrom scripts.mech_review import parser_cmd\n"

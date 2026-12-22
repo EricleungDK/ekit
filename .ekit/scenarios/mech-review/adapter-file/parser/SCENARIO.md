@@ -9,4 +9,4 @@
   4. Head `claude/x` adds `fn sub` to `calc.mini` and `test subs`: `r2` and `red --stack mini --adapter mini.toml`.
   5. Head `claude/skip` turns `test adds` into `xtest adds`: `r2`.
 - expected: install exit 0, `failed` null, the program executable; the honest head r2 exit 0 with no entries, red exit 0 with R1 and R4 `pass`; the skip head r2 exit 1 with one entry naming `adds`. No traceback.
-- children: dash-path, exits-nonzero, install-fails
+- children: damaged-record, dash-path, exits-nonzero, install-fails, other-program
