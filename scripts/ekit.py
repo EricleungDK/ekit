@@ -419,7 +419,7 @@ def entries(top, at_head=False):
         try:
             if isinstance(texts[n], OSError):
                 raise texts[n]
-            e = parsed(texts[n].decode("utf-8").replace("\r\n", "\n"))
+            e = parsed(texts[n].decode())
         except (OSError, ValueError) as err:  # TOMLDecodeError, JSONDecodeError and UnicodeDecodeError are ValueErrors
             print(f"ekit: skipped {shown}: not a mistake-log entry ({err})", file=sys.stderr)
             continue
@@ -432,12 +432,12 @@ def entries(top, at_head=False):
 
 def rounds_of(e):
     """the commits an entry names; none when a hand edit left `rounds` something else"""
-    return e.get("rounds", []) if strings(e.get("rounds", [])) else []
+    return e["rounds"] if strings(e.get("rounds")) else []
 
 
 def default_branch(tv, top):
     """the default branch: origin/HEAD's target, else the first of DEFAULTS that exists; None when none does"""
-    named = tv.git(top, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    named = tv.git(top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     for ref in (named, *DEFAULTS):  # an empty name resolves to no commit
         if tv.git(top, "rev-parse", "--verify", ref + "^{commit}"):
             return ref
@@ -458,7 +458,7 @@ def branch_base(tv, top):
     None with no default branch"""
     base = default_branch(tv, top)
     if base:
-        here = tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")
+        here = tv.git(top, "symbolic-ref", "--short", "HEAD")
         base = "HEAD" if here == base.removeprefix("origin/") else tv.git(top, "merge-base", base, "HEAD")
     return base
 
@@ -472,10 +472,10 @@ def round_commits(tv, top):
     commit of HEAD) whose body, the message less its first line, carries a `round: <source>` or `mech: <id>` line"""
     base = branch_base(tv, top)
     log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B",
-                    f"{base}..HEAD" if base else "HEAD").decode("utf-8", "replace")
+                    f"{base}..HEAD" if base else "HEAD").decode(errors="replace")
     found = []
     for record in log.split("\0"):
-        sha, _, message = record.strip("\n").partition("\n")
+        sha, _, message = record.partition("\n")
         subject, _, body = message.partition("\n")
         if any(ROUND_BODY.fullmatch(ln.strip()) for ln in body.splitlines()):
             found.append((sha, subject))
@@ -616,13 +616,13 @@ def rule_line(args):
         say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
                  "none of the same mistake: record the line without `--second-example`.")
         return 2
-    date, branch = datetime.date.today().isoformat(), tv.git(top, "symbolic-ref", "-q", "--short", "HEAD")
+    date, branch = datetime.date.today().isoformat(), tv.git(top, "symbolic-ref", "--short", "HEAD")
     fields = {"result": line, "mistake": (opts["--mistake"] or [text])[-1],
               "evidence": (opts["--evidence"] or [""])[-1], "rounds": rounds, "date": date, "branch": branch}
     if cited is not None:
         fields["second_example"] = cited
     # the mark tells apart two lines of one day that start alike, on parallel branches too, whose merge would conflict
-    mark = hashlib.sha256(f"{branch}\n{line}".encode("utf-8", "replace")).hexdigest()[:6]
+    mark = hashlib.sha256(f"{branch}\n{line}".encode(errors="replace")).hexdigest()[:6]
     stem, n = "-".join([date, *re.findall(r"[a-z0-9]+", line.lower())[:6], mark]), 1
     name = stem + ".toml"
     while os.path.lexists(os.path.join(top, LOG, name)):

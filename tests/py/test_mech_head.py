@@ -300,7 +300,7 @@ class NoCaller(Repo):
 class OpenMistakeAtThePush(Repo):
     """#220: with `--pre-push` (the to-be-pushed head) or `--pushed`, mech-head refuses while the worktree holds a
     `Mistake:` entry new on the branch that no mistake-to-check result cites; the review request's call never does.
-    Run through the entry command, `ekit.main(["mech-head", ...])`, as an orchestrator runs it."""
+    Run as main(argv), which R3 sees; through the entry command, as an orchestrator runs it, where its step is read."""
 
     def setUp(self):
         super().setUp()
@@ -316,13 +316,17 @@ class OpenMistakeAtThePush(Repo):
         git(self.wt, "commit", "-q", "-m", "mistakes: an entry")
         return git(self.wt, "rev-parse", "HEAD")
 
-    def mech_head(self, *extra):
-        return self.ekit("mech-head", "--repo", self.wt, "--base", self.base, "--head", self.head, *extra)
+    def mech_head(self, *extra, entry=False):
+        argv = ["--repo", self.wt, "--base", self.base, "--head", self.head, *extra]
+        return self.ekit("mech-head", *argv) if entry else _kit.run_cli(argv, main=mh.main)
 
     def test_the_to_be_pushed_head_is_refused_naming_the_mistake_and_what_to_run(self):
         ran = AssertionError("the checks ran for a refused head")
         with mock.patch("scripts.mech_review.cli.main", side_effect=ran):
-            r = self.mech_head("--pre-push")
+            r = self.mech_head("--pre-push", entry=True)
+            own = self.mech_head("--pre-push")
+        self.assertEqual((own.returncode, own.stdout), (3, ""), own.stderr)
+        self.assertIn(f"refused: Open mistake: {self.line.removeprefix('Mistake: ')}\n", own.stderr)
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertIn(f"refused: Open mistake: {self.line.removeprefix('Mistake: ')}", r.stderr)
@@ -351,7 +355,7 @@ class OpenMistakeAtThePush(Repo):
         fix = git(self.wt, "rev-parse", "HEAD~1")
         line = "No check: verified the wrong commit: a class: an instance"
         self.assertEqual(self.ekit("rule-line", "--repo", self.wt, "--round", fix, line).returncode, 0)
-        r = self.mech_head("--pre-push")
+        r = self.mech_head("--pre-push", entry=True)
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertIn("refused: Open mistake: ", r.stderr)
         self.assertIn("a result not committed does not count", r.stderr.split("[ekit] Next: ", 1)[1])
@@ -418,6 +422,12 @@ class OpenMistakeAtThePush(Repo):
         with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
             mh.parse(["--repo", ".", "--base", "a", "--head", "b", "--pre-push", "--pushed"])
         self.assertEqual(e.exception.code, 2)
+        shown = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stdout(shown):
+            mh.parse(["-h"])
+        text = " ".join(shown.getvalue().split())
+        self.assertIn(" after the push: the remote tip must be the head itself", text)
+        self.assertIn(" before a push: refused while a mistake is open", text)
 
     def test_a_result_citing_the_mistake_lets_the_push_through(self):
         cited = self.head

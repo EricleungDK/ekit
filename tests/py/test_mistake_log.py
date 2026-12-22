@@ -2,10 +2,13 @@
 `.ekit/mistakes/`, and `ekit report` prints every entry new on the branch.
 
 Everything runs in this process (`ekit.main(argv)`), as R3 needs (#35)."""
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -141,10 +144,12 @@ class Writing(unittest.TestCase):
         line = "No check: a b c d e f g: x"
         name = named("no-check-a-b-c-d", line)
         stem = name[:-len(".toml")]
-        self.repo.write(f"{LOG}/{name}", 'result = "No check: by hand: x"\n')
-        self.repo.write(f"{LOG}/{stem}-2.toml", 'result = "No check: by hand: y"\n')
-        self.assertEqual(record(self.repo, line).returncode, 0)
-        self.assertEqual(self.repo.entries(), sorted([name, f"{stem}-2.toml", f"{stem}-3.toml"]))
+        taken = []
+        for free in (name, f"{stem}-2.toml", f"{stem}-3.toml"):
+            self.assertEqual(record(self.repo, line).returncode, 0)
+            self.assertEqual(self.repo.entries(), sorted([*taken, free]))
+            taken.append(free)
+            self.repo.write(f"{LOG}/{free}", 'result = "No check: by hand: x"\n')  # taken, by another line
 
     def test_parallel_branches_recording_lines_that_start_alike_merge_without_a_conflict(self):
         """#218 story 3: the same line too, as two units that met one environment gap record it"""
@@ -176,7 +181,7 @@ class Writing(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.repo.entries(), [name])
         self.assertEqual(self.repo.read(name), before.replace(f'["{one}"]', f'["{one}", "{two}"]'))
-        self.assertIn(f"{LOG}/{name}; commit it", r.stderr)
+        self.assertIn(f"ekit: recorded in {LOG}/{name}; commit it on the work branch: {RESULTS[0]}\n", r.stderr)
         self.assertIn("already recorded", record(self.repo, "--round", two, RESULTS[0]).stderr)
 
     def test_a_line_merged_before_gets_an_entry_of_its_own_for_a_new_round(self):
@@ -206,6 +211,13 @@ class Writing(unittest.TestCase):
         with open(outside, encoding="utf-8") as f:
             self.assertEqual(f.read(), f'result = "{RESULTS[5]}"\n')
         self.assertEqual(len(self.repo.entries()), 2)
+        os.rename(os.path.join(self.repo.top, LOG, "link.toml"), os.path.join(self.repo.top, LOG, "0.toml"))
+        self.repo.write("app.txt", "v2\n")
+        two = self.repo.commit("two")
+        self.repo.git("checkout", "-q", "-b", "feat", "HEAD~1")
+        self.repo.git("checkout", "-q", "main", "--", LOG)
+        self.assertEqual(record(self.repo, "--round", two, RESULTS[5]).returncode, 0)
+        self.assertEqual(len(self.repo.entries()), 2)  # past the link, the branch's own entry took the round
 
     def test_an_entry_merged_under_a_name_git_quotes_is_not_new(self):
         self.repo.write(f"{LOG}/\u00e9.toml", 'result = "No check: x: an instance"\n')
@@ -214,14 +226,18 @@ class Writing(unittest.TestCase):
         self.assertNotIn("No check: x", run("report", "--repo", self.repo.top).stdout)
 
     def test_a_round_is_not_added_to_an_entry_rule_line_cannot_write_back(self):
+        one = self.repo.git("rev-parse", "HEAD")
+        self.repo.write("app.txt", "v2\n")
+        two = self.repo.commit("two")
         for extra in ("count = 3\n", '"seen by" = "retro"\n'):
             with self.subTest(extra=extra):
                 text = f'result = "{RESULTS[5]}"\n{extra}'
                 self.repo.write(f"{LOG}/x.toml", text)
-                r = record(self.repo, "--round", "HEAD", RESULTS[5])
+                r = record(self.repo, "--round", "HEAD", "--round", one, RESULTS[5])
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn(f"{LOG}/x.toml", r.stderr)
-                self.assertIn("[ekit] Next: ", r.stderr)
+                self.assertIn(f"ekit: nothing recorded, {LOG}/x.toml holds the line but not in rule-line's form (strings "
+                              "and lists of strings)\n", r.stderr)
+                self.assertIn(f"[ekit] Next: add {two}, {one} to that entry's `rounds` by hand, and commit it.", r.stderr)
                 self.assertEqual((self.repo.entries(), self.repo.read("x.toml")), (["x.toml"], text))
 
     def test_a_detached_head_has_no_branch(self):
@@ -254,7 +270,9 @@ class Refusing(unittest.TestCase):
             with self.subTest(words=words):
                 r = record(self.repo, *words)
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn("[ekit] Next: name each round by a commit of this repo", r.stderr)
+                self.assertRegex(r.stderr, r"^ekit: nothing recorded, no commit `[0-9a-f]+` in " + re.escape(self.repo.top)
+                                 + r"\n\[ekit\] Next: name each round by a commit of this repo \(`git log` lists them\): "
+                                   r"the round line's own sha and each `--round`\.\n$")
         self.assertEqual(record(self.repo, "--round", sha, RESULTS[0]).returncode, 0)
 
     def test_a_sha256_repos_full_sha_is_a_round(self):
@@ -284,7 +302,8 @@ class Refusing(unittest.TestCase):
             with self.subTest(words=words):
                 r = record(self.repo, *words)
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn("the line quoted as one word", r.stderr.split("[ekit] Next: ", 1)[1])
+                self.assertIn("in the form the usage line above shows: the line quoted as one word, each option with its "
+                              "value.\n", r.stderr.split("[ekit] Next: ", 1)[1])
         self.assertEqual(self.repo.entries(), [])
         r = record(self.repo, RESULTS[0], "--evidence", "--seen")  # after a quoted line; a value is never an option
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -295,9 +314,8 @@ class Refusing(unittest.TestCase):
             with self.subTest(words=words):
                 r = record(self.repo, *words)
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn("ekit: nothing recorded, ", r.stderr)
-                self.assertIn("[ekit] Next: ", r.stderr)
-                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(r.stderr, "ekit: nothing recorded, the line or an option's value is not UTF-8 text\n"
+                                           "[ekit] Next: give the line and each option's value as UTF-8 text.\n")
         self.assertEqual(self.repo.entries(), [])
 
     def test_a_name_taken_since_it_was_chosen_is_never_overwritten(self):
@@ -405,6 +423,8 @@ class Reporting(unittest.TestCase):
         self.repo.commit("an entry on main, ahead of origin/main")
         self.entry("2026-01-02-y.toml", "No check: y: an instance")
         self.assertEqual(self.report()[1], ["No check: y: an instance"])
+        self.repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.assertEqual(self.report()[1], ["No check: y: an instance"])  # origin/HEAD names it: the same
 
     def test_what_rule_line_writes_report_prints(self):
         self.assertEqual(record(self.repo, "--evidence", 'a "quoted"\\ path\x7f\x01', RESULTS[0]).returncode, 0)
@@ -418,7 +438,7 @@ class Reporting(unittest.TestCase):
         self.repo.write(f"{LOG}/notes.md", "not an entry\n")
         r, tail = self.report()
         self.assertEqual(tail, ["No check: x: an instance"])
-        self.assertIn("ekit: skipped ", r.stderr)
+        self.assertIn(f"ekit: skipped {self.repo.top}/{LOG}/2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
         self.assertIn("2026-01-02-broken.toml: not a mistake-log entry", r.stderr)
         self.assertNotIn("no-result", r.stderr)
 
@@ -447,8 +467,39 @@ class Reporting(unittest.TestCase):
                 self.assertEqual(tail, [])
                 self.assertIn("2026-01-01-x.toml: not a mistake-log entry", r.stderr)
 
+    def test_a_folder_named_as_an_entry_is_skipped_and_named(self):
+        self.repo.write(f"{LOG}/d.toml/x", "x\n")
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        r, tail = self.report()
+        self.assertEqual(tail, ["No check: x: an instance"])
+        self.assertIn(f"{LOG}/d.toml: not a mistake-log entry (", r.stderr)
+
+    def test_entries_at_head_are_those_committed_and_a_skipped_one_says_so(self):
+        self.entry("2026-01-01-x.toml", "No check: x: an instance")
+        self.repo.write(f"{LOG}/2026-01-02-broken.toml", "result = not toml\n")
+        self.repo.commit("entries")
+        self.entry("2026-01-01-x.toml", "No check: changed: an instance")
+        self.entry("2026-01-03-new.toml", "No check: new: an instance")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            held = ekit.entries(self.repo.top, at_head=True)
+        self.assertEqual({n: e["result"] for n, e in held.items()}, {"2026-01-01-x.toml": "No check: x: an instance"})
+        self.assertTrue(err.getvalue().startswith(f"ekit: skipped HEAD:{LOG}/2026-01-02-broken.toml: "), err.getvalue())
+
+    def test_the_own_reader_and_tomllib_read_line_ends_and_escapes_alike(self):
+        evidence = 'a "quoted"\\ path\x7f\x01\u2028'
+        self.assertEqual(record(self.repo, "--evidence", evidence, RESULTS[0]).returncode, 0)
+        [name] = self.repo.entries()
+        with open(os.path.join(self.repo.top, LOG, name), "rb") as f:
+            text = f.read()
+        with open(os.path.join(self.repo.top, LOG, name), "wb") as f:
+            f.write(text.replace(b"\n", b"\r\n") + b"\r\n")
+        for own in (False, True):
+            with self.subTest(own=own), mock.patch.object(ekit, "tomllib", None if own else ekit.tomllib):
+                self.assertEqual(ekit.entries(self.repo.top)[name]["evidence"], evidence)
+
     def test_the_kits_own_reader_passes_over_a_comment_as_tomllib_does(self):
-        self.repo.write(f"{LOG}/2026-01-01-x.toml", '# by hand = yes\nresult = "No check: x: an instance"\n')
+        self.repo.write(f"{LOG}/2026-01-01-x.toml", '  # by hand = yes\nresult = "No check: x: an instance"\n')
         self.assertEqual(self.report()[1], ["No check: x: an instance"])
         with mock.patch.object(ekit, "tomllib", None):
             self.assertEqual(self.report()[1], ["No check: x: an instance"])

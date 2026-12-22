@@ -94,6 +94,7 @@ class UncoveredRounds(unittest.TestCase):
         self.assertIn(f"{mech[:7]} (app: the changelog line)", r.stderr)
         self.assertIn("[ekit] Next: ", r.stderr)
         next_line = r.stderr.split("[ekit] Next: ", 1)[1]
+        self.assertTrue(next_line.startswith("account for each fix round named above: `"), next_line)
         for words in ("rule-line --repo", "Mistake: <sha>:", "Not a mistake: <sha>:", "--round <sha>", "commit",
                       "run this again"):
             with self.subTest(words=words):
@@ -111,6 +112,24 @@ class UncoveredRounds(unittest.TestCase):
         with mock.patch("subprocess.run", on_cp1252):
             [(_, subject)] = ekit.round_commits(ekit.script("task-verify"), self.repo.top)
         self.assertEqual(subject, "app: a \u201csmart\u201d subject")
+
+    def test_a_message_in_another_encoding_or_in_none_is_read(self):
+        self.repo.git("config", "i18n.logOutputEncoding", "ISO-8859-1")
+        self.repo.change("app: caf\u00e9\n\nround: review")
+        # `git commit` repairs a message's bytes: only a commit object written another way holds them
+        top = self.repo.top
+        tree, who = self.repo.git("rev-parse", "HEAD^{tree}"), "t <t@t> 1700000000 +0000"
+        raw = f"tree {tree}\nparent {self.repo.git('rev-parse', 'HEAD')}\nauthor {who}\ncommitter {who}\n\n".encode()
+        sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=top, check=True, capture_output=True,
+                             input=raw + b"app: caf\xe9 bytes\n\nround: ci\n").stdout.decode().strip()
+        self.repo.git("reset", "-q", "--soft", sha)
+        got = [subject for _, subject in ekit.round_commits(ekit.script("task-verify"), self.repo.top)]
+        self.assertEqual(got, ["app: caf\u00e9", "app: caf\ufffd bytes"])
+
+    def test_with_no_default_branch_every_commit_of_head_counts(self):
+        self.repo.git("branch", "-m", "main", "trunk")
+        sha = self.repo.change("app: one\n\nround: review")
+        self.assertEqual(ekit.round_commits(ekit.script("task-verify"), self.repo.top), [(sha, "app: one")])
 
     def test_a_round_line_only_counts_whole_and_in_the_body(self):
         self.repo.change("round: review")  # the subject is not the body
@@ -248,6 +267,28 @@ class OpenMistakes(unittest.TestCase):
         self.assertIn(f"Open mistake: {short}: x", tail(self.repo.report()))
         self.repo.record("--round", self.sha, "No check: pushing early: a class: an instance")
         self.assertNotIn(f"Open mistake: {short}: x", tail(self.repo.report()))
+
+    def test_a_mistake_written_by_hand_with_no_rounds_is_closed_by_its_line_sha(self):
+        self.repo.write(f"{LOG}/2026-01-01-x.toml", f'result = "Mistake: {self.sha[:7].upper()}: by hand"\n')
+        opened = f"Open mistake: {self.sha[:7].upper()}: by hand"
+        self.repo.record("--round", "HEAD~1", "No check: y: a class: an instance")
+        self.assertIn(opened, tail(self.repo.report()))
+        self.repo.record("--round", self.sha, "No check: z: a class: an instance")
+        self.assertNotIn(opened, tail(self.repo.report()))
+
+    def test_at_a_push_the_heads_results_count_and_both_sides_mistakes(self):
+        tv, line = ekit.script("task-verify"), (self.sha[:9], self.line)
+
+        def both():
+            return ekit.open_mistakes(tv, self.repo.top, ekit.entries(self.repo.top), ekit.entries(self.repo.top, at_head=True))
+
+        self.assertEqual(both(), [line])  # in the working tree alone
+        self.repo.commit_log()
+        self.repo.record("--round", self.sha, "No check: pushing early: a class: an instance")
+        self.assertEqual(ekit.open_mistakes(tv, self.repo.top, ekit.entries(self.repo.top)), [])
+        self.assertEqual(both(), [line])  # the result is not HEAD's
+        self.repo.commit_log()
+        self.assertEqual(both(), [])
 
     def test_a_round_line_citing_its_sha_leaves_it_open(self):
         self.repo.record("--round", self.sha, f"Not a mistake: {self.sha}: a second look")

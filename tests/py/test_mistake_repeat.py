@@ -106,17 +106,21 @@ class SecondExample(unittest.TestCase):
         self.repo.write(f"{LOG}/{TODAY}-done.toml", 'result = "No check: e: a class: an instance"\n'
                                                     'resolved_by = "Rule added: e (co-change), from #2"\n')
         held = self.repo.entries()
-        for path in (f"{LOG}/{TODAY}-no-such.toml", other, f"{LOG}/{TODAY}-done.toml", "app.txt", self.cited):
+        for path in (f"{LOG}/{TODAY}-no-such.toml", other, f"{LOG}/{TODAY}-done.toml", "app.txt", self.cited,
+                     os.path.join(os.path.dirname(self.repo.top), "elsewhere.toml")):
             with self.subTest(path=path):
                 r = self.cite("Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2", path)
                 self.assertEqual(r.returncode, 2)
-                self.assertIn(f"`{path}`", r.stderr)
-                self.assertRegex(r.stderr, r"\[ekit\] Next: .*--seen")
+                self.assertIn(f"ekit: nothing recorded, `{path}` is no unresolved instance entry of {LOG} in rule-line's "
+                              "form (strings and lists of strings)\n", r.stderr)
+                self.assertRegex(r.stderr, r"\[ekit\] Next: cite an entry `.*--seen` lists, as it prints it; none of the "
+                                           r"same mistake: record the line without `--second-example`\.\n")
                 self.assertEqual(self.repo.entries(), held)
                 self.assertEqual(self.repo.read(self.cited), self.before)
 
     def test_any_form_of_the_entrys_path_is_kept_as_seen_prints_it(self):
         line = "No check: a test relied on RecursionError: visible at check time: only on one runner"
+        self.repo.write(f"{LOG}/{self.cited}", self.before + 'Seen_By-2 = "retro"\n')  # a bare key of every kind
         for path in (f"./{self.path}", os.path.join(self.repo.top, LOG, self.cited), f"{LOG}/../mistakes/{self.cited}",
                      f"  {self.path} "):
             with self.subTest(path=path):
@@ -136,18 +140,23 @@ class SecondExample(unittest.TestCase):
 
     def test_a_cited_entry_that_cannot_be_written_leaves_no_new_entry(self):
         """so the same call again still resolves the citation: with the new entry left, it would say already recorded"""
-        real = open
+        real, line = open, "Rule added: r (co-change), from #2"
 
         def refuse(path, mode="r", *a, **k):
-            if mode == "wb" and str(path).endswith(self.cited):
+            if mode != "wb" or not str(path).endswith(self.cited):
+                return real(path, mode, *a, **k)
+            if at == "open":
                 raise PermissionError(13, "Permission denied", path)
-            return real(path, mode, *a, **k)
+            full = mock.MagicMock()
+            full.__enter__.return_value.write.side_effect = OSError(28, "No space left on device", path)
+            full.__exit__.return_value = False
+            return full
 
-        line = "Rule added: r (co-change), from #2"
-        with mock.patch("builtins.open", refuse):
-            r = self.cite(line)
-        self.assertEqual(r.returncode, 3, r.stderr)
-        self.assertEqual(self.repo.entries(), [self.cited])
+        for at in ("open", "write"):
+            with self.subTest(at=at), mock.patch("builtins.open", refuse):
+                r = self.cite(line)
+                self.assertEqual(r.returncode, 3, r.stderr)
+                self.assertEqual(self.repo.entries(), [self.cited])
         self.assertEqual(self.cite(line).returncode, 0)
         self.assertIn("resolved_by", self.repo.read(self.cited))
 
