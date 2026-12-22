@@ -12,14 +12,18 @@ unmeasured() { local why="$1" files="$2" n="$3"; shift 3
 
 # two changed modules (one mutant each)
 pr_head two 0 a b
-unmeasured "no time in the JUnit XML" 2 2 FAKE_JUNIT=notime
+unmeasured "no time in the JUnit XML" 2 2 FAKE_LIST_EARLY=1 FAKE_JUNIT=notime
 has "no time: names the JUnit XML" "$(jq -r .checks.R3.note bl.json)" "wrote no session time in its JUnit XML"
-unmeasured "no JUnit XML (-p no:junitxml)" 2 2 FAKE_JUNIT=none
-unmeasured "red suite" 2 2 FAKE_SUITE_RC=1
-has "red suite: names the exit" "$(jq -r .checks.R3.note bl.json)" "ended with 1"
+unmeasured "no JUnit XML (-p no:junitxml)" 2 2 FAKE_LIST_EARLY=1 FAKE_JUNIT=none
+unmeasured "red suite" 2 2 FAKE_LIST_RED=1
+has "red suite: names the listing" "$(jq -r .checks.R3.note bl.json)" "mutmut's listing ended with 1: failed to collect stats"
+unmeasured "red suite run for its time" 2 2 FAKE_LIST_EARLY=1 FAKE_SUITE_RC=1
+has "red suite run for its time: names the exit" "$(jq -r .checks.R3.note bl.json)" "ended with 1"
 SECONDS=0
-eq "suite past the budget: count" "$(blj FAKE_SUITE_S=600 FAKE_SUITE_HANG=1 -- --shards 4 --mutation-budget 0.05)" "true 2 null"
-has "suite past the budget: note" "$(jq -r .checks.R3.note bl.json)" "did not finish within mutation-budget (0.05 min)): one shard per changed file"
+for hang in FAKE_LIST_HANG=1 "FAKE_LIST_EARLY=1 FAKE_SUITE_HANG=1"; do
+  eq "suite past the budget ($hang): count" "$(blj FAKE_SUITE_S=600 $hang -- --shards 4 --mutation-budget 0.05)" "true 2 null"
+  has "suite past the budget ($hang): note" "$(jq -r .checks.R3.note bl.json)" "did not finish within mutation-budget (0.05 min)): one shard per changed file"
+done
 [[ $SECONDS -lt 60 ]] || fail "suite past the budget: the baseline took ${SECONDS}s"
 unmeasured "mutmut not runnable" 2 2 FAKE_MUTMUT_BROKEN=1
 has "mutmut not runnable: note" "$(jq -r .checks.R3.note bl.json)" "mutmut not runnable"
@@ -33,13 +37,13 @@ has "own config: note" "$(jq -r .checks.R3.note bl.json)" "[tool.mutmut]"
 
 # five changed modules: at most 4 shards; one: 1
 pr_head five 8 a b c d
-unmeasured "five files" 5 4 FAKE_JUNIT=notime
+unmeasured "five files" 5 4 FAKE_LIST_EARLY=1 FAKE_JUNIT=notime
 pr_head one 0 a
-unmeasured "one file" 1 1 FAKE_JUNIT=notime
+unmeasured "one file" 1 1 FAKE_LIST_EARLY=1 FAKE_JUNIT=notime
 
 # merge accepts the shards an unmeasured baseline asked for: 2 changed files, 2 shards, each mutant once
 pr_head two-again 0 a b
-unmeasured "merge base" 2 2 FAKE_JUNIT=notime; cp bl.json blu.json
+unmeasured "merge base" 2 2 FAKE_LIST_EARLY=1 FAKE_JUNIT=notime; cp bl.json blu.json
 shards_merge blu.json
 eq "unmeasured merge exit" "$MRC" 0
 eq "unmeasured merge summary" "$(jq -r .summary <<<"$MOUT")" "pass $H (0 fail, 0 confirm; ran: R3; skipped: R1 R2 R4)"

@@ -1756,9 +1756,6 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
     if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
-    test_s, why = _suite_seconds(runner, crate, budget)
-    if why:
-        return why
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
@@ -1766,6 +1763,11 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
         save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out)
+    test_s = suite_seconds(crate)  # the listing ran the whole suite: its times are not measured again
+    if test_s is None:  # mutmut kept none (it stops early when no test reaches a mutated function)
+        test_s, why = _suite_seconds(runner, crate, budget)
+        if why:
+            return why
     rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
@@ -1958,10 +1960,11 @@ class Mutmut:
     default_cmd = "mutmut"
 
     def baseline(self, rv, cmd, budget_min, shards, runner=None, max_mutants=DEFAULT_MAX_MUTANTS, stats_out=None):
-        """The baseline step (python, #64): the whole suite runs once at head (the session time in pytest's JUnit XML is
-        the measured test time) and step 1 lists the mutants on changed lines; the shard count follows from their cost,
-        as for rust, and no mutant on a changed line runs no shard. A baseline that measures nothing (no mutmut, a suite
-        that is red or writes no time, a listing that does not end) keeps the file rule, and the note says why."""
+        """The baseline step (python, #64): step 1 lists the mutants on changed lines, and its stats run times each test
+        of the suite at head (their sum is the measured test time; a listing that kept no times has the suite run once
+        for its session time in pytest's JUnit XML); the shard count follows from their cost, as for rust, and no mutant
+        on a changed line runs no shard. A baseline that measures nothing (no mutmut, a red suite, no time from either, a
+        listing that does not end) keeps the file rule, and the note says why."""
         repo, mb, head, adapter, test_globs, project_dir = rv
         files = sorted({ch.new for ch in red.prod_changes(rv) if ch.new and _under(ch.new, project_dir)})
         if not files:

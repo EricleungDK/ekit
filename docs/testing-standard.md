@@ -106,6 +106,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Scenarios at once: `scenarios.py run --jobs N` runs N scenarios at a time, lines and `results.json` in the scenarios' order; default 1, one at a time, for a repo whose scenarios share a port or a file. ci-local's `scenarios` step passes the machine's CPU count; [CI doc](mech-review-ci.md#developer-machine).
 - Rust R3 control fixture (#215): `r3-strong` catches every mutant cargo-mutants 27.1.0 makes of `twice` (`n + n` told from `n * n`), `r3-weak` misses one; `tests/py/test_r0_rust_r3_fixture.py` runs each with `cargo test`; [CI doc](mech-review-ci.md#runtime-half).
+- R3's python baseline runs the suite once: its test time is the sum of the durations mutmut's listing records; only a listing that kept none has the suite run for it; [CI doc](mech-review-ci.md#r3-cap-risk-order-and-shards).
 
 - Rust census, shared test modules (#217): a test in a module several test binaries include (`mod helpers;`) counts found in every binary that lists it, matched by suffix; a crate root's test counts once; [CI doc](mech-review-ci.md#runtime-half).
 
