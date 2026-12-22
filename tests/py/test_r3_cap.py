@@ -547,6 +547,8 @@ args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a") as f:
     f.write(json.dumps(args) + "\n")
 spec = json.load(open(os.environ["STUB_SPEC"]))
+with open(os.environ["STUB_LOG"] + ".cwd", "a") as f:
+    f.write(json.dumps([args[:1], os.getcwd()]) + "\n")
 if args[:1] == ["-B"]:  # the whole suite (mutants.SUITE with this stub for python3)
     if os.environ.get("STUB_PYTEST_HANG"):
         import time
@@ -671,6 +673,14 @@ class TestPythonBaselineShardCount(PyCli):
                            STUB_JUNIT="<testsuite name='pytest' tests='3' time='90.0'/>", **kept)
             self.assertEqual((env["count"], env["checks"]["R3"]["timing"]["baseline_test_s"]), (2, 90.0), kept)
             self.assertEqual(len(self.suite_runs()), 1, kept)
+
+    def test_the_suite_run_for_its_time_is_in_the_listings_worktree_not_the_callers_folder(self):
+        self.cli("baseline", "--shards", "4", "--mutation-budget", "10", STUB_LISTING="early")
+        with open(self.log + ".cwd") as f:
+            ran = [json.loads(line) for line in f]
+        suite, listing = ([d for a, d in ran if a == [w]] for w in ("-B", "run"))
+        self.assertEqual((len(suite), suite), (1, listing))
+        self.assertNotIn(suite[0], (os.getcwd(), os.path.realpath(self.repo)))
 
     def count(self, test_s, *extra):
         env = self.cli("baseline", "--shards", "4", "--mutation-budget", "10", *extra,
