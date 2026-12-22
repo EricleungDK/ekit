@@ -1,0 +1,6 @@
+result = "No check: the orchestrator reviewed two fix rounds under scripts/ inline, where the review relay asks for a reviewer subagent: visible at check time: no file, diff or exit code records who reviewed a round"
+mistake = "the orchestrator reviewed two fix rounds under scripts/ inline, where the review relay asks for a reviewer subagent: visible at check time: no file, diff or exit code records who reviewed a round"
+evidence = "the review of eae25bc, dispatched a day late, found a quoted key still corrupts the cited entry"
+rounds = ["77b3db54c496965557367f90283978836d441bb3", "eae25bcf4ee81f82f4d3d6695e9cde24d8946ec1"]
+date = "2026-12-22"
+branch = "claude/cool-mayer-n8cwhc"
