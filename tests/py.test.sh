@@ -7,7 +7,9 @@ res="$(mktemp -d)"
 mods=()
 while IFS= read -r m; do mods+=("$m"); done < <(cd "$ROOT/tests/py" && ls test*.py)
 printf '%s\n' "${mods[@]}" | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -I{} bash -c \
-  'cd "$1" && python3 -m unittest discover -s tests/py -p "$2" >"$3/$2.out" 2>&1; echo $? >"$3/$2.rc"' _ "$ROOT" {} "$res"
+  'cd "$1" && TIMEFORMAT="%R %U %S" &&
+   { time python3 -m unittest discover -s tests/py -p "$2" >"$3/$2.out" 2>&1; } 2>"$3/$2.time"
+   echo $? >"$3/$2.rc"' _ "$ROOT" {} "$res"
 rc=0
 # Exit codes only, no sum of what a module printed: at an arithmetic error bash drops the rest of the loop (#228).
 for m in "${mods[@]}"; do
@@ -18,7 +20,10 @@ done
 # A module's last such line is unittest's own: a test may show the output of a suite it ran.
 total="$(cd "$res" && LC_ALL=C awk '/^Ran [0-9]+ tests? in / { n[FILENAME] = $2 }
   END { for (f in n) t += n[f]; print t + 0 }' ./*.out)"
+slow="$(cd "$res" && LC_ALL=C awk '{ printf "%s %.0f (%.0f)\n", FILENAME, $1, $2 + $3 }' test*.time |
+  sort -k2,2rn | head -10 | paste -sd, - | sed 's/\.time / /g; s/,/, /g')"
 rm -rf "$res"
 eq "$rc" "0" "tests/py: unittest discover"
 (( total > 0 )) && ok "tests/py: Ran $total tests" || fail "tests/py: no tests ran"
+echo "       tests/py: slowest, seconds (CPU): $slow"  # tests/scoreboard.py reads it in CI's log
 done_tests

@@ -1,0 +1,6 @@
+when	ticket	metric	before	after	note
+2026-12-23T18:00:00Z	baseline	suite_s		381	CI, median of the 6 runs with PR #224's speed-up: 452 407 on main, 422 282 355 274 on PRs
+2026-12-23T18:00:00Z	baseline	gate_min		47	4 CPUs, as measured in PR #224
+2026-12-23T18:00:00Z	baseline	wait_min		42	CI, median of the 3 code PR runs with PR #224's speed-up: 28 48 42
+2026-12-23T18:00:00Z	baseline	job_min		97	CI, median of the same 3 runs: 97 105 95
+2026-12-23T18:00:00Z	baseline	over_15		114	functions in scripts/

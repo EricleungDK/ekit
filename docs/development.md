@@ -28,6 +28,15 @@ the unit tests fake those shells and run on every OS.
 
 ekit runs its own checks on its own PRs (`.github/workflows/mech-review-self.yml`, python stack): a change to `scripts/` needs a test in `tests/py` that fails without it. `python3 scripts/ci-local.py --base origin/main` runs those checks here (needs `uv`; POSIX or WSL): see [the CI doc](mech-review-ci.md#developer-machine).
 
+What this process costs, and whether a change to it is safe:
+
+```bash
+python3 tests/scoreboard.py   # the suite, the local gate, CI and complexity: baseline, now, target, and where the cost is (needs gh)
+python3 tests/replay.py       # origin/main's engine against this checkout's on the last 20 merged PRs, about a minute; exit 1 on any difference
+```
+
+`replay.py` is for a change that must not alter what the engine says, such as a clean-up. It runs `mech-review.py all` on the python stack, so it says nothing about a change to R3, another stack, merge, comment, doctor, sweep or a hook: break your change on purpose, and if `replay.py` still exits 0, it does not reach it. `tests/py/test_budgets.py` holds each function in `scripts/` to a complexity of 15, or to its own number there: over it, split the function, or raise its number and say why in the PR. A clean-up lowers the number, which is also its red test for R1. `.ekit/loop/log.tsv` holds the baseline; each improvement adds a row.
+
 Skill evals (kit dev only):
 
 ```bash
