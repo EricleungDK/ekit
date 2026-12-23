@@ -43,22 +43,20 @@ def toolchain():
 TOOLCHAIN = toolchain()
 
 
-def jvm_options(env):
-    """MAVEN_OPTS for the Maven JVMs these tests start: env's own, then the first JIT tier alone (#232). A Maven run here
-    lives about 2 seconds; the second compiler took 2 in 5 of its CPU seconds. Only the JVM that runs Maven itself reads
-    it: the forked JVMs, surefire's tests and PIT's, run as in an adopter's repo."""
-    return " ".join([*filter(None, [env.get("MAVEN_OPTS")]), "-XX:TieredStopAtLevel=1"])
-
-
-MAVEN_ENV = mock.patch.dict(os.environ, {"MAVEN_OPTS": jvm_options(os.environ)})
+MAVEN_ENV = []  # the patches of the environment now in place
 
 
 def setUpModule():
-    MAVEN_ENV.start()
+    """MAVEN_OPTS for the Maven JVMs these tests start: the developer's own, then the first JIT tier alone (#232). A Maven
+    run here lives about 2 seconds; the second compiler took 2 in 5 of `mvn test`'s CPU seconds. Only the JVM that runs
+    Maven itself reads it: the forked JVMs, surefire's tests and PIT's, run as in an adopter's repo."""
+    own = os.environ.get("MAVEN_OPTS", "")
+    MAVEN_ENV.append(mock.patch.dict(os.environ, {"MAVEN_OPTS": f"{own} -XX:TieredStopAtLevel=1".strip()}))
+    MAVEN_ENV[-1].start()
 
 
 def tearDownModule():
-    MAVEN_ENV.stop()
+    MAVEN_ENV.pop().stop()
 
 
 LINUX = r0_runtime.host_os() == "linux"
@@ -184,12 +182,25 @@ class Generated(unittest.TestCase):
 
 
 class JvmOptions(unittest.TestCase):
-    def test_a_developers_own_maven_opts_are_kept_before_the_flag(self):
-        self.assertEqual(jvm_options({"MAVEN_OPTS": "-Xmx1g -Dx=y"}), "-Xmx1g -Dx=y -XX:TieredStopAtLevel=1")
+    """setUpModule and tearDownModule on an environment of the test's own"""
 
-    def test_the_tests_run_maven_with_the_flag_and_none_set_adds_it_alone(self):
-        self.assertEqual(jvm_options({}), "-XX:TieredStopAtLevel=1")
+    def test_the_modules_tests_run_maven_with_the_flag(self):
         self.assertIn("-XX:TieredStopAtLevel=1", os.environ["MAVEN_OPTS"].split())
+
+    def test_a_developers_own_maven_opts_are_kept_and_restored(self):
+        with mock.patch.dict(os.environ, {"MAVEN_OPTS": "-Xmx1g -Dx=y"}):
+            setUpModule()
+            during = os.environ["MAVEN_OPTS"]
+            tearDownModule()
+            self.assertEqual((during, os.environ["MAVEN_OPTS"]), ("-Xmx1g -Dx=y -XX:TieredStopAtLevel=1", "-Xmx1g -Dx=y"))
+
+    def test_with_none_set_none_is_left_after_the_module(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MAVEN_OPTS", None)
+            setUpModule()
+            during = os.environ["MAVEN_OPTS"]
+            tearDownModule()
+            self.assertEqual((during, os.environ.get("MAVEN_OPTS")), ("-XX:TieredStopAtLevel=1", None))
 
 
 class NotOffered(Fixture):
