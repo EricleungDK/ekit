@@ -586,6 +586,14 @@ class FailingEvalCases(unittest.TestCase):
         self.assertIn("ends the rounds after the round whose proof run showed it",
                       flat(section(read("ci-doctor", "setup.md"), "4. Prove it with R0")))
 
+    def test_a_blocked_report_says_why_the_format_misses_the_entrys_own_case(self):
+        """why-uncatchable (ci-doctor-repair-budget): a report quoted the CI doc's gap (how Go declares a test) and
+        listed `skip` as failed, and never said a Go test skips from its body, a shape the quote does not name"""
+        s = flat(section(read("ci-doctor", "repair.md"), "4. Prove it"))
+        self.assertIn("the gap quoted, then in words the shape it leaves unread: how the repo declares a test and, for "
+                      "each case the entry names as failed, where the repo writes it (a `skip`: a call in the test's "
+                      "body, say), the cheats missed", s)
+
     def test_the_setup_pr_body_says_each_claim_of_its_check_on_a_line_of_its_own(self):
         """#142's split judges on ci-doctor-setup-planned: runs dropped the n/a line, merged "on green" rather than on
         the proof report, left out the later PRs' dormant check, and listed caught cheats no run had caught"""
