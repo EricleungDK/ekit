@@ -31,11 +31,12 @@ ekit runs its own checks on its own PRs (`.github/workflows/mech-review-self.yml
 What this process costs, and whether a change to it is safe:
 
 ```bash
-python3 tests/scoreboard.py   # the suite, the local gate, CI and complexity: baseline, now, target, and where the cost is (needs gh)
+python3 tests/scoreboard.py   # the suite, the local gate, a user's wait, CI and complexity: baseline, now, target, and where the cost is (needs gh)
 python3 tests/replay.py       # origin/main's engine against this checkout's on the last 20 merged PRs, about a minute; exit 1 on any difference
+python3 tests/samples.py      # the same two engines on a small repo in Python, Rust and TypeScript: a user's wait, and exit 1 when a finding differs (3 minutes; Linux with cargo and npm, and nothing else running)
 ```
 
-`replay.py` is for a change that must not alter what the engine says, such as a clean-up. It runs `mech-review.py all` on the python stack, so it says nothing about a change to R3, another stack, merge, comment, doctor, sweep or a hook: break your change on purpose, and if `replay.py` still exits 0, it does not reach it. `tests/py/test_budgets.py` holds each function in `scripts/` to a complexity of 15, or to its own number there: over it, split the function, or raise its number and say why in the PR. A clean-up lowers the number, which is also its red test for R1. `.ekit/loop/log.tsv` holds the baseline; each improvement adds a row.
+`replay.py` is for a change that must not alter what the engine says, such as a clean-up. It runs `mech-review.py all` on the python stack, so it says nothing about a change to R3, another stack, merge, comment, doctor, sweep or a hook: break your change on purpose, and if `replay.py` still exits 0, it does not reach it. `samples.py` does run R3 and all three languages, on one pull request each; `--stack python` runs one of them. Its seconds are what a new pull request waits for in a user's repo, with nothing cached. Not in them: the start of each CI job, its checkouts and its installs, and the comment. `tests/py/test_budgets.py` holds each function in `scripts/` to a complexity of 15, or to its own number there: over it, split the function, or raise its number and say why in the PR. A clean-up lowers the number, which is also its red test for R1. `.ekit/loop/log.tsv` holds the baseline; each improvement adds a row.
 
 Skill evals (kit dev only):
 

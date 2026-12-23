@@ -1,0 +1,26 @@
+/// the sum of quantity times unit price, in cents
+pub fn total(lines: &[(u64, u64)]) -> u64 {
+    lines.iter().map(|(quantity, cents)| quantity * cents).sum()
+}
+
+/// 10% off from 50.00 for members, 5% off from 100.00 for everyone else
+pub fn discount(cents: u64, member: bool) -> u64 {
+    if member && cents >= 5000 {
+        return cents - cents / 10;
+    }
+    if cents >= 10000 {
+        return cents - cents / 20;
+    }
+    cents
+}
+
+/// 3.00 for the first kilo and 1.00 for each further one started; express doubles it
+pub fn shipping(grams: u64, express: bool) -> u64 {
+    let kilos = grams.div_ceil(1000).max(1);
+    let cents = 300 + 100 * (kilos - 1);
+    if express {
+        cents * 2
+    } else {
+        cents
+    }
+}

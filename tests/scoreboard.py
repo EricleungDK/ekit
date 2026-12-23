@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""scoreboard: what ekit's own process costs now, against the baseline rows of .ekit/loop/log.tsv, and where the cost
-is. ekit's development only.
+"""scoreboard: what ekit's own process and its checks in a user's repo cost now, against the baseline rows of
+.ekit/loop/log.tsv, and where the cost is. ekit's development only.
 
 usage: python3 tests/scoreboard.py
 
   suite_s   seconds of `bash tests/run.sh` in the tests workflow's suite job, on main
   gate_min  minutes of a whole `scripts/ci-local.py`: from the log's own rows (nothing here runs it)
+  user_s    seconds a user's pull request waits for ekit's checks on tests/samples.py's repos: from the log's rows too
   wait_min  minutes from a code PR's push to the end of its last job. A code PR changed scripts/, so R3 ran
   job_min   minutes of all that PR's jobs together
   over_15   functions in this checkout's scripts/ with a complexity over 15
 `now` is the median of the newest CI values since the baseline (5 at most), listed newest first beside it, or the log's
-newest gate_min; `-` when there is none yet. The target is a fifth of the baseline. CI is read with `gh api`.
+newest row of that measure; `-` when there is none yet. The target is a fifth of the baseline. CI is read with `gh api`.
 exit: 0; 1 when a value could not be read, with the reason under the table.
 """
 import ast
@@ -164,7 +165,7 @@ def main(root=ROOT):
     suite, prs = read(suites, since), read(code_prs, since)
     print("\n".join(table(rows, {
         "suite_s": suite and [s for s, _ in suite],
-        "gate_min": [float(r["after"]) for r in rows if r["metric"] == "gate_min"][1:][-1:],
+        **{m: [float(r["after"]) for r in rows if r["metric"] == m][1:][-1:] for m in ("gate_min", "user_s")},
         "wait_min": prs and [p[0] for p in prs],
         "job_min": prs and [p[1] for p in prs],
         "over_15": [sum(n > LIMIT for n in found.values())]})))

@@ -1,0 +1,4 @@
+/// the sum of quantity times unit price, in cents
+pub fn total(lines: &[(u64, u64)]) -> u64 {
+    lines.iter().map(|(quantity, cents)| quantity * cents).sum()
+}

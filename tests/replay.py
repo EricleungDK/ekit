@@ -13,6 +13,7 @@ exit: 0 every PR gave the same output; 1 one did not (its first difference is pr
 """
 import argparse
 import concurrent.futures
+import contextlib
 import difflib
 import json
 import os
@@ -39,6 +40,24 @@ def git(repo, *args):
     return r.stdout
 
 
+@contextlib.contextmanager
+def tree_at(root, ref):
+    """a dir with ref's files, as long as the block runs"""
+    with tempfile.TemporaryDirectory(prefix="ekit-old-") as tmp:
+        tree = os.path.join(tmp, "tree")
+        git(root, "worktree", "add", "--detach", tree, ref)
+        try:
+            yield tree
+        finally:
+            git(root, "worktree", "remove", "--force", tree)
+
+
+def first_differences(was, now):
+    """the first six lines that differ, each indented"""
+    diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=0) if line[:2] != "@@"]
+    return "".join(f"    {line[:300]}\n" for line in diff[2:8])
+
+
 def review(engine, repo, merge, runner):
     """(whether the engine in the tree `engine` reviews the PR that merge brought in, what it prints as lines)"""
     r = subprocess.run([sys.executable, "-I", os.path.join(engine, "scripts", "mech-review.py"), "all", "--repo", repo,
@@ -59,28 +78,23 @@ def main(argv=None, root=ROOT):
     a = ap.parse_args(argv)
     merges = git(root, "log", "--first-parent", "--merges", f"-{a.merges}", "--format=%H %s", a.base).splitlines()
     different = missing = 0
-    with tempfile.TemporaryDirectory(prefix="ekit-replay-") as tmp:
-        old, runner = os.path.join(tmp, "old"), os.path.join(tmp, "runner")
+    with tree_at(root, a.base) as old, tempfile.TemporaryDirectory(prefix="ekit-replay-") as tmp:
+        runner = os.path.join(tmp, "runner")
         with open(runner, "w") as f:
             f.write(RUNNER)
         os.chmod(runner, 0o755)
-        git(root, "worktree", "add", "--detach", old, a.base)
-        try:
-            with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-                both = [[pool.submit(review, tree, root, m.split()[0], runner) for tree in (old, root)] for m in merges]
-                for merge, results in zip(merges, both):
-                    (reviewed, was), (_, now) = (r.result() for r in results)
-                    name = f"{merge[:7]} {merge.split(' ', 1)[1]}"
-                    if not reviewed:
-                        missing += 1
-                        print(f"NOT COMPARED  {name}: {a.base}'s engine: {was[-1]}", flush=True)
-                        continue
-                    different += was != now
-                    print(f"{'same' if was == now else 'DIFFERENT'}  {name}", flush=True)
-                    diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=0) if line[:2] != "@@"]
-                    print("".join(f"    {line[:300]}\n" for line in diff[2:8]), end="")
-        finally:
-            git(root, "worktree", "remove", "--force", old)
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+            both = [[pool.submit(review, tree, root, m.split()[0], runner) for tree in (old, root)] for m in merges]
+            for merge, results in zip(merges, both):
+                (reviewed, was), (_, now) = (r.result() for r in results)
+                name = f"{merge[:7]} {merge.split(' ', 1)[1]}"
+                if not reviewed:
+                    missing += 1
+                    print(f"NOT COMPARED  {name}: {a.base}'s engine: {was[-1]}", flush=True)
+                    continue
+                different += was != now
+                print(f"{'same' if was == now else 'DIFFERENT'}  {name}", flush=True)
+                print(first_differences(was, now), end="")
     print(f"{len(merges) - missing} merged PRs compared, {different} different, {missing} not compared\n{NOT_RUN}")
     return 1 if different else 2 if missing or not merges else 0
 

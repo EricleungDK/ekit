@@ -1,0 +1,23 @@
+from shop.prices import discount, shipping, total
+
+
+def test_total_adds_every_line():
+    assert total([(2, 150), (1, 99)]) == 399
+
+
+def test_members_get_ten_percent_off():
+    assert discount(5000, True) == 4500
+    assert discount(4999, True) == 4999
+
+
+def test_everyone_gets_five_percent_off_a_big_order():
+    assert discount(20000, False) == 19000
+
+
+def test_a_started_kilo_counts():
+    assert shipping(1001, False) == 400
+    assert shipping(1000, False) == 300
+
+
+def test_express_doubles_it():
+    assert shipping(500, True) == 600

@@ -1,0 +1,5 @@
+/** the stock left once quantity of name is taken */
+export function reserve(stock: Record<string, number>, name: string, quantity: number): Record<string, number> {
+  if (quantity > (stock[name] ?? 0)) throw new Error(`not enough ${name}`);
+  return { ...stock, [name]: stock[name] - quantity };
+}

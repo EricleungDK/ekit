@@ -1,0 +1,4 @@
+/// what is left of `stock` once `quantity` is taken, or None when there is not enough
+pub fn reserve(stock: u64, quantity: u64) -> Option<u64> {
+    stock.checked_sub(quantity)
+}
