@@ -26,13 +26,23 @@ eq "$rc" "0" "every module passes → exit 0"
 has "$out" "ALL PASS" "every module passes → ALL PASS"
 has "$out" "tests/py: Ran 3 tests" "the count is the tests that ran, not what a test printed"
 
-mod c_fails <<'EOF'
+# it holds one of the machine's slots while it waits, so it is slow without using the CPU
+mod c_waits <<'EOF'
+    def test_one(self):
+        import time
+        time.sleep(2)
+EOF
+suite
+eq "$(grep -cE 'tests/py: slowest, seconds \(CPU\): test_c_waits\.py [2-9] \([0-9]\), test_' <<<"$out")" "1" \
+  "the modules are listed by the time they took"
+
+mod d_fails <<'EOF'
     def test_one(self):
         self.fail("seeded")
 EOF
 suite
 eq "$rc" "1" "a module after it fails → exit 1"
 has "$out" "FAILURES" "a module after it fails → FAILURES"
-has "$out" "test_c_fails.py (exit 1):" "the failing module is named"
+has "$out" "test_d_fails.py (exit 1):" "the failing module is named"
 has "$out" "AssertionError: seeded" "the failing module's output is printed"
 done_tests
