@@ -13,3 +13,5 @@ when	ticket	metric	before	after	note
 2026-12-24T13:18:07Z	241	gate_min	47	30	4 CPUs, a whole run with 150 mutants in R3; the gain is from the tickets before, not this one
 2026-12-24T14:36:40Z	244	user_s	61.4	56.5	tests/samples.py, 4 CPUs, main and branch in one pass: python 26.3 to 22.5, the rest inside the spread; this machine was slower than the baseline's, main read 61.4 on it and 56.1 twenty minutes earlier
 2026-12-24T15:19:00Z	244	gate_min	30	40	4 CPUs, a whole run with 153 mutants in R3; a slower machine than the row above ran on (its own main read 61 on user_s, not 57), and a review beside it for 7 minutes; nothing here is meant to move it
+2026-12-24T23:37:33Z	248	suite_s	269	284	CI: median of main's last 5 (269 252 240 293 378) against PR #249's first three runs (287 248 284), inside main's spread; its own measure, CPU seconds of the two ci-doctor eval modules, medians of 3 runs each: 110 to 89; git processes for one R0 proof: 113 to 49
+2026-12-24T23:37:33Z	248	user_s	52.9	53.8	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
