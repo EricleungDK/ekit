@@ -19,13 +19,14 @@ def pack(crate, paths):
     mutmut."""
     packed = {}
     for path in paths:
+        files = _files(crate, path)
         try:
-            written = [os.stat(f).st_mtime_ns for f in _files(crate, path)]
+            written = [os.stat(file).st_mtime_ns for file in files]
         except OSError:
             continue
         if written == sorted(written):
             packed[path] = []
-            for file in _files(crate, path):
+            for file in files:
                 with open(file, "rb") as f:
                     packed[path].append(base64.b64encode(zlib.compress(f.read())).decode())
     return packed
@@ -45,12 +46,12 @@ def unpack(crate, paths, packed):
     """the files of paths that packed holds, put where mutmut looks in crate: written now, and so newer than the sources
     checked out there. The mutated file has its source's mode, as mutmut's copy does: a suite may run it as a program."""
     for path in paths:
-        files = _unpacked(packed.get(path)) if isinstance(packed, dict) else None
-        if files is None:
+        contents = _unpacked(packed.get(path)) if isinstance(packed, dict) else None
+        if contents is None:
             continue
-        copy = os.path.join(crate, "mutants", path)
-        os.makedirs(os.path.dirname(copy), exist_ok=True)
-        for file, data in zip(_files(crate, path), files):
+        files = _files(crate, path)
+        os.makedirs(os.path.dirname(files[0]), exist_ok=True)
+        for file, data in zip(files, contents):
             with open(file, "wb") as f:
                 f.write(data)
-        shutil.copymode(os.path.join(crate, path), copy)
+        shutil.copymode(os.path.join(crate, path), files[0])

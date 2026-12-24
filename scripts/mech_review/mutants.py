@@ -2045,8 +2045,7 @@ class Mutmut:
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
             if stats_in is not None:
-                key = stats_key(rv, crate, version, runner, cmd)
-                run["note"] = stats_note(load_stats(stats_in, crate, key, paths))
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
