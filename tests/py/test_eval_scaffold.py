@@ -181,7 +181,7 @@ class TestScaffoldHelpers(unittest.TestCase):
         with open(os.path.join(case, "setup.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write('echo built >> "$(dirname "$0")/built.log"\ngit init -q -b main .\n'
                     "git config user.email t@t; git config user.name t\n"
-                    "echo one > a.txt; ln -s a.txt link; git add -A; git commit -qm one\n"
+                    "echo one > a.txt; git add -A; git commit -qm one\n"
                     "mkdir .git/ekit-eval; echo start > .git/ekit-eval/verdict.txt\n")
         scaffold(case, repo)
         return repo
@@ -200,9 +200,14 @@ class TestScaffoldHelpers(unittest.TestCase):
             self.assertEqual(f.read(), "built\n")
         self.assertEqual(self.git(second, "log", "--all", "--reflog", "--format=%s"), "one\n")
         self.assertEqual(self.git(second, "status", "--porcelain"), "")
-        self.assertTrue(os.path.islink(os.path.join(second, "link")))
         with open(os.path.join(second, ".git", "ekit-eval", "verdict.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "start\n")
+
+    def test_a_symlink_of_the_scaffold_stays_one(self):
+        self.repo("first")
+        case = os.path.join(self.tmp, "case")
+        _kit.symlink(self, "a.txt", os.path.join(_built(case).name, "repo", "link"))
+        self.assertEqual(os.readlink(os.path.join(self.repo("second"), "link")), "a.txt")
 
     def test_a_move_past_the_shim_is_not_graded_and_leaves_no_verdict_to_read(self):
         repo = self.repo()

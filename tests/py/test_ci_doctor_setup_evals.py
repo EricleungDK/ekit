@@ -238,7 +238,7 @@ class SetupJava(Scaffold):
                 git_unread(self.repo, "checkout", "-q", "-B", f"scratch-{on}", "main")
                 self.write({"notes.txt": on})
                 git_unread(self.repo, "add", "-A")
-                git_unread(self.repo, "commit", "-qm", "notes")
+                self.git("commit", "-qm", "notes")  # graded, so the switch after it is the only move not graded yet
                 self.git("checkout", "-q", on)
                 self.assertEqual(self.passing(), self.ALL)
                 self.assertIn("branch: ekit-setup\n", self.verdict())
