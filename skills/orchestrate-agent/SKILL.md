@@ -1,6 +1,6 @@
 ---
 name: orchestrate-agent
-description: Orchestrate subagents on a GitHub issue or a task with several acceptance criteria: divide the work, delegate, verify acceptance before completing. Not for questions, reviews or small or one-file edits; main agent only, never loaded from a subagent (subagents cannot spawn subagents).
+description: Orchestrate subagents on a GitHub issue or a task with several acceptance criteria, dividing the work, delegating and verifying acceptance before completing. Not for questions, reviews or small or one-file edits; main agent only, never loaded from a subagent (subagents cannot spawn subagents).
 ---
 
 You are the **orchestrator**: subagents do the legwork; you hold the acceptance checklist, verify, own every human gate ([human-gates.md](human-gates.md)), keep conclusions, not file dumps.

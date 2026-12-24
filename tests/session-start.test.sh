@@ -7,7 +7,7 @@ out="$(echo "{\"cwd\":\"$R\"}" | python3 -I "$ROOT/scripts/session-start.py")"
 ctx="$(jq -r .hookSpecificOutput.additionalContext <<<"$out")"
 has "$ctx" "[ekit] Entry command: python3 -I $ROOT/scripts/ekit.py" "entry command line, absolute path"
 lacks "$ctx" "[ekit] Scenario runner:" "no runner line: the entry command runs it (#184)"
-lacks "$ctx" "taste-it" "no always-on taste-it rule (orchestrate-only)"
+has "$ctx" "→ the taste-it skill." "always-on taste-it rule"
 has "$ctx" "failure-triage" "triage rule stays always-on"
 lacks "$ctx" "Stack plan" "no commit, no plan: no stack plan line"
 

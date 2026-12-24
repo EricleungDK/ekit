@@ -308,13 +308,17 @@ def skill_arms(data):
     return isinstance(skill, str) and skill.strip() in SKILLS
 
 
+def arm(data, session):
+    """--arm: a prompt that invokes orchestrate-agent, or the main agent's Skill call that loaded it, arms the session"""
+    if ARM.search(data.get("prompt") or "") or skill_arms(data):
+        write(path(session, "armed"), "1")
+
+
 def main():
     data = json.load(sys.stdin)
     session, cwd = data.get("session_id", "none"), data.get("cwd") or os.getcwd()
     if "--arm" in sys.argv:
-        if ARM.search(data.get("prompt") or "") or skill_arms(data):
-            write(path(session, "armed"), "1")
-        return
+        return arm(data, session)
     baseline = "--baseline" in sys.argv
     if not baseline and read(path(session, "armed")) is None:
         return
