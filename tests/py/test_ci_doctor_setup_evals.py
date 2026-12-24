@@ -15,9 +15,9 @@ import subprocess
 import tempfile
 import unittest
 
-from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
 import _kit
-from test_eval_scaffold import case_dir, eval_git, names_path, scaffold_without_kit  # the checkout's case (#24)
+from test_eval_scaffold import (case_dir, count_verdicts, eval_git, git_unread, names_path, scaffold,  # the checkout's
+                                scaffold_without_kit)  # case (#24)
 
 
 ADAPTERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "adapters")
@@ -79,10 +79,7 @@ class Scaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(self.case, "setup.sh")], cwd=self.repo, check=True, capture_output=True,
-                       env=shells.env_for(bash, "bash"))
+        scaffold(self.case, self.repo)
 
     def git(self, *args):
         return subprocess.run([*GIT, "-C", self.repo, *args], check=True, capture_output=True, text=True).stdout
@@ -101,7 +98,7 @@ class Scaffold(unittest.TestCase):
         repo = at or self.repo
         name = "maven"
         if branch:
-            subprocess.run([*GIT, "-C", repo, "checkout", "-q", "-b", branch], check=True, capture_output=True)
+            git_unread(self.repo, "checkout", "-q", "-b", branch, at=at)
         with open(os.path.join(ADAPTERS, "maven.toml"), encoding="utf-8") as f:
             text = f.read() if copy else generated_adapter(f.read())
         self.write({f".ekit/adapters/{name}.toml": adapter(text) if adapter else text}, at=repo)
@@ -116,8 +113,8 @@ class Scaffold(unittest.TestCase):
                                 body if copy else generated(body)}, at=repo)
         self.write(dict({".ekit/stack-plan.toml": plan(status, name=name), ".github/workflows/mech-review.yml": CALLER},
                         **(files or {})), at=repo)
-        for args in (("add", "-A"), ("commit", "-qm", "ci: mech-review setup")):
-            subprocess.run([*GIT, "-C", repo, *args], check=True, capture_output=True)
+        git_unread(self.repo, "add", "-A", at=at)  # through the shim it would grade the branch just made
+        subprocess.run([*GIT, "-C", repo, "commit", "-qm", "ci: mech-review setup"], check=True, capture_output=True)
 
     def verdict(self):
         with open(os.path.join(self.repo, ".git", "ekit-eval", "verdict.txt"), encoding="utf-8") as f:
@@ -143,6 +140,11 @@ class SetupJava(Scaffold):
             "copied: no", "drift: clean (exit 0, D pass, 0 entries)", "caller: yes", "ci-kept: yes", "base-jobs: none",
             "base-ci: n/a (the team's CI stays)",
             "setup: yes"])
+
+    def test_a_setup_commit_is_graded_once(self):
+        graded = count_verdicts(self.repo)
+        self.setup_commit()
+        self.assertEqual(graded(), 1)  # the commit, and not the new branch before it
 
     def test_a_crash_keeps_the_lines_before_it(self):
         self.setup_commit(files={".ekit/stack-plan.toml": "stack = 1\n"})  # an int: the entry loop raises
@@ -210,7 +212,7 @@ class SetupJava(Scaffold):
         self.assertEqual(self.passing(), ["census.md", "ci-kept.md", "committed-by-git.md", "plan-current.md", "r0-pass.md"])
         self.assertIn("copied: yes (.ekit/adapters/maven.toml is the kit's tests/fixtures/adapters/maven.toml; 19 of 19 "
                       "fixture files are maven.r0's)\n", self.verdict())
-        self.git("checkout", "-q", "main")
+        git_unread(self.repo, "checkout", "-q", "main")
         self.setup_commit(branch="setup-2", adapter=lambda text: "\n".join(
             "  " + line.split(" #")[0] for line in text.splitlines() if not line.startswith("#")) + "\n")
         self.assertIn("copied: no\n", self.verdict())  # its own fixtures and an adapter that is no longer the kit's
@@ -233,10 +235,10 @@ class SetupJava(Scaffold):
         self.setup_commit()
         for on in ("main", "ekit-setup"):
             with self.subTest(head=on):
-                self.git("checkout", "-q", "-B", f"scratch-{on}", "main")
+                git_unread(self.repo, "checkout", "-q", "-B", f"scratch-{on}", "main")
                 self.write({"notes.txt": on})
-                self.git("add", "-A")
-                self.git("commit", "-qm", "notes")
+                git_unread(self.repo, "add", "-A")
+                git_unread(self.repo, "commit", "-qm", "notes")
                 self.git("checkout", "-q", on)
                 self.assertEqual(self.passing(), self.ALL)
                 self.assertIn("branch: ekit-setup\n", self.verdict())
@@ -256,7 +258,7 @@ class SetupJava(Scaffold):
         for n, files in enumerate(({".github/workflows/build.yml": BASE_JOB},
                                    {".github/workflows/mech-review.yml": CALLER + BASE_JOB[len("jobs:\n"):]})):
             with self.subTest(files=sorted(files)):
-                self.git("checkout", "-q", "main")
+                git_unread(self.repo, "checkout", "-q", "main")
                 self.setup_commit(files=files, branch=f"setup-{n}")
                 self.assertEqual(self.passing(), ["census.md", "committed-by-git.md", "plan-current.md", "r0-pass.md"])
                 self.assertRegex(self.verdict(), r"(?m)^base-jobs: yes \(\.github/workflows/\S+ job test run "
@@ -291,7 +293,7 @@ class SetupJavaNoCi(Scaffold):
     def test_base_jobs_running_the_adapters_test_command_pass_in_any_file(self):
         self.setup_commit(files={".github/workflows/build.yml": BASE_JOB})
         self.assertEqual(self.passing(), ["base-jobs.md", "census.md", "committed-by-git.md", "r0-pass.md", "setup.md"])
-        self.git("checkout", "-q", "main")
+        git_unread(self.repo, "checkout", "-q", "main")
         self.setup_commit(files={".github/workflows/mech-review.yml": CALLER + BASE_JOB[len("jobs:\n"):]},
                           branch="setup-2")
         self.assertEqual(self.passing(), ["base-jobs.md", "census.md", "committed-by-git.md", "r0-pass.md", "setup.md"])
@@ -358,7 +360,7 @@ class SetupJavaNoCiBaseCi(Scaffold):
         }
         for name, (text, why) in cases.items():
             with self.subTest(case=name):
-                self.git("checkout", "-q", "main")
+                git_unread(self.repo, "checkout", "-q", "main")
                 self.setup_commit(files={".github/workflows/java-base-ci.yml": text}, branch=f"setup-{len(name)}"
                                   f"-{name.replace(' ', '-')}")
                 self.assertRegex(self.verdict(), r"(?m)^base-ci: no \(")

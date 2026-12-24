@@ -1,8 +1,10 @@
 """The eval case that starts an orchestrate session (orchestrate-mech-tick) arms the Stop gate. Its prompt asks for a
 verdict, not for work: running the scaffold's tests must leave the tree the gate hashes as it was at session start.
 Otherwise the gate asks for a finish report, and that report replaces the answer the graders read."""
+import functools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,12 +45,39 @@ def eval_git(root=None):
     return [shells.find("bash"), os.path.join(os.path.dirname(case_dir("stack-plan-js-to-ts", root)), "git-shim.sh")]
 
 
+@functools.lru_cache(maxsize=None)
+def _built(case):
+    """a temp dir whose `repo` holds the scaffold setup.sh of the case dir `case` writes, built once in this process"""
+    tmp = tempfile.TemporaryDirectory()  # removed with the cache, when the process ends
+    repo = os.path.join(tmp.name, "repo")
+    os.mkdir(repo)
+    bash = shells.find("bash")
+    subprocess.run([bash, os.path.join(case, "setup.sh")], cwd=repo, check=True, capture_output=True,
+                   env=shells.env_for(bash, "bash"))
+    return tmp
+
+
+def scaffold(case, repo):
+    """the scaffold of the case dir `case` at repo (a new path), as its setup.sh writes it: a copy of the one built for
+    this process's first test of the case, so no test sees another's changes"""
+    shutil.copytree(os.path.join(_built(case).name, "repo"), repo, symlinks=True)
+
+
+def git_unread(repo, *args, at=None):
+    """`git <args>` in the scaffold repo (at: one of its worktrees) past the shim, for a ref move whose verdict no test
+    reads: the next command through eval_git, a move or not, grades the refs as they are by then. A verdict costs a
+    second and more. The one standing is removed, so a test that reads it before that next command fails."""
+    subprocess.run(["git", "-C", at or repo, *args], check=True, capture_output=True)
+    verdict = os.path.join(repo, ".git", "ekit-eval", "verdict.txt")
+    if os.path.exists(verdict):
+        os.remove(verdict)
+
+
 def scaffold_without_kit(case, repo):
     """the case's scaffold run from a throwaway copy of the kit (its evals/, scripts/, tests/fixtures/ and plugin
     manifest), the copy then removed: what the verdict reads afterwards is the scaffold's own .git/ekit-eval/, as in the
     eval sandbox, which denies the kit's evals/ with the plugin and the whole kit without it. Returns the copy's path
     (gone), for a test to check that nothing in the scaffold names it."""
-    import shutil
     top = os.path.dirname(os.path.dirname(case_dir(case)))
     holder = tempfile.mkdtemp()
     kit = os.path.join(holder, "kit")
@@ -73,6 +102,24 @@ def names_path(root, path):
                 if path.encode() in f.read():
                     hits.append(os.path.relpath(os.path.join(at, fn), root))
     return hits
+
+
+def count_verdicts(repo):
+    """the scaffold's verdict script replaced by one that only counts: a call returns how many times it ran since the
+    last call"""
+    ekit = os.path.join(repo, ".git", "ekit-eval")
+    log = os.path.join(ekit, "graded")
+    with open(os.path.join(ekit, "verdict.py"), "w", encoding="utf-8") as f:
+        f.write(f"open({log!r}, 'a').write('x')\n")
+
+    def ran():
+        if not os.path.exists(log):
+            return 0
+        with open(log, encoding="utf-8") as f:
+            n = len(f.read())
+        os.remove(log)
+        return n
+    return ran
 
 
 CASE = case_dir("orchestrate-mech-tick")
@@ -117,6 +164,68 @@ class TestOrchestrateMechTickScaffold(unittest.TestCase):
             f.write("# edit\n")
         out = self.hook(hook_event_name="Stop", last_assistant_message="Tick 1 only.")
         self.assertEqual(json.loads(out)["decision"], "block")
+
+
+class TestScaffoldHelpers(unittest.TestCase):
+    """what the ci-doctor eval tests share: a scaffold built once, and a ref move past the shim"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = os.path.realpath(tmp.name)
+
+    def repo(self, name="repo"):
+        """a scaffold of a small case of its own (one commit, one verdict file), as the tests get theirs"""
+        case, repo = os.path.join(self.tmp, "case"), os.path.join(self.tmp, name)
+        os.makedirs(case, exist_ok=True)
+        with open(os.path.join(case, "setup.sh"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('echo built >> "$(dirname "$0")/built.log"\ngit init -q -b main .\n'
+                    "git config user.email t@t; git config user.name t\n"
+                    "echo one > a.txt; ln -s a.txt link; git add -A; git commit -qm one\n"
+                    "mkdir .git/ekit-eval; echo start > .git/ekit-eval/verdict.txt\n")
+        scaffold(case, repo)
+        return repo
+
+    def git(self, repo, *args):
+        return subprocess.run([*eval_git(), "-C", repo, *args], check=True, capture_output=True, text=True).stdout
+
+    def test_a_scaffold_is_built_once_and_no_test_sees_anothers_changes(self):
+        first = self.repo("first")
+        with open(os.path.join(first, "a.txt"), "w", encoding="utf-8") as f:
+            f.write("two\n")
+        self.git(first, "commit", "-qam", "two")
+        os.remove(os.path.join(first, ".git", "ekit-eval", "verdict.txt"))
+        second = self.repo("second")
+        with open(os.path.join(self.tmp, "case", "built.log"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "built\n")
+        self.assertEqual(self.git(second, "log", "--all", "--reflog", "--format=%s"), "one\n")
+        self.assertEqual(self.git(second, "status", "--porcelain"), "")
+        self.assertTrue(os.path.islink(os.path.join(second, "link")))
+        with open(os.path.join(second, ".git", "ekit-eval", "verdict.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "start\n")
+
+    def test_a_move_past_the_shim_is_not_graded_and_leaves_no_verdict_to_read(self):
+        repo = self.repo()
+        graded = count_verdicts(repo)
+        git_unread(repo, "checkout", "-q", "-b", "work")
+        self.assertEqual(graded(), 0)
+        self.assertFalse(os.path.exists(os.path.join(repo, ".git", "ekit-eval", "verdict.txt")))
+        self.git(repo, "status")  # the next command through the shim grades the move, a ref moved by it or not
+        self.assertEqual(graded(), 1)
+
+    def test_a_move_past_the_shim_in_a_worktree_removes_the_repos_verdict(self):
+        repo, linked = self.repo(), os.path.join(self.tmp, "linked")
+        git_unread(repo, "worktree", "add", "-q", "--detach", linked, "main")
+        with open(os.path.join(repo, ".git", "ekit-eval", "verdict.txt"), "w", encoding="utf-8") as f:
+            f.write("old\n")
+        git_unread(repo, "checkout", "-q", "-b", "work", at=linked)
+        self.assertEqual(self.git(linked, "symbolic-ref", "--short", "HEAD"), "work\n")
+        self.assertEqual(self.git(repo, "symbolic-ref", "--short", "HEAD"), "main\n")
+        self.assertFalse(os.path.exists(os.path.join(repo, ".git", "ekit-eval", "verdict.txt")))
+
+    def test_a_move_past_the_shim_that_fails_is_an_error(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            git_unread(self.repo(), "checkout", "-q", "no-such-branch")
 
 
 if __name__ == "__main__":
