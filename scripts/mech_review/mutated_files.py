@@ -50,8 +50,9 @@ def unpack(crate, paths, packed):
         if contents is None:
             continue
         files = _files(crate, path)
-        os.makedirs(os.path.dirname(files[0]), exist_ok=True)
+        copy = files[0]
+        os.makedirs(os.path.dirname(copy), exist_ok=True)
         for file, data in zip(files, contents):
             with open(file, "wb") as f:
                 f.write(data)
-        shutil.copymode(os.path.join(crate, path), files[0])
+        shutil.copymode(os.path.join(crate, path), copy)
