@@ -172,7 +172,7 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
             return dict(result, status=stop[0]["status"], note=stop[0]["note"])
         if rc == "timeout":
             return dict(result, status="n/a", note="budget hit before mutmut listed the mutants: nothing tested")
-        rrc, rtext = runner(base + mutants.RESULTS, crate, mutants.PROBE_TIMEOUT)
+        rrc, rtext = mutants.results(runner, base, crate, crate_paths, version)
         if rrc != 0:
             return dict(result, status="n/a", note=f"mutmut results failed: {mutants._first_line(rtext)}")
         ranks = mutants.MutantFiles(crate, crate_paths)
@@ -199,7 +199,7 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
             if stop:
                 return dict(result, status=stop[0]["status"], note=stop[0]["note"])
             cut, early = rc == "timeout", mutants.EARLY in text
-            rrc, rtext = runner(base + mutants.RESULTS, crate, mutants.PROBE_TIMEOUT)
+            rrc, rtext = mutants.results(runner, base, crate, crate_paths, version)
             if rrc != 0:
                 return dict(result, status="n/a", note=f"mutmut results failed: {mutants._first_line(rtext)}")
             statuses = {n: mutants._kind(s, early) for n, s in mutants.parse_results(rtext)}

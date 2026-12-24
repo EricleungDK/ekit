@@ -11,3 +11,5 @@ when	ticket	metric	before	after	note
 2026-12-24T12:18:08Z	241	over_15	114	109	tests/scoreboard.py: five of the seven in scripts/mech_review/r2.py
 2026-12-24T13:18:07Z	241	user_s	56.8	57.5	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
 2026-12-24T13:18:07Z	241	gate_min	47	30	4 CPUs, a whole run with 150 mutants in R3; the gain is from the tickets before, not this one
+2026-12-24T14:36:40Z	244	user_s	61.4	56.5	tests/samples.py, 4 CPUs, main and branch in one pass: python 26.3 to 22.5, the rest inside the spread; this machine was slower than the baseline's, main read 61.4 on it and 56.1 twenty minutes earlier
+2026-12-24T15:19:00Z	244	gate_min	30	40	4 CPUs, a whole run with 153 mutants in R3; a slower machine than the row above ran on (its own main read 61 on user_s, not 57), and a review beside it for 7 minutes; nothing here is meant to move it

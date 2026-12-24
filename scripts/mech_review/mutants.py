@@ -1,5 +1,6 @@
 """R3 mutation on the diff. One tool per stack: cargo-mutants (rust, pinned) runs `--in-diff` and reads its output files;
-mutmut (python, pinned) runs on the changed files and reads its results through `mutmut results` and `mutmut show`.
+mutmut (python, pinned) runs on the changed files and reads its results from mutmut's own files, else
+through `mutmut results` and `mutmut show`.
 Both run in the crate dir (project-dir). The shared parts (budget runner, verdict shape, partial entry, timing) live here.
 
 cargo-mutants contract (27.1.0, read from its source and checked on real runs; see docs/mech-review-ci.md):
@@ -36,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import red
+from . import mutmut_results, red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -1360,6 +1361,15 @@ class MutantFiles:
 
 
 RESULTS = ["results", "--all", "True"]  # every mutant with its status, the caught ones included
+
+
+def results(runner, base, crate, paths, version):
+    """(exit code, output) of `mutmut results` (RESULTS) in crate, for the files it mutates (paths, crate-relative): read
+    from mutmut's own files when they say it (#244), else mutmut is started. version: what its --version printed."""
+    text = mutmut_results.printed(crate, paths, version)
+    return runner(base + RESULTS, crate, PROBE_TIMEOUT) if text is None else (0, text)
+
+
 LIST_ONLY = "ekit-list-only-*"  # a mutant filter that matches nothing: `mutmut run` then writes its mutants and stops
 NO_MATCH = "Filtered for specific mutants, but nothing matches"  # mutmut's words when a filter matches no mutant
 
@@ -1768,7 +1778,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
         test_s, why = _suite_seconds(runner, crate, budget)
         if why:
             return why
-    rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
+    rrc, rtext = results(runner, base, crate, paths, version)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
     changed = added_lines(repo, mb, head)
@@ -2031,6 +2041,7 @@ class Mutmut:
             if stats_in is not None:
                 run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd)))
             base = shlex.split(cmd)
+            paths = [_crate_path(project_dir, f) for f in files]
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
@@ -2040,13 +2051,13 @@ class Mutmut:
                 run["listing_s"] = round(time.monotonic() - t0, 2)
             if stop:
                 return stop
-            ranks = MutantFiles(crate, [_crate_path(project_dir, f) for f in files])  # each mutant's edit: its risk
+            ranks = MutantFiles(crate, paths)  # each mutant's edit: its risk
             keep = None  # the pick; set by step 1, or from what mutmut listed when the budget ended step 1
 
             def on_changed_lines(cands):
                 return changed_line_mutants(cands, ranks, sources, changed, project_dir)
             if rc != "timeout":
-                rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
+                rrc, rtext = results(runner, base, crate, paths, version)
                 if rrc != 0:
                     return _check("n/a", f"mutmut results failed (env): {_first_line(rtext)}"), []
                 names = [name for name, _ in parse_results(rtext)]
@@ -2080,7 +2091,7 @@ class Mutmut:
                     return stop
             wall = time.monotonic() - t0
             early = EARLY in text
-            rrc, rtext = runner(base + RESULTS, crate, PROBE_TIMEOUT)
+            rrc, rtext = results(runner, base, crate, paths, version)
             if rrc != 0:
                 return _check("n/a", f"mutmut results failed (env): {_first_line(rtext)}"), []
             listed = parse_results(rtext)
@@ -2099,7 +2110,7 @@ class Mutmut:
             total = None if rc == "timeout" and (not rows or dealt_from_cut) else len(rows) + extra
             caught = sum(1 for _, k, _ in rows if k == "caught")
             found, outside, unlocated = [], 0, 0
-            copies = MutantFiles(crate, [_crate_path(project_dir, f) for f in files])
+            copies = MutantFiles(crate, paths)
             for name, k, status in rows:
                 if k != "missed":
                     continue
