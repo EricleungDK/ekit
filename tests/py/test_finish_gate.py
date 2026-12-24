@@ -148,6 +148,22 @@ class TestArm(GateCase):
                 ({"tool_input": "ekit:orchestrate-agent"}, "input not an object"))):
             self.assertFalse(self.skill_armed(f"n{n}", **dict(base, **over)), why)
 
+    def test_a_prompt_that_is_missing_or_not_text_never_arms_and_never_crashes(self):
+        for n, prompt in enumerate((None, 7, ["/ekit:orchestrate-agent x"], {"text": "/orchestrate-agent"}, [])):
+            payload = {} if prompt is None else {"prompt": prompt}
+            self.assertFalse(self.skill_armed(f"p{n}", hook_event_name="UserPromptSubmit", **payload), prompt)
+
+    def armed_file(self, session):
+        with open(os.path.join(fg.STATE, f"{session}.armed")) as f:
+            return f.read()
+
+    def test_the_armed_file_names_what_armed_the_session(self):
+        self.hook("--arm", session="typed", hook_event_name="UserPromptSubmit", prompt="/ekit:orchestrate-agent x")
+        self.assertEqual(self.armed_file("typed"), "prompt")
+        self.hook("--arm", session="loaded", hook_event_name="PostToolUse", tool_name="Skill",
+                  tool_input={"skill": "ekit:orchestrate-agent"}, tool_response={"success": True})
+        self.assertEqual(self.armed_file("loaded"), "skill")
+
     def test_a_skill_payload_without_a_response_still_arms(self):
         self.assertTrue(self.skill_armed("r", hook_event_name="PostToolUse", tool_name="Skill",
                                          tool_input={"skill": "ekit:orchestrate-agent"}))

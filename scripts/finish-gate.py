@@ -30,7 +30,8 @@ Test seams: EKIT_SCENARIOS_PY overrides the runner path, EKIT_TASK_VERIFY_PY the
 `finish-gate.py --baseline` (stdin: hook payload) records the tree state at session start instead.
 `finish-gate.py --arm` arms the session: on a UserPromptSubmit payload whose prompt invokes orchestrate-agent, and on a
 PostToolUse payload of the Skill tool that loaded orchestrate-agent (or ekit:orchestrate-agent) with no `agent_id` (a
-subagent's call carries one) and no `tool_response.success` of false.
+subagent's call carries one) and no `tool_response.success` of false. The session's `armed` file names which armed it:
+`prompt` or `skill`.
 """
 import hashlib
 import json
@@ -309,9 +310,12 @@ def skill_arms(data):
 
 
 def arm(data, session):
-    """--arm: a prompt that invokes orchestrate-agent, or the main agent's Skill call that loaded it, arms the session"""
-    if ARM.search(data.get("prompt") or "") or skill_arms(data):
-        write(path(session, "armed"), "1")
+    """--arm: a prompt that invokes orchestrate-agent, or the main agent's Skill call that loaded it, arms the session.
+    The armed file names which did: `prompt` or `skill`. A prompt that is not text arms nothing."""
+    prompt = data.get("prompt")
+    by = "prompt" if isinstance(prompt, str) and ARM.search(prompt) else "skill" if skill_arms(data) else None
+    if by:
+        write(path(session, "armed"), by)
 
 
 def main():
