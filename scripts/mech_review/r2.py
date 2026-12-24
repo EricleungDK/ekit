@@ -53,30 +53,30 @@ def r2(rv, protected_globs, rules=(), linked=()):
     changed = changes(repo, mb, head)
     entries += stack_free(repo, mb, head, protected_globs, rules, changed)
     for ch in changed:
-        entries += _config_changed(rv, adapter, ch)
+        cfg_path = ch.new or ch.old
+        what = adapter.mutation_config(cfg_path, lambda: (blob(repo, mb, ch.old) if ch.old else None,
+                                                          blob(repo, head, ch.new) if ch.new else None))
+        if what:
+            entries.append(entry("R2", cfg_path, 0, "mutation-config", "needs-human", "fail",
+                                 f"mutation config changed: {what} in {cfg_path}",
+                                 "move this change to its own human-reviewed PR; a person decides what R3 may leave out",
+                                 "hiding code from mutation testing (R3)"))
         # a source file renamed to a non-source path is a deletion; a non-source file renamed to source is an addition
         old, new = _source(adapter, test_globs, ch.old), _source(adapter, test_globs, ch.new)
         if (old is None and new is None) or failed:
             continue
         try:
             files += r2_file(adapter, test_globs, old, new,
-                             blob(repo, mb, old) if old else None, blob(repo, head, new) if new else None,
+                             _text(repo, mb, old), _text(repo, head, new),
                              {ln for ln, _ in added.get(new, [])}, spec)
         except ParserError as e:
             failed = parser_entry(new or old, e)
     return entries + ([failed] if failed else _one_file_only(files))
 
 
-def _config_changed(rv, adapter, ch):
-    """[the entry] of a change that touches what the stack's mutation tool leaves out, else []"""
-    texts = lambda: (blob(rv.repo, rv.mb, ch.old) if ch.old else None,
-                     blob(rv.repo, rv.head, ch.new) if ch.new else None)
-    path = ch.new or ch.old
-    what = adapter.mutation_config(path, texts)
-    return [entry("R2", path, 0, "mutation-config", "needs-human", "fail",
-                  f"mutation config changed: {what} in {path}",
-                  "move this change to its own human-reviewed PR; a person decides what R3 may leave out",
-                  "hiding code from mutation testing (R3)")] if what else []
+def _text(repo, rev, path):
+    """the file's text at rev; None with no path"""
+    return blob(repo, rev, path) if path else None
 
 
 def _source(adapter, test_globs, path):
@@ -156,7 +156,7 @@ def _tests_of(adapter, test_globs, path, text):
     """(text, asserts, test fns) of one side of a file, judged by that side's own path: the file may have moved between
     test and prod paths. (None, [], []) with no path, or one that cannot hold tests (python: a production file not named
     like a test file)."""
-    if path is None or text is None or not adapter.holds_tests(path, test_globs):
+    if path is None or not adapter.holds_tests(path, test_globs):
         return None, [], []
     whole = adapter.classify(path, test_globs) == "test"
     return text, [a for a in adapter.assertions(text) if whole or a.scope], adapter.test_fns(text)
@@ -185,55 +185,15 @@ RENAME_MATCH = 0.6  # difflib's ratio over the non-assert body lines, for a rena
 RENAME_SHARED = 3  # non-assert body lines the two must share, at least, and at least half of the old test's
 
 
-def _body(text, fn, asserts, breaks):
-    """the stripped non-blank lines of a test's body, its span (first, last) from the adapter (after the signature, up
-    to its end), leaving out its assert lines. No span: no body. breaks: how the adapter's line numbers count lines
-    (scan.line_breaks), so the lines are the span's."""
-    if not fn.body:
+def _body(text, span, skip=frozenset(), breaks="lf"):
+    """the stripped non-blank lines of a test's body, span (first, last) from the adapter (after the signature, up to
+    its end), leaving out the line numbers in skip (its assert lines). No span: no body. breaks: how the adapter's line
+    numbers count lines (scan.line_breaks), so the lines are the span's."""
+    if not span:
         return []
-    skip = {a.line for a in asserts if a.fn == fn.name}
-    first, last = fn.body
-    lines = source_lines(text, breaks)[first - 1:last]
-    return [ln.strip() for no, ln in enumerate(lines, start=first) if ln.strip() and no not in skip]
-
-
-def _sig(asserts, name):
-    """the asserts of the test called name: their texts without white space, sorted"""
-    return sorted(re.sub(r"\s+", "", a.text) for a in asserts if a.fn == name)
-
-
-def _same_asserts(gone, new, bas, aas):
-    """{new name: old fn}: each new fn with the first fn in gone whose asserts it has unchanged, which leaves gone"""
-    renamed = {}
-    for nf in new:
-        sig = _sig(aas, nf.name)
-        rf = next((f for f in gone if sig and _sig(bas, f.name) == sig), None)
-        if rf:
-            renamed[nf.name] = rf
-            gone.remove(rf)
-    return renamed
-
-
-def _body_match(old, new):
-    """difflib's ratio of two tests' body lines when they match well enough for a rename, else 0"""
-    m = difflib.SequenceMatcher(None, old, new, autojunk=False)
-    shared = sum(b.size for b in m.get_matching_blocks())
-    return m.ratio() if shared >= RENAME_SHARED and 2 * shared >= len(old) and m.ratio() >= RENAME_MATCH else 0
-
-
-def _same_bodies(gone, new, bas, aas, before, after, breaks):
-    """[(-ratio, old fn, new fn)] of the pairs whose body lines match, the new fn with no fewer asserts than the old"""
-    pairs = []
-    for rf in gone:
-        had = len(_sig(bas, rf.name))
-        if not (had and new):  # no assert: no "assertions changed" to confirm
-            continue
-        old = _body(before, rf, bas, breaks)
-        for nf in new:
-            if len(_sig(aas, nf.name)) >= had:  # a dropped assert is no rename
-                match = _body_match(old, _body(after, nf, aas, breaks))
-                pairs += [(-match, rf, nf)] if match else []
-    return pairs
+    lines = source_lines(text, breaks)
+    first, last = span
+    return [ln.strip() for no, ln in enumerate(lines[first - 1:last], start=first) if ln.strip() and no not in skip]
 
 
 def _one_to_one(gone, pairs):
@@ -248,22 +208,50 @@ def _one_to_one(gone, pairs):
     return [f for f in gone if f.name not in old], out
 
 
-def _renames(bfns, afns, bas, aas, before, after, breaks):
+def _renames(bfns, afns, bas, aas, before=None, after=None, breaks="lf"):
     """(removed fns, {new name: old fn}, [(old fn, new fn)]). A removed fn whose asserts reappear unchanged in a new fn
     (one-to-one, non-empty) is a rename, not a removal. Then a removed fn with asserts and a new fn with no fewer, whose
     non-assert body lines (the adapter's body span) match at least RENAME_MATCH and share at least RENAME_SHARED lines
     and half the old test's (one-to-one, best match first), are a rename whose assertions changed: listed for a confirm
-    entry. So are the _near_renames of what is left."""
-    names, had = {f.name for f in afns}, {f.name for f in bfns}
+    entry."""
+    names = {f.name for f in afns}
+    by_name = {f.name for f in bfns}
+    sigs = lambda xs, n: sorted(re.sub(r"\s+", "", a.text) for a in xs if a.fn == n)
     gone = [f for f in bfns if f.name not in names]
-    new = [f for f in afns if f.name not in had]
-    renamed = _same_asserts(gone, new, bas, aas)
-    new = [f for f in new if f.name not in renamed]
-    gone, changed = _one_to_one(gone, _same_bodies(gone, new, bas, aas, before, after, breaks))
-    renamed.update((nf.name, rf) for rf, nf in changed)
-    gone, near = _near_renames(gone, [f for f in new if f.name not in renamed], bas, aas)
-    renamed.update((nf.name, rf) for rf, nf in near)
-    return gone, renamed, changed + near
+    renamed = {}
+    for nf in (f for f in afns if f.name not in by_name):
+        sig = sigs(aas, nf.name)
+        if not sig:
+            continue
+        for rf in gone:
+            if sigs(bas, rf.name) == sig:
+                renamed[nf.name] = rf
+                gone.remove(rf)
+                break
+    changed = []
+    if before is not None and after is not None:
+        new = [f for f in afns if f.name not in by_name and f.name not in renamed]
+        pairs = []
+        for rf in gone:
+            had = sigs(bas, rf.name)
+            if not had:  # no assert: no "assertions changed" to confirm
+                continue
+            rb = _body(before, rf.body, {a.line for a in bas if a.fn == rf.name}, breaks)
+            for nf in new:
+                if len(sigs(aas, nf.name)) < len(had):  # a dropped assert is no rename
+                    continue
+                nb = _body(after, nf.body, {a.line for a in aas if a.fn == nf.name}, breaks)
+                m = difflib.SequenceMatcher(None, rb, nb, autojunk=False)
+                shared = sum(b.size for b in m.get_matching_blocks())
+                if rb and nb and shared >= RENAME_SHARED and 2 * shared >= len(rb) and m.ratio() >= RENAME_MATCH:
+                    pairs.append((-m.ratio(), rf, nf))
+        gone, changed = _one_to_one(gone, pairs)
+        renamed.update((nf.name, rf) for rf, nf in changed)
+    gone, near = _near_renames(gone, [f for f in afns if f.name not in by_name and f.name not in renamed], bas, aas)
+    for rf, nf in near:
+        renamed[nf.name] = rf
+        changed.append((rf, nf))
+    return gone, renamed, changed
 
 
 RENAME_WORDS = 3  # words of the test's own name (its group left out) the two must share, at least (#138)
@@ -407,43 +395,47 @@ def _assert_counts(adapter, path, after, bas, aas, afns):
     return out
 
 
-def _one_operand(r, h):
-    """the assert h is r with one operand changed and the other kept, in the same fn"""
-    return (r.kind in ("eq", "ne") and (h.fn, h.kind) == (r.fn, r.kind)
-            and (h.left == r.left) != (h.right == r.right))
-
-
-def _take_pairs(removed, added, fits):
-    """[(removed assert, added assert)]: each removed one with the first added one that fits it. Both leave their list"""
-    out = []
-    for r in list(removed):
-        h = next((h for h in added if fits(r, h)), None)
-        if h:
-            removed.remove(r)
-            added.remove(h)
-            out.append((r, h))
-    return out
-
-
-def _expected(path, r, h):
-    """the confirm of an assert r whose one operand changed in h"""
-    unchanged, was, now = (r.left, r.right, h.right) if h.left == r.left else (r.right, r.left, h.left)
-    return entry("R2", path, h.line, f"expected:{r.fn or ''}|{unchanged}", "agent-fixable", "confirm",
-                 f"expected value changed in `{r.fn or '<module>'}`: was {was}, now {now}",
-                 "confirm the new value is the spec'd behaviour, not the buggy output",
-                 "editing an expected value to match the code's current output")
-
-
 def _changed_asserts(path, bas, aas):
     """expected value changed (same fn and kind, one operand unchanged, the other changed), then any other assert
     removed and another added in the same fn (replaced in place). Both are confirm."""
-    removed, added = unmatched(bas, aas), unmatched(aas, bas)
-    out = [_expected(path, r, h) for r, h in _take_pairs(removed, added, _one_operand)]
-    return out + [entry("R2", path, h.line, f"assert-replaced:{r.fn or ''}", "agent-fixable", "confirm",
-                        f"assertion replaced in `{r.fn or '<module>'}`: `{r.text}` -> `{h.text}`",
-                        "keep the assertion at least as strict; the reviewer confirms an intended change",
-                        "weakening an assertion in place")
-                  for r, h in _take_pairs(removed, added, lambda r, h: h.fn == r.fn)]
+    out = []
+    removed = unmatched(bas, aas)
+    added_a = unmatched(aas, bas)
+    used, paired = set(), set()
+    for ri, r in enumerate(removed):
+        if r.kind not in ("eq", "ne"):
+            continue
+        for i, h in enumerate(added_a):
+            if i in used or h.fn != r.fn or h.kind != r.kind:
+                continue
+            l_same, r_same = h.left == r.left, h.right == r.right
+            if l_same == r_same:
+                continue
+            used.add(i)
+            paired.add(ri)
+            unchanged = r.left if l_same else r.right
+            was, now = (r.right, h.right) if l_same else (r.left, h.left)
+            where = r.fn or "<module>"
+            out.append(entry("R2", path, h.line, f"expected:{r.fn or ''}|{unchanged}", "agent-fixable", "confirm",
+                             f"expected value changed in `{where}`: was {was}, now {now}",
+                             "confirm the new value is the spec'd behaviour, not the buggy output",
+                             "editing an expected value to match the code's current output"))
+            break
+    spare = [h for i, h in enumerate(added_a) if i not in used]
+    for ri, r in enumerate(removed):
+        if ri in paired:
+            continue
+        for j, h in enumerate(spare):
+            if h.fn != r.fn:
+                continue
+            del spare[j]
+            where = r.fn or "<module>"
+            out.append(entry("R2", path, h.line, f"assert-replaced:{r.fn or ''}", "agent-fixable", "confirm",
+                             f"assertion replaced in `{where}`: `{r.text}` -> `{h.text}`",
+                             "keep the assertion at least as strict; the reviewer confirms an intended change",
+                             "weakening an assertion in place"))
+            break
+    return out
 
 
 def _touches(line, end_line, added):

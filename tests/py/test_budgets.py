@@ -82,6 +82,8 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/r0_runtime.py census": 28,
             "scripts/mech_review/r0_runtime.py probe": 30,
             "scripts/mech_review/r0_runtime.py probes": 17,
+            "scripts/mech_review/r2.py _changed_asserts": 20,
+            "scripts/mech_review/r2.py _renames": 37,
             "scripts/mech_review/red.py cannot_start": 19,
             "scripts/mech_review/red.py r1": 35,
             "scripts/mech_review/red.py r4": 18,
