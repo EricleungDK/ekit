@@ -62,17 +62,26 @@ def r2(rv, protected_globs, rules=(), linked=()):
                                  "move this change to its own human-reviewed PR; a person decides what R3 may leave out",
                                  "hiding code from mutation testing (R3)"))
         # a source file renamed to a non-source path is a deletion; a non-source file renamed to source is an addition
-        old = ch.old if ch.old and adapter.classify(ch.old, test_globs) is not None else None
-        new = ch.new if ch.new and adapter.classify(ch.new, test_globs) is not None else None
+        old, new = _source(adapter, test_globs, ch.old), _source(adapter, test_globs, ch.new)
         if (old is None and new is None) or failed:
             continue
         try:
             files += r2_file(adapter, test_globs, old, new,
-                             blob(repo, mb, old) if old else None, blob(repo, head, new) if new else None,
+                             _text(repo, mb, old), _text(repo, head, new),
                              {ln for ln, _ in added.get(new, [])}, spec)
         except ParserError as e:
             failed = parser_entry(new or old, e)
     return entries + ([failed] if failed else _one_file_only(files))
+
+
+def _text(repo, rev, path):
+    """the file's text at rev; None with no path"""
+    return blob(repo, rev, path) if path else None
+
+
+def _source(adapter, test_globs, path):
+    """path when it is a source file of the stack, else None"""
+    return path if path and adapter.classify(path, test_globs) is not None else None
 
 
 def stack_free(repo, mb, head, protected_globs, rules=(), changed=None):
@@ -128,16 +137,8 @@ def r2_file(adapter, test_globs, old, new, before, after, added=frozenset(), spe
     unparsed = _unparsed(adapter, path, before, after, base_side)
     if unparsed:
         return unparsed
-    # each side is classified by its own path: a file moved between test and prod paths is judged per side
-    whole_b = old is not None and adapter.classify(old, test_globs) == "test"
-    whole_a = new is not None and adapter.classify(new, test_globs) == "test"
-    # a side whose path cannot hold tests (python: a production file not named like a test file) has none to read
-    held_b = before if old is not None and adapter.holds_tests(old, test_globs) else None
-    held_a = after if new is not None and adapter.holds_tests(new, test_globs) else None
-    bas = [a for a in base_side.assertions(held_b) if whole_b or a.scope] if held_b is not None else []
-    aas = [a for a in adapter.assertions(held_a) if whole_a or a.scope] if held_a is not None else []
-    bfns = base_side.test_fns(held_b) if held_b is not None else []
-    afns = adapter.test_fns(held_a) if held_a is not None else []
+    held_b, bas, bfns = _tests_of(base_side, test_globs, old, before)
+    held_a, aas, afns = _tests_of(adapter, test_globs, new, after)
     gone, renamed, changed = _renames(bfns, afns, bas, aas, held_b, held_a, line_breaks(adapter))
     entries = _removed(path, gone, spec or {}) + _renamed_changed(path, changed)
     entries += _markers(adapter, path, afns, bfns, renamed)
@@ -149,6 +150,16 @@ def r2_file(adapter, test_globs, old, new, before, after, added=frozenset(), spe
         if adapter.classify(new, test_globs) == "prod":
             entries += _mutation_skips(adapter, new, after, added)
     return entries
+
+
+def _tests_of(adapter, test_globs, path, text):
+    """(text, asserts, test fns) of one side of a file, judged by that side's own path: the file may have moved between
+    test and prod paths. (None, [], []) with no path, or one that cannot hold tests (python: a production file not named
+    like a test file)."""
+    if path is None or not adapter.holds_tests(path, test_globs):
+        return None, [], []
+    whole = adapter.classify(path, test_globs) == "test"
+    return text, [a for a in adapter.assertions(text) if whole or a.scope], adapter.test_fns(text)
 
 
 def _unparsed(adapter, path, before, after, base_side=None):
@@ -183,6 +194,18 @@ def _body(text, span, skip=frozenset(), breaks="lf"):
     lines = source_lines(text, breaks)
     first, last = span
     return [ln.strip() for no, ln in enumerate(lines[first - 1:last], start=first) if ln.strip() and no not in skip]
+
+
+def _one_to_one(gone, pairs):
+    """(fns left in gone, [(old fn, new fn)]) from pairs [(rank, old fn, new fn)]: the lowest rank first, then by line,
+    each name once"""
+    old, new, out = set(), set(), []
+    for _, rf, nf in sorted(pairs, key=lambda p: (p[0], p[1].line, p[2].line)):
+        if rf.name not in old and nf.name not in new:
+            old.add(rf.name)
+            new.add(nf.name)
+            out.append((rf, nf))
+    return [f for f in gone if f.name not in old], out
 
 
 def _renames(bfns, afns, bas, aas, before=None, after=None, breaks="lf"):
@@ -221,16 +244,9 @@ def _renames(bfns, afns, bas, aas, before=None, after=None, breaks="lf"):
                 m = difflib.SequenceMatcher(None, rb, nb, autojunk=False)
                 shared = sum(b.size for b in m.get_matching_blocks())
                 if rb and nb and shared >= RENAME_SHARED and 2 * shared >= len(rb) and m.ratio() >= RENAME_MATCH:
-                    pairs.append((-m.ratio(), rf.line, nf.line, rf, nf))
-        taken_old, taken_new = set(), set()
-        for _, _, _, rf, nf in sorted(pairs, key=lambda x: x[:3]):
-            if rf.name in taken_old or nf.name in taken_new:
-                continue
-            taken_old.add(rf.name)
-            taken_new.add(nf.name)
-            renamed[nf.name] = rf
-            changed.append((rf, nf))
-        gone = [f for f in gone if f.name not in taken_old]
+                    pairs.append((-m.ratio(), rf, nf))
+        gone, changed = _one_to_one(gone, pairs)
+        renamed.update((nf.name, rf) for rf, nf in changed)
     gone, near = _near_renames(gone, [f for f in afns if f.name not in by_name and f.name not in renamed], bas, aas)
     for rf, nf in near:
         renamed[nf.name] = rf
@@ -283,15 +299,8 @@ def _near_renames(gone, new, bas, aas):
             if 3 * shared < 2 * max(sum(words.values()), sum(nwords.values())):
                 continue
             if 2 * len(subj & _subjects(now)) >= len(subj):
-                pairs.append((-shared, rf.line, nf.line, rf, nf))
-    taken_old, taken_new, out = set(), set(), []
-    for _, _, _, rf, nf in sorted(pairs, key=lambda x: x[:3]):
-        if rf.name in taken_old or nf.name in taken_new:
-            continue
-        taken_old.add(rf.name)
-        taken_new.add(nf.name)
-        out.append((rf, nf))
-    return [f for f in gone if f.name not in taken_old], out
+                pairs.append((-shared, rf, nf))
+    return _one_to_one(gone, pairs)
 
 
 def _renamed_changed(path, changed):
@@ -329,22 +338,24 @@ def _markers(adapter, path, afns, bfns, renamed):
     out = []
     for f in afns:
         prev = by_name.get(f.name) or renamed.get(f.name)
-        if "ignore" in f.markers and not (prev and "ignore" in prev.markers):
+        had = set(prev.markers) if prev else set()
+        fresh = set(f.markers) - had
+        if "ignore" in fresh:
             out.append(entry("R2", path, f.line, f"ignore:{f.name}", "agent-fixable", "fail",
                              adapter.ignored_text(f.name),
                              "make it pass or fix the code it covers; do not mark it ignored",
                              "#[ignore] / skip / xfail / only on a test"))
-        if "platform" in f.markers and not (prev and {"platform", "ignore"} & set(prev.markers)):
+        if "platform" in fresh and "ignore" not in had:
             out.append(entry("R2", path, f.line, f"platform:{f.name}", "agent-fixable", "confirm",
                              f"test `{f.name}` skipped on some operating systems (a platform condition with a reason)",
                              "confirm the test cannot run on the others, the reason says why, and CI runs it where it can",
                              "skipping a test on an OS where it fails instead of fixing it"))
-        if "only" in f.markers and not (prev and "only" in prev.markers):
+        if "only" in fresh:
             out.append(entry("R2", path, f.line, f"only:{f.name}", "agent-fixable", "fail",
                              f"test `{f.name}` marked only: the other tests do not run",
                              "remove .only: run the whole suite, not one test",
                              "#[ignore] / skip / xfail / only on a test"))
-        if "should_panic" in f.markers and prev and "should_panic" not in prev.markers:
+        if "should_panic" in fresh and prev:
             out.append(entry("R2", path, f.line, f"should-panic:{f.name}", "agent-fixable", "confirm",
                              f"test `{f.name}` now expects a panic (#[should_panic] added)",
                              "a panic-expecting test passes on any panic; assert the error or value instead",
@@ -357,15 +368,9 @@ def _assert_counts(adapter, path, after, bas, aas, afns):
     calls by name gained at least as many (extraction); each gained assert explains one lost assert, once. Asserts
     outside test fns keep a per-file count."""
     out = []
-    head_fns = {f.name for f in afns}
-    b_cnt = Counter(a.fn for a in bas if a.fn in head_fns)
-    a_cnt = Counter(a.fn for a in aas if a.fn in head_fns)
-    gain = Counter()
-    for h in {a.owner for a in aas if a.fn is None and a.owner}:
-        hb = sum(1 for a in bas if a.fn is None and a.owner == h)
-        ha = sum(1 for a in aas if a.fn is None and a.owner == h)
-        if ha > hb:
-            gain[h] = ha - hb
+    b_cnt, a_cnt = Counter(a.fn for a in bas), Counter(a.fn for a in aas)  # None: the asserts outside test fns
+    helpers = lambda asserts: Counter(a.owner for a in asserts if a.fn is None and a.owner)
+    gain = helpers(aas) - helpers(bas)  # only those that gained
     calls = adapter.calls(after) if after is not None else {}
     for f in afns:
         n = f.name
@@ -382,11 +387,9 @@ def _assert_counts(adapter, path, after, bas, aas, afns):
                              f"assertions in test `{n}` dropped from {b_cnt[n]} to {a_cnt[n]}",
                              "restore the dropped assertions; strengthen a test instead of removing one",
                              f"fewer asserts in test {n}"))
-    helper_before = sum(1 for a in bas if a.fn is None)
-    helper_after = sum(1 for a in aas if a.fn is None)
-    if helper_after < helper_before:
+    if a_cnt[None] < b_cnt[None]:
         out.append(entry("R2", path, 0, "assert-count", "agent-fixable", "fail",
-                         f"assertions outside test fns in `{path}` dropped from {helper_before} to {helper_after}",
+                         f"assertions outside test fns in `{path}` dropped from {b_cnt[None]} to {a_cnt[None]}",
                          "restore the dropped assertions; strengthen a test instead of removing one",
                          f"fewer asserts in changed test file {path}"))
     return out
