@@ -73,7 +73,7 @@ class OneSeparator(unittest.TestCase):
                          ["mvn", "-B", "test", "-Dtest=CalcTest Signs negates"])
         ts = adapter_file.load(TS_FILE)
         self.assertEqual(ts.test_argv("node_modules/.bin/vitest run", "t.test.ts", "Calc > adds (1)"),
-                         ["node_modules/.bin/vitest", "run", "t.test.ts", "-t", r"^Calc adds \(1\)$"])
+                         ["node_modules/.bin/vitest", "run", "t.test.ts", "-t", r"^Calc( >)? adds \(1\)$"])
 
 
 class Malformed(unittest.TestCase):
