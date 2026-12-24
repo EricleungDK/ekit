@@ -16,7 +16,7 @@ def _exit_codes(crate, path):
     """{mutant name: exit code, None before its run} of one mutated file; None when its .meta is not one mutmut 3.8.1
     writes (none, cut short, another shape)."""
     try:
-        with open(os.path.join(crate, "mutants", path + ".meta"), encoding="utf-8") as f:
+        with open(os.path.join(crate, "mutants", path + ".meta")) as f:  # as mutmut reads it: it writes ASCII
             meta = json.load(f)
     except (OSError, ValueError):
         return None

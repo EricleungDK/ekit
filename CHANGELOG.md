@@ -6,7 +6,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 ### Changed
 
-- **Python R3 starts mutmut less often** (#244): each mutant's status is read from the files mutmut 3.8.1 writes, no longer from a `mutmut results` started for it, about half a second each time and up to seven times per pull request. Same findings. Whatever the files do not say plainly is still asked of mutmut.
+- **Python R3 starts mutmut less often** (#244): each mutant's status is read from the files mutmut 3.8.1 writes, no longer from a `mutmut results` started for it, about half a second each time: once in the baseline, twice in each shard and in each of R0's two control runs. Same findings. Whatever the files do not say plainly is still asked of mutmut.
 
 ## 0.8.0
 
