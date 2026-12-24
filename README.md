@@ -178,7 +178,7 @@ A skill is a set of instructions the agent loads when a situation calls for it. 
 | [`failure-triage`](skills/failure-triage/SKILL.md) | A test, build or CI job fails: find out why first (the machine, an outdated test, a flaky test, someone else's code, or a real bug), then act. |
 | [`taste-it`](skills/taste-it/SKILL.md) | Try the result the way a user would, through a second agent that has not seen the code. Each try is saved as a scenario, so it can run again later. |
 | [`finish`](skills/finish/SKILL.md) | The end-of-work report: done, with proof for each thing asked; or blocked, with exactly what the agent needs from you. |
-| [`orchestrate-agent`](skills/orchestrate-agent/SKILL.md) | `/ekit:orchestrate-agent <task>`: split a task, hand the parts to subagents, review their work, and check it against the checklist. Only you start it. |
+| [`orchestrate-agent`](skills/orchestrate-agent/SKILL.md) | `/ekit:orchestrate-agent <task>`: split a task, hand the parts to subagents, review their work, and check it against the checklist. You start it, or the agent loads it itself for an issue or a task with several acceptance criteria (the main agent only, never a subagent). |
 | [`ci-doctor`](skills/ci-doctor/SKILL.md) | `/ekit:ci-doctor`: set up or repair the pull request checks for your repo. Ends in a PR a person merges. |
 | [`mistake-to-check`](skills/mistake-to-check/SKILL.md) | An agent made a mistake: turn it into an automatic check so a machine catches it next time, or one line saying why no check fits. |
 | [`mine-habits`](skills/mine-habits/SKILL.md) | Read your past sessions for the corrections you keep repeating. Each becomes a check, or a line in your own `<name>-mode` skill. You choose before anything is written. |
@@ -191,7 +191,7 @@ Five gates, from the session to the pull request. Only the first is tied to Clau
 
 | Gate | Works in | What it does |
 |---|---|---|
-| ekit's hooks | Claude Code | Run by themselves during a session: warnings and working rules at the start, a hint when a command fails, and a stop gate in `/ekit:orchestrate-agent` sessions ([below](#hooks-claude-code)). |
+| ekit's hooks | Claude Code | Run by themselves during a session: warnings and working rules at the start, a hint when a command fails, and a stop gate in orchestrate-agent sessions ([below](#hooks-claude-code)). |
 | The verify workflow | Every agent, or a person at a shell | One command, `task-verify.py`: name the checks before the work, run them, and ask `finish` before saying done. It asks what Claude Code's stop gate asks. |
 | A stop hook | GitHub Copilot CLI (opt-in) | Blocks the stop once while the checks are not green, and Copilot runs another turn with the reason. |
 | A git pre-push hook | Every agent (opt-in, per repo) | `git push` is refused while a check is not green on the files as they are. |
@@ -205,9 +205,9 @@ A hook runs by itself at a fixed moment of a session. Nothing to call.
 
 | When | What happens |
 |---|---|
-| A session starts | Warns about missing tools, gives the agent three working rules, and notes which commands prove this repo's work (its build, lint and test commands). |
+| A session starts | Warns about missing tools, gives the agent six working rules (among them when to load `orchestrate-agent`, `taste-it` and `finish`), and notes which commands prove this repo's work (its build, lint and test commands). |
 | A command fails | For a known kind of failure (sandbox limit, port in use, missing tool, failing test): one line naming the check that settles it. |
-| The agent tries to stop | In `/ekit:orchestrate-agent` sessions only: no stopping on changed files without the finish report, and "done" is accepted only when the repo's checks pass on the files as they are now. "Blocked" always gets out. |
+| The agent tries to stop | In orchestrate-agent sessions only (you typed `/ekit:orchestrate-agent`, or the main agent loaded the skill): no stopping on changed files without the finish report, and "done" is accepted only when the repo's checks pass on the files as they are now. "Blocked" always gets out. |
 
 The exact rules of each hook: [reference § Hooks](docs/reference.md#hooks-claude-code).
 

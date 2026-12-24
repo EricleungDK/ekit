@@ -21,7 +21,7 @@ for want in '.ekit/scenarios/GUIDE.md' '## Launch' '## Ready' '## Doctor' '## Dr
     'FEATURES.md' 'driving guide: proven by' 'driving guide: draft' 'no scenario: <name>'; do
   grep -qF -- "$want" "$g" || fail "installed setup.md's setup step lacks: $want"; done
 ctx=$(hook SessionStart st1 | jq -er .hookSpecificOutput.additionalContext) || fail "no additionalContext"
-hasnt ctx "$ctx" "taste-it"
+has ctx "$ctx" "- Before calling a feature done in a repo with \`.ekit/scenarios/\` → the taste-it skill."
 hasnt ctx "$ctx" "[ekit] Scenario runner:"
 line=$(grep '^\[ekit\] Entry command: ' <<<"$ctx") || fail "no entry command line in session context"
 cmd=${line#"[ekit] Entry command: "}

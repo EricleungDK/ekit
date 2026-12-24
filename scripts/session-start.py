@@ -1,6 +1,7 @@
 """SessionStart hook: record the tree baseline for the finish gate, inject preflight warnings and the kit's always-on rules
-(the finish gate and taste-it are orchestrate-only), the stack plan's drift (#57) and the session's default verify
-commands (#61). Every command it prints starts the Python the hook found."""
+(they name the orchestrate-agent, taste-it and finish skills; the finish gate itself stays orchestrate-only), the stack
+plan's drift (#57) and the session's default verify commands (#61). Every command it prints starts the Python the hook
+found."""
 import contextlib
 import importlib.util
 import io
@@ -23,7 +24,10 @@ from mech_review import adapter_file, gitio, stack_plan  # noqa: E402 - imported
 RULES = """[ekit] Working rules:
 - A test or check goes red → classify it with the failure-triage skill before editing code.
 - Same blocker 3× (missing tool, auth, approval denied, quota) → stop retrying; tell the user exactly what's needed.
-- A denied or blocked command stays blocked: ask the user, keeping the exact command. Usage limit hit → stop."""
+- A denied or blocked command stays blocked: ask the user, keeping the exact command. Usage limit hit → stop.
+- A GitHub issue or work with several acceptance criteria → the orchestrate-agent skill (main agent only: a subagent cannot spawn subagents).
+- Before calling a feature done in a repo with `.ekit/scenarios/` → the taste-it skill.
+- Before saying work with acceptance criteria is done or blocked → the finish skill's report."""
 
 FIX = "edit it with the ci-doctor skill"
 MAX_ITEMS = 20  # manifests and messages shown; the rest is a count and the command that lists them

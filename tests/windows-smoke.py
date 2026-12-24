@@ -153,6 +153,9 @@ def hooks_in_plain_powershell(tmp):
           rc == 0 and "[ekit] Entry command: " in ctx and "os: Windows" in ctx,
           (rc, out, err))
     check("UserPromptSubmit: arms, silent", hook("UserPromptSubmit", prompt="/ekit:orchestrate-agent x")[:2] == (0, ""))
+    check("PostToolUse (Skill): arms, silent",
+          hook("PostToolUse", tool_name="Skill", tool_input={"skill": "ekit:orchestrate-agent"},
+               tool_response={"success": True, "commandName": "ekit:orchestrate-agent"})[:2] == (0, ""))
     rc, out, err = hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": "jq .a x"},
                         error="bash: jq: command not found")
     check("PostToolUseFailure: a hint", rc == 0 and "jq missing" in out, (rc, out, err))

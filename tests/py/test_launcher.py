@@ -117,11 +117,20 @@ class Printed(unittest.TestCase):
 class HooksJson(unittest.TestCase):
     def test_every_hook_starts_python_through_the_launcher(self):
         cmds = hook_commands()
-        self.assertEqual([e for e, _ in cmds], ["SessionStart", "UserPromptSubmit", "PostToolUseFailure", "Stop"])
+        self.assertEqual([e for e, _ in cmds],
+                         ["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"])
         for event, cmd in cmds:
             m = re.search(r'"\$env:CLAUDE_PLUGIN_ROOT/scripts/([\w-]+\.py)"((?: --[\w-]+)*)', cmd)
             self.assertIsNotNone(m, cmd)
             self.assertEqual(cmd, launcher.hook_command(m.group(1), *m.group(2).split()), event)
+
+
+    def test_the_skill_tool_arms_the_finish_gate(self):
+        """the main agent loading orchestrate-agent arms the gate as the typed command does (finish-gate.py --arm)"""
+        with open(HOOKS) as f:
+            groups = json.load(f)["hooks"]["PostToolUse"]
+        self.assertEqual([g.get("matcher") for g in groups], ["Skill"])
+        self.assertEqual([h["command"] for h in groups[0]["hooks"]], [launcher.hook_command("finish-gate.py", "--arm")])
 
 
 class HookCommand(unittest.TestCase):
