@@ -1854,7 +1854,7 @@ def stats_key(rv, crate, version, runner, cmd):
 
 def clear_stats(out):
     """an earlier run's stats in out are never handed on: the baseline removes them before it lists."""
-    for name in (STATS_FILE, STATS_KEY, mutated_files.ARCHIVE):
+    for name in (STATS_FILE, STATS_KEY):
         try:
             os.remove(os.path.join(out, name))
         except FileNotFoundError:
@@ -1862,21 +1862,22 @@ def clear_stats(out):
 
 
 def save_stats(crate, key, out, paths):
-    """the stats mutmut kept in crate, with their key, into out, and its mutated files of paths beside them (#246);
-    nothing when it kept no stats (a listing that stopped early) or when the suite's python could not be probed."""
+    """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
+    early) or when the suite's python could not be probed. The key's file also holds mutmut's mutated files of paths
+    (#246): what the key says of the stats holds for them."""
     src = os.path.join(crate, "mutants", STATS_FILE)
     if not os.path.isfile(src) or key["python"] is None:
         return
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
+    mutated = mutated_files.pack(crate, paths)
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
-        json.dump(key, f)
-    mutated_files.save(crate, paths, out)
+        json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
 
 def load_stats(src, crate, key, paths=()):
     """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate, with the mutated
-    files of paths that came beside them (#246); else why not: missing, unreadable, or for another head, project dir,
+    files of paths that came with the key (#246); else why not: missing, unreadable, or for another head, project dir,
     mutmut version or config. Nothing is written then."""
     try:
         with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
@@ -1899,7 +1900,7 @@ def load_stats(src, crate, key, paths=()):
     os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
     with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
         f.write(data)
-    mutated_files.load(crate, paths, src)
+    mutated_files.unpack(crate, paths, theirs.get("mutated"))
     return None
 
 
