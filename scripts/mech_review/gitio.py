@@ -15,10 +15,16 @@ class Die(Exception):
 
 def git(repo, *args, data=None):
     """git's stdout; data: bytes for its stdin (#85: update-index --index-info). Die: git failed, its stderr."""
+    # non-utf8 names/content survive; re-encoded on the way back to git
+    return git_bytes(repo, *args, data=data).decode("utf-8", "surrogateescape")
+
+
+def git_bytes(repo, *args, data=None):
+    """git's stdout as it is, for content whose size git gives in bytes; else as `git`"""
     r = subprocess.run(["git", "-c", "core.quotepath=off", "-C", repo, *args], input=data, capture_output=True)
     if r.returncode:
         raise Die(r.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
-    return r.stdout.decode("utf-8", "surrogateescape")  # non-utf8 names/content survive; re-encoded on the way back to git
+    return r.stdout
 
 
 def resolve(repo, ref):
@@ -104,6 +110,60 @@ def added_lines(repo, mb, head):
 
 def blob(repo, rev, path):
     return git(repo, "cat-file", "blob", f"{rev}:{path}")
+
+
+# `git cat-file --batch`'s line before an object's content. A line for a path that is not there holds the path, and so
+# the `:` after its commit: it never reads as one of these.
+FOUND = re.compile(rb"[0-9a-f]+ (\w+) (\d+)")
+
+
+def _batch(repo, wanted):
+    """{(rev, path): the file's bytes, None when no file is there} of wanted, in one git call. Left out: a path that git
+    would not read as one line (a line break in it, a carriage return at its end), and all of them when the call fails."""
+    asked = [(rev, path) for rev, path in wanted if "\n" not in path and not path.endswith("\r")]
+    lines = "".join(f"{rev}:{path}\n" for rev, path in asked)
+    try:
+        out = git_bytes(repo, "cat-file", "--batch", data=lines.encode("utf-8", "surrogateescape")) if asked else b""
+    except Die:
+        return {}
+    got, at = {}, 0
+    for key in asked:
+        end = out.index(b"\n", at)
+        found, at = FOUND.fullmatch(out, at, end), end + 1
+        got[key] = None
+        if found:
+            end = at + int(found.group(2))
+            if found.group(1) == b"blob":
+                got[key] = out[at:end]
+            at = end + 1
+    return got
+
+
+def files_at(repo, rev, paths):
+    """{path: the file's bytes at rev, None when it is not a file there}, in one git call"""
+    got = _batch(repo, [(rev, p) for p in paths])
+    return {p: got[rev, p] if (rev, p) in got else _file_alone(repo, rev, p) for p in paths}
+
+
+def file_at(repo, rev, path):
+    """the file's bytes at rev, or None when it is not a file there"""
+    return files_at(repo, rev, [path])[path]
+
+
+def _file_alone(repo, rev, path):
+    """file_at, asked with the path as an argument"""
+    try:
+        if git(repo, "cat-file", "-t", f"{rev}:{path}").strip() != "blob":
+            return None
+    except Die:
+        return None
+    return git_bytes(repo, "cat-file", "blob", f"{rev}:{path}")
+
+
+def blobs(repo, wanted):
+    """{(rev, path): blob's text} of wanted, in one git call. Die: one of them is no file, as `blob` says it."""
+    got = _batch(repo, wanted)
+    return {w: blob(repo, *w) if got.get(w) is None else got[w].decode("utf-8", "surrogateescape") for w in wanted}
 
 
 def messages(repo, mb, head):

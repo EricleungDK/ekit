@@ -644,12 +644,7 @@ def _looser(base, head, label, where):
 
 def _blob(repo, sha, path):
     """the file's bytes at sha, or None when it is not a file there."""
-    try:
-        if gitio.git(repo, "cat-file", "-t", f"{sha}:{path}").strip() != "blob":
-            return None
-    except gitio.Die:
-        return None
-    return gitio.blob(repo, sha, path).encode("utf-8", "surrogateescape")
+    return gitio.file_at(repo, sha, path)
 
 
 def _toml(raw):

@@ -48,7 +48,7 @@ import tempfile
 from collections import namedtuple
 
 from . import adapter_file, gitio, mutants, mutation_tool, r0, red, report, stack_plan
-from .gitio import Review, blob, changes
+from .gitio import Review, changes
 from .report import entry
 
 PARTS = ("run", "r3")
@@ -591,11 +591,9 @@ def _test_files(rv, sha):
     repo, _, _, adapter, globs, project_dir = rv
     pre = "" if project_dir == "." else project_dir + "/"
     names = gitio.git(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha).split("\0")
-    out = {}
-    for p in names:
-        if p and p.startswith(pre) and adapter.classify(p, globs) is not None and adapter.holds_tests(p, globs):
-            out[p] = blob(repo, sha, p)
-    return out
+    held = [p for p in names if p and p.startswith(pre) and adapter.classify(p, globs) is not None
+            and adapter.holds_tests(p, globs)]
+    return {p: text for (_, p), text in gitio.blobs(repo, [(sha, p) for p in held]).items()}
 
 
 def _changed_tests(rv):
