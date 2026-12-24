@@ -6,6 +6,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 ### Changed
 
+- **Python R3 generates each mutant once, not once more per shard** (#246): `baseline --stats-out DIR` keeps the files mutmut wrote for each file it mutated beside its stats, and a shard that uses those stats (`mutants --stats-in DIR`) uses these files too. A shard's listing took 26 seconds and takes 8 on a 28 KB file; it matters most for large files. Same findings. A shard given no files, or damaged ones, generates its own as before.
 - **Python R3 starts mutmut less often** (#244): each mutant's status is read from the files mutmut 3.8.1 writes, no longer from a `mutmut results` started for it, about half a second each time: once in the baseline, twice in each shard and in each of R0's two control runs. Same findings. Whatever the files do not say plainly is still asked of mutmut.
 - **The agent starts orchestrate-agent**: the skill is no longer user-only; its description narrows it to a GitHub issue or a task with several acceptance criteria, main agent only. The main agent loading it through the Skill tool arms the finish gate as typing the command does (a new `PostToolUse` hook, matcher `Skill`; a subagent's call never arms). Session start's working rules add three lines: when to load orchestrate-agent, taste-it and the finish report.
 
