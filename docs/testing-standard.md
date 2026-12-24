@@ -126,6 +126,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - ts on Vitest 5 (#236): the `-t` pattern that runs one test takes full names joined with a space (Vitest up to 4.1.12) and with ` > ` (from 5.0.0); proven against real Vitest 2.1.9, 3.2.7, 4.1.12, 5.0.0 and 5.1.2; [CI doc](mech-review-ci.md#result).
 
+- Finish gate armed by the Skill tool: `finish-gate.py --arm` on a `PostToolUse` payload of the Skill tool that loaded `orchestrate-agent` or `ekit:orchestrate-agent` arms the session; one with `agent_id` (a subagent) or `tool_response.success` false never does; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)

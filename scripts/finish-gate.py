@@ -1,6 +1,7 @@
 """Stop hook: in an orchestrate session, block the stop until the work has its finish report.
 
-Orchestrate-only: silent unless the session was armed by a prompt starting with /ekit:orchestrate-agent (or /orchestrate-agent).
+Orchestrate-only: silent unless the session was armed: by a prompt starting with /ekit:orchestrate-agent (or
+/orchestrate-agent), or by the main agent loading that skill through the Skill tool (never a subagent: it cannot arm).
 Subagent stops are never gated: the orchestrator owns the report and the taste run.
 
 Work = the working tree's content differs from session start (runner `tree-hash`: commits count, a commit alone
@@ -27,7 +28,9 @@ work: it is allowed and asks nothing. A payload without that list (an older Clau
 Test seams: EKIT_SCENARIOS_PY overrides the runner path, EKIT_TASK_VERIFY_PY the verifier's.
 
 `finish-gate.py --baseline` (stdin: hook payload) records the tree state at session start instead.
-`finish-gate.py --arm` (UserPromptSubmit payload) arms the session when the prompt invokes orchestrate-agent.
+`finish-gate.py --arm` arms the session: on a UserPromptSubmit payload whose prompt invokes orchestrate-agent, and on a
+PostToolUse payload of the Skill tool that loaded orchestrate-agent (or ekit:orchestrate-agent) with no `agent_id` (a
+subagent's call carries one) and no `tool_response.success` of false.
 """
 import hashlib
 import json
@@ -49,6 +52,7 @@ KEEP_DAYS = 14
 TAIL = 400_000  # bytes of transcript read to find the last assistant message
 
 ARM = re.compile(r"(?:\A\s*|<command-name>)/(?:ekit:)?orchestrate-agent(?![\w-])")
+SKILLS = ("orchestrate-agent", "ekit:orchestrate-agent")  # the Skill tool's names for this skill
 FINISH = re.compile(r"^\s{0,3}#{1,6}\s*Finish:\s*(done|blocked)\b", re.M | re.I)
 
 
@@ -292,11 +296,23 @@ def done_verdict(top, check=None):
     return scenario_verdict(top) or commands_verdict(top, check)
 
 
+def skill_arms(data):
+    """True for the main agent's PostToolUse of the Skill tool that loaded orchestrate-agent. A subagent's payload
+    carries `agent_id`: it never arms the session, whose stop is the orchestrator's."""
+    if data.get("hook_event_name") != "PostToolUse" or data.get("tool_name") != "Skill" or "agent_id" in data:
+        return False
+    given, response = data.get("tool_input"), data.get("tool_response")
+    skill = given.get("skill") if isinstance(given, dict) else None
+    if isinstance(response, dict) and response.get("success") is False:
+        return False
+    return isinstance(skill, str) and skill.strip() in SKILLS
+
+
 def main():
     data = json.load(sys.stdin)
     session, cwd = data.get("session_id", "none"), data.get("cwd") or os.getcwd()
     if "--arm" in sys.argv:
-        if ARM.search(data.get("prompt") or ""):
+        if ARM.search(data.get("prompt") or "") or skill_arms(data):
             write(path(session, "armed"), "1")
         return
     baseline = "--baseline" in sys.argv

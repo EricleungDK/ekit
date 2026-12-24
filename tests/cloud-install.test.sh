@@ -18,6 +18,8 @@ has "$(jq -c '.hooks.SessionStart' "$S")" "session-start.py" "SessionStart added
 has "$(jq -c '.hooks.PostToolUseFailure' "$S")" "failure-match.py" "PostToolUseFailure added"
 eq "$(jq -c '.hooks.SubagentStop' "$S")" "null" "no SubagentStop gate"
 has "$(jq -c '.hooks.UserPromptSubmit' "$S")" "finish-gate.py\\\" --arm" "UserPromptSubmit arm added"
+eq "$(jq -r '.hooks.PostToolUse[0].matcher' "$S")" "Skill" "PostToolUse Skill matcher added"
+has "$(jq -c '.hooks.PostToolUse' "$S")" "finish-gate.py\\\" --arm" "PostToolUse arm added"
 [[ -f $R/.claude/skills/taste-it/drivers.md ]] && ok "taste-it sibling copied" || fail "taste-it sibling copied"
 lacks "$(cat "$S")" "CLAUDE_PLUGIN_ROOT" "no unresolved plugin var"
 

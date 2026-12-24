@@ -68,8 +68,19 @@ class Context(unittest.TestCase):
 
     def test_the_always_on_rules_stay(self):
         ctx = self.context()
-        self.assertIn("failure-triage", ctx)
-        self.assertNotIn("taste-it", ctx)
+        self.assertIn("- A test or check goes red → classify it with the failure-triage skill before editing code.", ctx)
+        self.assertIn("- Same blocker 3× (missing tool, auth, approval denied, quota)", ctx)
+        self.assertIn("- A denied or blocked command stays blocked: ask the user, keeping the exact command.", ctx)
+
+    def test_the_rules_point_the_main_agent_at_the_kit_skills(self):
+        """the orchestrate, taste-it and finish skills are named as working rules, so the agent loads them itself"""
+        ctx = self.context()
+        rules = ctx[ctx.index("[ekit] Working rules:"):ctx.index("[ekit] Entry command:")]
+        self.assertIn("\n- A GitHub issue or work with several acceptance criteria → the orchestrate-agent skill (main "
+                      "agent only: a subagent cannot spawn subagents).\n", rules)
+        self.assertIn("\n- Before calling a feature done in a repo with `.ekit/scenarios/` → the taste-it skill.\n", rules)
+        self.assertIn("\n- Before saying work with acceptance criteria is done or blocked → the finish skill's report.\n",
+                      rules)
 
 
 PLAN = ".ekit/stack-plan.toml"

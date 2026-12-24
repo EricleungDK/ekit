@@ -110,6 +110,48 @@ class TestArm(GateCase):
             self.runner.tree = (0, "T0")
             self.assertEqual(got is not None, armed, prompt)
 
+    def skill_armed(self, session, **payload):
+        """True when a PostToolUse payload, sent to --arm, arms the session (a stop on work then blocks)."""
+        self.hook("--baseline", session=session)
+        self.assertIsNone(self.hook("--arm", session=session, **payload))
+        self.runner.tree = (0, "T1")
+        got = self.stop(session=session)
+        self.runner.tree = (0, "T0")
+        return got is not None
+
+    def test_the_main_agent_loading_the_skill_arms(self):
+        # payloads captured from Claude Code 2.1.358: PostToolUse of the Skill tool, main agent
+        for skill in ("ekit:orchestrate-agent", "orchestrate-agent", " ekit:orchestrate-agent\n"):
+            self.assertTrue(self.skill_armed(
+                f"m-{abs(hash(skill))}", hook_event_name="PostToolUse", tool_name="Skill",
+                tool_input={"skill": skill}, tool_response={"success": True, "commandName": skill.strip()},
+                tool_use_id="toolu_1"), skill)
+
+    def test_a_subagent_loading_the_skill_never_arms(self):
+        self.assertFalse(self.skill_armed(
+            "sub", hook_event_name="PostToolUse", tool_name="Skill", tool_input={"skill": "ekit:orchestrate-agent"},
+            tool_response={"success": True, "commandName": "ekit:orchestrate-agent"}, tool_use_id="toolu_1",
+            agent_id="ae01fe3509bce16e6", agent_type="general-purpose"))
+
+    def test_only_the_orchestrate_skill_loaded_by_the_skill_tool_arms(self):
+        base = {"hook_event_name": "PostToolUse", "tool_name": "Skill", "tool_use_id": "toolu_1"}
+        for n, (over, why) in enumerate((
+                ({"tool_input": {"skill": "ekit:finish"}}, "another skill"),
+                ({"tool_input": {"skill": "ekit:orchestrate-agents"}}, "a longer name"),
+                ({"tool_input": {"skill": "ekit:taste-it"}}, "taste-it"),
+                ({"tool_input": {"skill": "x:orchestrate-agent"}}, "another plugin's skill"),
+                ({"tool_input": {"skill": "ekit:orchestrate-agent"}, "tool_name": "Bash"}, "another tool"),
+                ({"tool_input": {"skill": "ekit:orchestrate-agent"}, "hook_event_name": "PreToolUse"}, "another event"),
+                ({"tool_input": {"skill": "ekit:orchestrate-agent"}, "tool_response": {"success": False}}, "it failed"),
+                ({"tool_input": {"command": "ekit:orchestrate-agent"}}, "no skill key"),
+                ({"tool_input": {"skill": ["ekit:orchestrate-agent"]}}, "not a string"),
+                ({"tool_input": "ekit:orchestrate-agent"}, "input not an object"))):
+            self.assertFalse(self.skill_armed(f"n{n}", **dict(base, **over)), why)
+
+    def test_a_skill_payload_without_a_response_still_arms(self):
+        self.assertTrue(self.skill_armed("r", hook_event_name="PostToolUse", tool_name="Skill",
+                                         tool_input={"skill": "ekit:orchestrate-agent"}))
+
 
 class TestWork(GateCase):
     def test_no_change_since_session_start_is_allowed(self):
