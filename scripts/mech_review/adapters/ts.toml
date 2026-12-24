@@ -168,11 +168,12 @@ when = { file = "package.json", tables = ["dependencies", "devDependencies"], ha
 separator = " "
 
 # vitest: any other command; `run` is put in after the vitest word when missing (else at the end). Its -t matches the
-# full name with describe and test joined by a space (vitest 2.1.9, 3.2.7), as jest's does
+# full name with describe and test joined by a space up to 4.1.12, as jest's does, and by " > " from 5.0.0: this takes
+# both (#236)
 [[run.runner]]
 name = "vitest"
 subcommand = { word = "run", after = "vitest" }
-separator = " "
+separator = "( >)? "
 
 # R0's census (#21): `vitest list` prints `<file> > <Describe> > <test>` per test it collects (skipped ones are not
 # listed); jest lists files only, so a jest checkout has no census

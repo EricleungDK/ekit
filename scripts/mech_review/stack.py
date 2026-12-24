@@ -1569,16 +1569,17 @@ class TsAdapter(Adapter):
             os.symlink(os.path.abspath(src), dst)
 
     def test_argv(self, cmd, path, name):
-        """one named test: the file, then `-t <anchored name>` (both runners match -t as a regex on the full name: the
-        describe and test names joined with a space, in vitest 2.1.9 and 3.2.7 and in jest 29.7.0; the adapter's own
-        name joins them with ` > `); `it.each` placeholders match any value."""
+        """one named test: the file, then `-t <anchored name>`. Both runners match -t as a regex on the full name, its
+        describe and test names joined: with a space in jest 29.7.0 and in vitest up to 4.1.12, with ` > ` (as in the
+        adapter's own name) in vitest from 5.0.0. Which vitest runs is not known here, so its pattern takes both (#236).
+        `it.each` placeholders match any value."""
         argv = shlex.split(cmd)
         jest = any("jest" in a for a in argv)
         if not jest and "run" not in argv:
             at = next((i for i, a in enumerate(argv) if "vitest" in a), len(argv) - 1)
             argv = argv[:at + 1] + ["run"] + argv[at + 1:]
-        segments = name.split(" > ")
-        full = " ".join(_ts_pattern(seg) for seg in segments)
+        joint = " " if jest else "( >)? "
+        full = joint.join(_ts_pattern(seg) for seg in name.split(" > "))
         return argv + [path, "-t", f"^{full}$"]
 
     name_placeholders = JS_PLACEHOLDER
