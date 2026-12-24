@@ -128,6 +128,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Finish gate armed by the Skill tool: `finish-gate.py --arm` on a `PostToolUse` payload of the Skill tool that loaded `orchestrate-agent` or `ekit:orchestrate-agent` arms the session; one with `agent_id` (a subagent) or `tool_response.success` false never does; [CI doc](mech-review-ci.md#developer-machine).
 
+- R3 mutated files (#246): done: a shard that uses the baseline's stats uses the files mutmut mutated there too and generates none again; missing or damaged ones, or a file without all three of its files, are generated as before.
+
 ## Contents
 
 1. [Good test](#1-good-test)
