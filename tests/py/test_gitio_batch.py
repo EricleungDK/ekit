@@ -141,6 +141,12 @@ class Read(Repo):
                 with self.subTest(said=said, paths=paths):
                     self.assertEqual(gitio.batch(self.repo, [(sha, p) for p in paths]), {})
 
+    def test_a_size_that_runs_to_the_end_of_the_output_hides_no_file_after_it(self):
+        sha = self.commit({"bad": b"hello", "z": b"zz"})
+        after = f"\n{gitio.git(self.repo, 'rev-parse', sha + ':z').strip()} blob 2\nzz".encode()
+        self.rewrite(sha, "bad", zlib.compress(b"blob %d\0hello" % len(b"hello" + after)))
+        self.assertEqual(gitio.batch(self.repo, [(sha, "bad"), (sha, "z")]), {})
+
 
 def checks(name, value):
     """a test file's bytes: one test, test_<name>, that <name>() is value"""

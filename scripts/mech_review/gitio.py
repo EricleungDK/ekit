@@ -127,6 +127,8 @@ def batch(repo, wanted):
     got, at = {}, 0
     for key in asked:
         line = out[at:out.find(b"\n", at) + 1]
+        if not line:
+            return {}
         found, at = FOUND.fullmatch(line), at + len(line)
         got[key] = None
         if found:
