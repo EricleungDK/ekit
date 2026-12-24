@@ -1,0 +1,6 @@
+import { expect, test } from "vitest";
+import { total } from "../src/prices";
+
+test("total adds every line", () => {
+  expect(total([[2, 150], [1, 99]])).toBe(399);
+});

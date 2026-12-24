@@ -17,11 +17,13 @@ import scoreboard
 LOG = ("when\tticket\tmetric\tbefore\tafter\tnote\n"
        "2026-12-23T10:00:00Z\tbaseline\tsuite_s\t\t400\t\n"
        "2026-12-23T10:00:00Z\tbaseline\tgate_min\t\t50\t\n"
+       "2026-12-23T11:00:00Z\tbaseline\tuser_s\t\t60\t\n"
        "2026-12-23T10:00:00Z\tbaseline\twait_min\t\t40\t\n"
        "2026-12-23T10:00:00Z\tbaseline\tjob_min\t\t100\t\n"
        "2026-12-23T10:00:00Z\tbaseline\tover_15\t\t5\t\n"
        "2026-12-24T10:00:00Z\t#1\tgate_min\t50\t30\t\n"
-       "2026-12-25T10:00:00Z\t#2\tgate_min\t30\t20\t\n")
+       "2026-12-25T10:00:00Z\t#2\tgate_min\t30\t20\t\n"
+       "2026-12-25T10:00:00Z\t#2\tuser_s\t60\t45\t\n")
 BUSY = "def busy(a):\n" + "".join(f"    if a == {n}:\n        return {n}\n" for n in range(15))  # 15 ifs: 16
 
 
@@ -89,10 +91,11 @@ class Scoreboard(unittest.TestCase):
 
     def test_each_measure_shows_its_values_since_the_baseline(self):
         rc, out = self.board(github)
-        self.assertEqual([line.split() for line in out.splitlines()[:6]],
+        self.assertEqual([line.split() for line in out.splitlines()[:7]],
                          [["baseline", "now", "target", "newest", "first"],
                           ["suite_s", "400", "250", "80.0", "300", "200"],
                           ["gate_min", "50", "20", "10.0", "20"],  # each row replaces the one before
+                          ["user_s", "60", "45", "12.0", "45"],
                           ["wait_min", "40", "40", "8.0", "50", "30"],  # to the end of the last job that ran
                           ["job_min", "100", "53", "20.0", "66", "40"],  # 10 + 30 + 0.5 + 25, and 10 + 30
                           ["over_15", "5", "1", "1.0", "1"]])
@@ -108,8 +111,8 @@ class Scoreboard(unittest.TestCase):
     def test_nothing_since_the_baseline_is_a_dash_and_says_so(self):
         self.write(".ekit/loop/log.tsv", LOG[:LOG.index("2026-12-24")])
         rc, out = self.board(lambda path: {"workflow_runs": []})
-        self.assertEqual([line.split()[:3] for line in out.splitlines()[1:5]],
-                         [["suite_s", "400", "-"], ["gate_min", "50", "-"], ["wait_min", "40", "-"],
+        self.assertEqual([line.split()[:3] for line in out.splitlines()[1:6]],
+                         [["suite_s", "400", "-"], ["gate_min", "50", "-"], ["user_s", "60", "-"], ["wait_min", "40", "-"],
                           ["job_min", "100", "-"]])
         self.assertIn("minutes per job: no code PR has passed CI since the baseline\n", out)
         self.assertIn("slowest modules: no suite has passed on main since the baseline\n", out)
@@ -120,12 +123,12 @@ class Scoreboard(unittest.TestCase):
             raise OSError(f"gh api {path.split('?')[0]}: HTTP 403")
 
         with open(os.path.join(_kit.ROOT, ".ekit", "loop", "log.tsv"), encoding="utf-8") as f:
-            self.write(".ekit/loop/log.tsv", f.read())  # the committed log: its rows name the same five measures
+            self.write(".ekit/loop/log.tsv", f.read())  # the committed log: its rows name the same six measures
         rc, out = self.board(refused)
-        rows = {line.split()[0]: line.split()[2] for line in out.splitlines()[1:6]}
+        rows = {line.split()[0]: line.split()[2] for line in out.splitlines()[1:7]}
         self.assertEqual({k: rows[k] for k in ("suite_s", "wait_min", "job_min")},
                          {"suite_s": "?", "wait_min": "?", "job_min": "?"})
-        self.assertEqual(sorted(rows), ["gate_min", "job_min", "over_15", "suite_s", "wait_min"])
+        self.assertEqual(sorted(rows), ["gate_min", "job_min", "over_15", "suite_s", "user_s", "wait_min"])
         self.assertIn("suites: not read: gh api actions/workflows/tests.yml/runs: HTTP 403\n", out)
         self.assertEqual(rc, 1)
 

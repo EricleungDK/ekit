@@ -1,0 +1,18 @@
+use shop::stock::reserve;
+use std::{thread::sleep, time::Duration};
+
+#[test]
+fn reserve_takes_it_from_the_stock() {
+    assert_eq!(reserve(3, 2), Some(1));
+}
+
+#[test]
+fn reserve_refuses_more_than_there_is() {
+    assert_eq!(reserve(1, 2), None);
+}
+
+#[test]
+fn reserve_after_a_slow_delivery() {
+    sleep(Duration::from_millis(500)); // every real suite has a slow test
+    assert_eq!(reserve(5, 5), Some(0));
+}

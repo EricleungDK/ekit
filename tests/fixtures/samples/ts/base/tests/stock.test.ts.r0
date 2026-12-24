@@ -1,0 +1,15 @@
+import { expect, test } from "vitest";
+import { reserve } from "../src/stock";
+
+test("reserve takes it from the stock", () => {
+  expect(reserve({ mug: 3 }, "mug", 2)).toEqual({ mug: 1 });
+});
+
+test("reserve refuses more than there is", () => {
+  expect(() => reserve({ mug: 1 }, "mug", 2)).toThrow("not enough mug");
+});
+
+test("reserve after a slow delivery", async () => {
+  await new Promise((done) => setTimeout(done, 500)); // every real suite has a slow test
+  expect(reserve({ mug: 5 }, "mug", 5)).toEqual({ mug: 0 });
+});

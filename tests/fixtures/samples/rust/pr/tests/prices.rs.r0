@@ -1,0 +1,28 @@
+use shop::prices::{discount, shipping, total};
+
+#[test]
+fn total_adds_every_line() {
+    assert_eq!(total(&[(2, 150), (1, 99)]), 399);
+}
+
+#[test]
+fn members_get_ten_percent_off() {
+    assert_eq!(discount(5000, true), 4500);
+    assert_eq!(discount(4999, true), 4999);
+}
+
+#[test]
+fn everyone_gets_five_percent_off_a_big_order() {
+    assert_eq!(discount(20000, false), 19000);
+}
+
+#[test]
+fn a_started_kilo_counts() {
+    assert_eq!(shipping(1001, false), 400);
+    assert_eq!(shipping(1000, false), 300);
+}
+
+#[test]
+fn express_doubles_it() {
+    assert_eq!(shipping(500, true), 600);
+}

@@ -1,0 +1,5 @@
+def reserve(stock, name, quantity):
+    """the stock left once quantity of name is taken"""
+    if quantity > stock.get(name, 0):
+        raise ValueError(f"not enough {name}")
+    return {**stock, name: stock[name] - quantity}

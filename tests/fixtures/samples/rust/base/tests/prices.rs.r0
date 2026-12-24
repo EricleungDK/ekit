@@ -1,0 +1,6 @@
+use shop::prices::total;
+
+#[test]
+fn total_adds_every_line() {
+    assert_eq!(total(&[(2, 150), (1, 99)]), 399);
+}

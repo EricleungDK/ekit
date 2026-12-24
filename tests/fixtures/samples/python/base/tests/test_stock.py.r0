@@ -1,0 +1,19 @@
+import time
+
+import pytest
+
+from shop.stock import reserve
+
+
+def test_reserve_takes_it_from_the_stock():
+    assert reserve({"mug": 3}, "mug", 2) == {"mug": 1}
+
+
+def test_reserve_refuses_more_than_there_is():
+    with pytest.raises(ValueError):
+        reserve({"mug": 1}, "mug", 2)
+
+
+def test_reserve_after_a_slow_delivery():
+    time.sleep(0.5)  # every real suite has a slow test
+    assert reserve({"mug": 5}, "mug", 5) == {"mug": 0}

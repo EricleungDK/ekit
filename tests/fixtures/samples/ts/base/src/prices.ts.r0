@@ -1,0 +1,4 @@
+/** the sum of quantity times unit price, in cents */
+export function total(lines: [number, number][]): number {
+  return lines.reduce((sum, [quantity, cents]) => sum + quantity * cents, 0);
+}

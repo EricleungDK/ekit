@@ -1,0 +1,5 @@
+from shop.prices import total
+
+
+def test_total_adds_every_line():
+    assert total([(2, 150), (1, 99)]) == 399

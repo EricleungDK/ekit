@@ -1,0 +1,19 @@
+def total(lines):
+    """the sum of quantity times unit price, in cents"""
+    return sum(quantity * cents for quantity, cents in lines)
+
+
+def discount(cents, member):
+    """10% off from 50.00 for members, 5% off from 100.00 for everyone else"""
+    if member and cents >= 5000:
+        return cents - cents // 10
+    if cents >= 10000:
+        return cents - cents // 20
+    return cents
+
+
+def shipping(grams, express):
+    """3.00 for the first kilo and 1.00 for each further one started; express doubles it"""
+    kilos = max(1, -(-grams // 1000))
+    cents = 300 + 100 * (kilos - 1)
+    return cents * 2 if express else cents
