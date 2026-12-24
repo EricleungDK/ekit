@@ -60,6 +60,11 @@ class R2File(unittest.TestCase):
         self.check(["import sys\nimport pytest\n\n", "@pytest.mark.skip\n", old],
                    ["import sys\nimport pytest\n\n", '@pytest.mark.skipif(sys.platform == "win32", reason="POSIX only")\n', old])
 
+    def test_a_rename_with_changed_asserts_keeps_the_skip_it_had(self):
+        skip = "import pytest\n\n\n@pytest.mark.skip\n"
+        self.check([skip, src("test_old", "bill.sum == 3", body=BODY)], [skip, src("test_new", "note.sum == 4", body=BODY)],
+                   renamed("test_old", "test_new"))
+
     def test_should_panic_on_a_test_the_base_has_is_one_confirm(self):
         old = "#[test]\nfn refunds() { assert!(refund(5)); }\n"
         new = "#[test]\n#[should_panic]\nfn refuses() { refund(9); }\n"
