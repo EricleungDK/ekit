@@ -7,3 +7,4 @@ when	ticket	metric	before	after	note
 2026-12-23T18:00:00Z	baseline	over_15		114	functions in scripts/
 2026-12-23T22:34:00Z	232	suite_s	382	292	CI, medians: 346 419 on main, 267 316 on PR #233; its own measure, CPU seconds of test_java_generated.py, 3 runs each: 395 to 234
 2026-12-23T22:34:00Z	232	gate_min	47	11	4 CPUs, R3 had nothing to test (only tests changed): not comparable with the baseline, which ran it
+2026-12-24T09:32:40Z	239	suite_s	346	279	CI: median of main's last 5 (357 260 345 346 419) against PR #240's first run, inside main's spread; its own measure, CPU seconds of the two ci-doctor eval modules, medians of 3 runs each: 239 to 128

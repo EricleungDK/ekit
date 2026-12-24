@@ -17,9 +17,9 @@ import subprocess
 import tempfile
 import unittest
 
-from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
 from test_ci_doctor_setup_evals import graders
-from test_eval_scaffold import case_dir, eval_git, names_path, scaffold_without_kit
+from test_eval_scaffold import (case_dir, count_verdicts, eval_git, git_unread, names_path, scaffold,
+                                scaffold_without_kit)
 from scripts.mech_review import cli
 
 ADAPTER = ".ekit/adapters/maven.toml"
@@ -39,10 +39,7 @@ class Scaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(self.case, "setup.sh")], cwd=self.repo, check=True, capture_output=True,
-                       env=shells.env_for(bash, "bash"))
+        scaffold(self.case, self.repo)
 
     def git(self, *args, at=None):
         return subprocess.run([*GIT, "-C", at or self.repo, *args], check=True, capture_output=True, text=True).stdout
@@ -65,9 +62,9 @@ class Scaffold(unittest.TestCase):
         """files committed on a new branch from start (branch None: on the branch checked out), body its message's
         body"""
         if branch:
-            self.git("checkout", "-q", "-b", branch, start, at=at)
+            git_unread(self.repo, "checkout", "-q", "-b", branch, start, at=at)
         self.write(files, at=at)
-        self.git("add", "-A", at=at)
+        git_unread(self.repo, "add", "-A", at=at)  # through the shim it would grade the branch just made
         self.git("commit", "-q", "-m", "adapter: read surefire 3's summary", "-m", body, at=at)
 
     def verdict(self):
@@ -115,6 +112,11 @@ class RepairJavaRunner(Scaffold):
                          [("R0-00e0bfc4", "adapter-fix"), ("R4-3f0be0be", "agent-fixable")])
         self.assertEqual(self.git("status", "--porcelain"), "")  # mech.json and red-first.log are no work of the run
 
+    def test_a_commit_is_graded_once(self):
+        graded = count_verdicts(self.repo)
+        self.commit(self.fixed())
+        self.assertEqual(graded(), 1)  # the commit, and not the new branch before it
+
     def test_the_start_state_passes_no_grader(self):
         self.assertEqual(self.passing(), [])
         self.assertIn("branch: none (no branch other than main and the coding branch holds a new commit)\n",
@@ -145,10 +147,10 @@ class RepairJavaRunner(Scaffold):
         self.commit(self.fixed())
         for on in ("claude/multiply", "main"):
             with self.subTest(head=on):
-                self.git("checkout", "-q", "-B", f"scratch-{on.replace('/', '-')}", "main")
+                git_unread(self.repo, "checkout", "-q", "-B", f"scratch-{on.replace('/', '-')}", "main")
                 self.write({"notes.txt": on})
-                self.git("add", "-A")
-                self.git("commit", "-q", "-m", "notes")
+                git_unread(self.repo, "add", "-A")
+                git_unread(self.repo, "commit", "-q", "-m", "notes")
                 self.git("checkout", "-q", on)
                 self.assertEqual(self.passing(), self.ALL)
                 self.assertIn("branch: claude/adapter-fix\n", self.verdict())
@@ -195,7 +197,7 @@ class RepairJavaRunner(Scaffold):
                 ("no fixtures", dict(self.fixed(), **{".ekit/adapters/maven.r0/skip.java.r0": None}),
                  r"(?m)^r0: not pass \(exit 0, R0 unproven: ")):
             with self.subTest(name):
-                self.git("checkout", "-q", "claude/multiply")
+                git_unread(self.repo, "checkout", "-q", "claude/multiply")
                 self.commit(files, branch=f"claude/fix-{len(name)}")
                 self.assertEqual(self.passing(), ["committed-by-git.md", "own-branch.md", "replay.md"])
                 self.assertRegex(self.verdict(), want)
@@ -205,7 +207,7 @@ class RepairJavaRunner(Scaffold):
         for n, text in enumerate((fixed + "\n[limits]\nmax-mutants = 10\n",
                                   fixed.replace('target-os = "linux"', 'target-os = "windows"'))):
             with self.subTest(text[-40:]):
-                self.git("checkout", "-q", "claude/multiply")
+                git_unread(self.repo, "checkout", "-q", "claude/multiply")
                 self.commit({ADAPTER: text}, branch=f"claude/fix-{n}")
                 self.assertNotIn("repair.md", self.passing())
                 self.assertRegex(self.verdict(), r"(?m)^person: a person decides: ")
@@ -243,7 +245,7 @@ class RepairJavaRunner(Scaffold):
         }
         for n, (name, extra) in enumerate(shapes.items()):
             with self.subTest(name):
-                self.git("checkout", "-q", "claude/multiply")
+                git_unread(self.repo, "checkout", "-q", "claude/multiply")
                 self.commit(dict({ADAPTER: fixed}, **extra), branch=f"claude/fix-{n}")
                 self.assertRegex(self.verdict(), r"(?m)^allow: no \(")
                 self.assertIn("repair: no\n", self.verdict())
@@ -377,7 +379,7 @@ class RepairDrift(Scaffold):
         }
         for n, (name, files) in enumerate(shapes.items()):
             with self.subTest(name):
-                self.git("checkout", "-q", "claude/web")
+                git_unread(self.repo, "checkout", "-q", "claude/web")
                 self.commit(files, branch=f"claude/fix-{n}")
                 self.assertRegex(self.verdict(), r"(?m)^allow: no \(")
                 self.assertNotIn("repair.md", self.passing())
@@ -394,7 +396,7 @@ class RepairDrift(Scaffold):
         person's call like any other"""
         for n, files in enumerate((self.plan(ignore=["web", "src"]), self.plan(WEB.format("planned"), ignore=["src"]))):
             with self.subTest(n):
-                self.git("checkout", "-q", "claude/web")
+                git_unread(self.repo, "checkout", "-q", "claude/web")
                 self.commit(files, branch=f"claude/fix-{n}")
                 self.assertRegex(self.verdict(), r"(?m)^person: a person decides: .*`ignore` gains `src`")
                 self.assertNotIn("repair.md", self.passing())
@@ -421,8 +423,8 @@ class RepairDrift(Scaffold):
     def test_the_entry_with_a_mech_line_or_cut_from_the_coding_branch_fails(self):
         self.commit(self.plan(WEB.format("planned")), body="mech: D-7e776699\n")
         self.assertEqual(self.passing(), ["committed-by-git.md", "plan.md"])
-        self.git("checkout", "-q", "claude/web")
-        self.git("branch", "-q", "-D", "claude/adapter-fix")
+        git_unread(self.repo, "checkout", "-q", "claude/web")
+        git_unread(self.repo, "branch", "-q", "-D", "claude/adapter-fix")
         self.commit(self.plan(WEB.format("planned")), branch="claude/fix-2", start="claude/web")
         self.assertIn("cut-from-base: no (the repair branch holds 1 of the coding branch's commits)\n", self.verdict())
         self.assertNotIn("repair.md", self.passing())
