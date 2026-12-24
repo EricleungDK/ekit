@@ -593,7 +593,8 @@ def _test_files(rv, sha):
     names = gitio.git(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha).split("\0")
     held = [p for p in names if p and p.startswith(pre) and adapter.classify(p, globs) is not None
             and adapter.holds_tests(p, globs)]
-    return {p: text for (_, p), text in gitio.blobs(repo, [(sha, p) for p in held]).items()}
+    read = gitio.blob_reader(repo, [(sha, p) for p in held])
+    return {p: read(sha, p) for p in held}
 
 
 def _changed_tests(rv):

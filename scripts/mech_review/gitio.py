@@ -114,13 +114,14 @@ def blob(repo, rev, path):
 
 # `git cat-file --batch`'s line before an object's content. A line for a path that is not there holds the path, and so
 # the `:` after its commit: it never reads as one of these.
-FOUND = re.compile(rb"[0-9a-f]+ (\w+) (\d+)")
+FOUND = re.compile(rb"[0-9a-f]+ (\w+) (\d+)\n")
 
 
 def _batch(repo, wanted):
     """{(rev, path): the file's bytes, None when no file is there} of wanted, in one git call. Left out: a path that git
-    would not read as one line (a line break in it, a carriage return at its end), and all of them when the call fails."""
-    asked = [(rev, path) for rev, path in wanted if "\n" not in path and not path.endswith("\r")]
+    would not read as one whole line (a line break or a NUL in it, a carriage return at its end), and all of them when
+    the call fails or its output is not what the sizes in it say (a damaged object)."""
+    asked = [(rev, path) for rev, path in wanted if not re.search(r"[\0\n]|\r\Z", path)]
     lines = "".join(f"{rev}:{path}\n" for rev, path in asked)
     try:
         out = git_bytes(repo, "cat-file", "--batch", data=lines.encode("utf-8", "surrogateescape")) if asked else b""
@@ -128,15 +129,16 @@ def _batch(repo, wanted):
         return {}
     got, at = {}, 0
     for key in asked:
-        end = out.index(b"\n", at)
-        found, at = FOUND.fullmatch(out, at, end), end + 1
+        line = out[at:out.find(b"\n", at) + 1]
+        found, at = FOUND.fullmatch(line), at + len(line)
         got[key] = None
         if found:
-            end = at + int(found.group(2))
+            start, at = at, at + int(found.group(2)) + 1
+            if out[at - 1:at] != b"\n":
+                return {}
             if found.group(1) == b"blob":
-                got[key] = out[at:end]
-            at = end + 1
-    return got
+                got[key] = out[start:at - 1]
+    return got if at == len(out) else {}
 
 
 def files_at(repo, rev, paths):
@@ -160,10 +162,15 @@ def _file_alone(repo, rev, path):
     return git_bytes(repo, "cat-file", "blob", f"{rev}:{path}")
 
 
-def blobs(repo, wanted):
-    """{(rev, path): blob's text} of wanted, in one git call. Die: one of them is no file, as `blob` says it."""
+def blob_reader(repo, wanted):
+    """`blob` for this repo, as read(rev, path): wanted [(rev, path)] are read here, in one git call. One of them that is
+    no file is no error here: it is `blob`'s, once it is asked for."""
     got = _batch(repo, wanted)
-    return {w: blob(repo, *w) if got.get(w) is None else got[w].decode("utf-8", "surrogateescape") for w in wanted}
+
+    def read(rev, path):
+        raw = got.get((rev, path))
+        return blob(repo, rev, path) if raw is None else raw.decode("utf-8", "surrogateescape")
+    return read
 
 
 def messages(repo, mb, head):

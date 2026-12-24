@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from . import cochange
-from .gitio import added_lines, blob, blobs, changes, messages
+from .gitio import added_lines, blob, blob_reader, changes, messages
 from .globs import any_glob
 from .parser_cmd import NOTE_MAX, ParserError, oneline
 from .report import entry
@@ -52,7 +52,8 @@ def r2(rv, protected_globs, rules=(), linked=()):
     spec = spec_reversed(messages(repo, mb, head), set(linked)) if linked else {}
     changed = changes(repo, mb, head)
     entries += stack_free(repo, mb, head, protected_globs, rules, changed)
-    for ch, (old, new, before, after) in zip(changed, _sources(rv, adapter, changed)):
+    sources, text = _sources(rv, adapter, changed)
+    for ch, (old, new) in zip(changed, sources):
         cfg_path = ch.new or ch.old
         what = adapter.mutation_config(cfg_path, lambda: (blob(repo, mb, ch.old) if ch.old else None,
                                                           blob(repo, head, ch.new) if ch.new else None))
@@ -64,22 +65,25 @@ def r2(rv, protected_globs, rules=(), linked=()):
         if (old is None and new is None) or failed:
             continue
         try:
-            files += r2_file(adapter, test_globs, old, new, before, after, {ln for ln, _ in added.get(new, [])}, spec)
+            files += r2_file(adapter, test_globs, old, new,
+                             text(mb, old), text(head, new),
+                             {ln for ln, _ in added.get(new, [])}, spec)
         except ParserError as e:
             failed = parser_entry(new or old, e)
     return entries + ([failed] if failed else _one_file_only(files))
 
 
 def _sources(rv, adapter, changed):
-    """[(old, new, before, after)] of the changes: each side's path when it is a source file of the stack, else None, and
-    its text (None with no path). A source file renamed to a non-source path is a deletion; a non-source file renamed to
-    source is an addition."""
+    """([(old, new)] of the changes, text(rev, path)). Each side's path when it is a source file of the stack, else None:
+    a source file renamed to a non-source path is a deletion; a non-source file renamed to source is an addition. text:
+    the file's text at rev, None with no path; all of them come from one git call, made here."""
     def source(path):
         return path if path and adapter.classify(path, rv.test_globs) is not None else None
 
-    sides = [((rv.mb, source(ch.old)), (rv.head, source(ch.new))) for ch in changed]
-    texts = blobs(rv.repo, [side for pair in sides for side in pair if side[1]])
-    return [(old[1], new[1], texts.get(old), texts.get(new)) for old, new in sides]
+    sources = [(source(ch.old), source(ch.new)) for ch in changed]
+    read = blob_reader(rv.repo, [(rv.mb, old) for old, _ in sources if old] +
+                       [(rv.head, new) for _, new in sources if new])
+    return sources, lambda rev, path: read(rev, path) if path else None
 
 
 def stack_free(repo, mb, head, protected_globs, rules=(), changed=None):

@@ -1,15 +1,19 @@
 """The files a check reads from git come in one git call, however many they are (#248), and read as they did one by one:
-gitio.files_at and gitio.blobs, and the checks that use them (R2, an adapter file's R0 proof, R0's census)."""
+gitio.files_at and gitio.blob_reader, and the checks that use them (R2, an adapter file's R0 proof, R0's census)."""
 import os
+import random
 import shutil
 import subprocess
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 import _kit
 from scripts.mech_review import gitio, r0_runtime, stack_plan
-from scripts.mech_review.stack import ADAPTERS
+from scripts.mech_review.parser_cmd import ParserError
+from scripts.mech_review.r2 import r2
+from scripts.mech_review.stack import ADAPTERS, PythonAdapter
 
 FILE, LINK, SUBMODULE = "100644", "120000", "160000"
 ODD = "od\udcffd.txt"  # a file name that is no UTF-8
@@ -75,9 +79,16 @@ class Read(Repo):
         self.assertEqual(made, [["--batch"], ["-t", f"{sha}:a\nb"], ["blob", f"{sha}:a\nb"], ["-t", f"{sha}:end\r"],
                                 ["blob", f"{sha}:end\r"], ["-t", f"{sha}:d\ne"], ["-t", f"{sha}:no\nne"]])
 
+    def test_a_name_with_a_nul_is_never_read_as_the_name_before_it(self):
+        """git ends its input line there: it would answer with the file `a`"""
+        sha = self.commit({"a": b"a"})
+        for call in (gitio.file_at, lambda repo, rev, path: gitio.blob_reader(repo, [(rev, path)])(rev, path)):
+            with self.assertRaisesRegex(ValueError, "null byte"):
+                call(self.repo, sha, "a\0b")
+
     def test_no_path_asks_git_nothing(self):
         self.assertEqual(self.reads(gitio.files_at, self.repo, "HEAD", []), ({}, []))
-        self.assertEqual(self.reads(gitio.blobs, self.repo, []), ({}, []))
+        self.assertEqual(self.reads(gitio.blob_reader, self.repo, [])[1], [])
 
     def test_file_at_is_one_file_or_none(self):
         sha = self.commit({"a": b"\xffa", "d/b": b"b"})
@@ -89,39 +100,71 @@ class Read(Repo):
         with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": os.path.dirname(self.repo)}):
             self.assertEqual(gitio.files_at(self.repo, "HEAD", ["a", "b"]), {"a": None, "b": None})
             with self.assertRaisesRegex(gitio.Die, "not a git repository"):
-                gitio.blobs(self.repo, [("HEAD", "a")])
+                gitio.blob_reader(self.repo, [("HEAD", "a")])("HEAD", "a")
 
-    def test_blobs_are_the_texts_of_several_commits(self):
-        old = self.commit({"a": b"\xffone\r\n", "b": b"b"})
+    def test_a_reader_gives_the_texts_of_several_commits(self):
+        old = self.commit({"a": b"\xffone\r\n", "b": b"b", "c": b"c"})
         new = self.commit({"a": b"two"})
-        got, made = self.reads(gitio.blobs, self.repo, [(old, "a"), (new, "a"), (old, "b"), (old, "a")])
-        self.assertEqual(got, {(old, "a"): "\udcffone\r\n", (new, "a"): "two", (old, "b"): "b"})
+        read, made = self.reads(gitio.blob_reader, self.repo, [(old, "a"), (new, "a"), (old, "b"), (old, "a")])
         self.assertEqual(made, [["--batch"]])
+        got, made = self.reads(lambda: [read(old, "a"), read(new, "a"), read(old, "b")])
+        self.assertEqual((got, made), (["\udcffone\r\n", "two", "b"], []))
+        self.assertEqual(read(old, "c"), "c")  # one it was not told of
 
-    def test_a_text_that_is_not_there_is_gits_error_as_for_one(self):
+    def test_a_text_that_is_not_there_is_gits_error_once_it_is_asked_for(self):
         sha = self.commit({"a": b"a", "d/b": b"b"})
+        read = gitio.blob_reader(self.repo, [(sha, "gone"), (sha, "d"), (sha, "a")])
+        self.assertEqual(read(sha, "a"), "a")
         for path in ("gone", "d"):
             with self.subTest(path):
                 with self.assertRaises(gitio.Die) as one:
                     gitio.blob(self.repo, sha, path)
                 with self.assertRaises(gitio.Die) as several:
-                    gitio.blobs(self.repo, [(sha, "a"), (sha, path)])
+                    read(sha, path)
                 self.assertEqual(str(several.exception), str(one.exception))
+
+    def outcome(self, call, *args):
+        try:
+            return call(self.repo, *args)
+        except gitio.Die as e:
+            return str(e)
+
+    def object_path(self, oid):
+        return os.path.join(self.repo, ".git", "objects", oid[:2], oid[2:])
+
+    def rewrite(self, sha, path, raw):
+        """the object of the file at path holds raw instead"""
+        at = self.object_path(gitio.git(self.repo, "rev-parse", f"{sha}:{path}").strip())
+        os.chmod(at, 0o644)
+        with open(at, "wb") as f:
+            f.write(raw)
 
     def test_a_damaged_object_stops_no_other_file(self):
         """git ends the one call at the damaged file: each is then read alone, and that one alone is the error"""
-        sha = self.commit({"a": b"a", "bad": b"b" * 9000, "z": b"z"})
-        oid = gitio.git(self.repo, "rev-parse", f"{sha}:bad").strip()
-        path = os.path.join(self.repo, ".git", "objects", oid[:2], oid[2:])
-        os.chmod(path, 0o644)
-        with open(path, "r+b") as f:
-            f.truncate(20)
-        self.assertEqual(gitio.files_at(self.repo, sha, ["a", "z"]), {"a": b"a", "z": b"z"})
+        noise = random.Random(248).randbytes(9000)  # no shorter once compressed: the cut leaves its header whole
+        sha = self.commit({"a": b"a", "bad": noise, "z": b"z"})
+        self.rewrite(sha, "bad", zlib.compress(b"blob 9000\0" + noise)[:5000])
         with self.assertRaises(gitio.Die) as one:
             gitio.blob(self.repo, sha, "bad")
         with self.assertRaises(gitio.Die) as several:
-            gitio.blobs(self.repo, [(sha, "a"), (sha, "bad"), (sha, "z")])
+            gitio.files_at(self.repo, sha, ["a", "bad", "z"])
         self.assertEqual(str(several.exception), str(one.exception))
+        read = gitio.blob_reader(self.repo, [(sha, "a"), (sha, "bad"), (sha, "z")])
+        self.assertEqual((read(sha, "a"), read(sha, "z")), ("a", "z"))
+
+    def test_an_object_of_another_size_than_it_says_reads_as_it_does_alone(self):
+        text = b"hel\nlo"
+        for said in (3, 4, 5, 7, 8, 100000):
+            sha = self.commit({"a": b"a", f"bad{said}": text + b"%d" % said, "z": b"z"})
+            bad = f"bad{said}"
+            self.rewrite(sha, bad, zlib.compress(b"blob %d\0" % said + text))
+            alone = self.outcome(gitio._file_alone, sha, bad)
+            for paths in ([bad], [bad, "gone"], ["a", bad, "z"]):
+                with self.subTest(said=said, paths=paths):
+                    got = self.outcome(gitio.files_at, sha, paths)
+                    self.assertEqual(got[bad] if isinstance(got, dict) else got, alone)
+                    if isinstance(got, dict) and "z" in paths:
+                        self.assertEqual((got["a"], got["z"]), (b"a", b"z"))
 
 
 def checks(name, value):
@@ -158,6 +201,19 @@ class Checks(Repo):
         self.assertIn("test fn `test_k8` removed", out)
         self.assertIn("file does not parse", out)
         self.assertNotIn("base file does not parse", out)
+
+    def test_a_file_r2_never_reaches_is_no_error(self):
+        """a parser that fails ends R2's reading: the submodule after it, no file to read, is then nobody's error"""
+        class NoParser(PythonAdapter):
+            def parse_error(self, text):
+                raise ParserError("not installed")
+
+        base = self.commit({"a.py": b"x = 1\n"})
+        head = self.commit({"a.py": b"x = 2\n", "z.py": (SUBMODULE, None)}, base)
+        got = r2(gitio.Review(self.repo, base, head, NoParser(), ["tests/**"]), [])
+        self.assertEqual([(e["check"], e["file"]) for e in got], [("CI", "a.py")])
+        with self.assertRaises(gitio.Die):  # with a parser that works, R2 reaches it
+            r2(gitio.Review(self.repo, base, head, PythonAdapter(), ["tests/**"]), [])
 
     def adapter_repo(self):
         files, fixtures = {}, os.path.join(FIXTURES, "maven.r0")
