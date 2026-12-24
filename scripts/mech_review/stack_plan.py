@@ -178,7 +178,13 @@ def _toml(raw, where):
 
 def _blob(repo, sha, path):
     """the file's bytes at sha, or None when it is not a file there."""
-    return gitio.file_at(repo, sha, path)
+    try:
+        kind = gitio.git(repo, "cat-file", "-t", f"{sha}:{path}").strip()
+    except gitio.Die:
+        return None
+    if kind != "blob":
+        return None
+    return gitio.blob(repo, sha, path).encode("utf-8", "surrogateescape")
 
 
 def _last_version(repo, sha, path):
@@ -479,7 +485,10 @@ def write_adapter(repo, sha, path, dest):
     they are at sha under dest, at the same relative paths."""
     stem = path[:-len(".toml")] if path.endswith(".toml") else path
     listed = gitio.git(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha, "--", stem + ".r0/").split("\0")
-    for p, raw in gitio.files_at(repo, sha, [path, *(p for p in listed if p)]).items():
+    paths = [path, *(p for p in listed if p)]
+    got = gitio.batch(repo, [(sha, p) for p in paths])
+    for p in paths:
+        raw = got[sha, p] if (sha, p) in got else _blob(repo, sha, p)
         if raw is None:
             continue
         full = os.path.join(dest, *p.split("/"))
