@@ -21,7 +21,7 @@ KIT = os.environ["EKIT_REPO"]
 GIT_ID = dict(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 ENTRY = "[ekit] Entry command: "
-HOOKS = ("SessionStart", "UserPromptSubmit", "PostToolUseFailure", "Stop")  # what install.sh merges into settings
+HOOKS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")  # what install.sh merges into settings
 NO_PYTHON = "[ekit] no Python 3.9+ found"  # every hook's line when it finds no Python to run
 
 

@@ -14,12 +14,13 @@ REPORT=$'Work is in.\n\n## Finish: done\n| Criterion | Status | Evidence |'
 BLOCKED=$'## Finish: blocked\nBlocker: no token'
 commit() { git -C "$1" add -A; git -C "$1" -c user.email=t@t -c user.name=t commit -q -m "${2:-c}"; }
 
-# session start: pointers + guardrails injected; finish/taste-it are orchestrate-only
+# session start: pointers + guardrails injected; the orchestrate, taste-it and finish skills are named as rules
 out="$(start "$R" s1)"; arm "$R" s1 >/dev/null
 c="$(jq -r .hookSpecificOutput.additionalContext <<<"$out")"
 has "$c" "failure-triage" "start → triage pointer"
-lacks "$c" "finish skill" "start → no always-on finish rule"
-lacks "$c" "taste-it" "start → no always-on taste-it rule"
+has "$c" "work with several acceptance criteria → the orchestrate-agent skill (main agent only" "start → orchestrate rule"
+has "$c" "with \`.ekit/scenarios/\` → the taste-it skill." "start → always-on taste-it rule"
+has "$c" "done or blocked → the finish skill's report." "start → always-on finish rule"
 has "$c" "Same blocker 3×" "start → blocker guardrail"
 has "$c" "exact command" "start → rephrase guardrail"
 

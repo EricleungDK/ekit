@@ -37,6 +37,23 @@ def role(name):
     return flat(section(read(CONTRACT), name))
 
 
+class TestTheAgentStartsIt(unittest.TestCase):
+    def frontmatter(self):
+        return read("SKILL.md").split("---")[1]
+
+    def test_the_model_may_load_it(self):
+        fm = self.frontmatter()
+        self.assertRegex(fm, r"(?m)^name: orchestrate-agent$")
+        self.assertNotIn("disable-model-invocation", fm)
+
+    def test_its_description_is_a_narrow_trigger_for_the_main_agent(self):
+        d = re.search(r"(?m)^description: (.*)$", self.frontmatter()).group(1)
+        for words in ("GitHub issue", "several acceptance criteria", "Not for questions, reviews or small",
+                      "main agent only", "subagent"):
+            self.assertIn(words, d)
+        self.assertLessEqual(len(re.findall(r"[.!?](?:\s|$)", d)), 2, d)  # one or two sentences
+
+
 class TestPlanTimeGates(unittest.TestCase):
     """#36: protected-path edits and worktree limits surface at plan time."""
 

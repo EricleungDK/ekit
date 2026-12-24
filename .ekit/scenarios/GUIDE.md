@@ -15,7 +15,7 @@ Work in the runner's fresh temp cwd with an isolated environment: git reads no u
 
 ## Ready
 
-The install took when `install.sh` exits 0 and prints `ekit installed into <sample>`, `.claude/settings.json` holds the SessionStart, UserPromptSubmit, PostToolUseFailure and Stop hooks, `.claude/skills/` holds every skill of the kit, and `git status` in the sample shows neither (`drive.ready` lists what is missing; lib.sh's `install_kit` checks the settings file).
+The install took when `install.sh` exits 0 and prints `ekit installed into <sample>`, `.claude/settings.json` holds the SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure and Stop hooks, `.claude/skills/` holds every skill of the kit, and `git status` in the sample shows neither (`drive.ready` lists what is missing; lib.sh's `install_kit` checks the settings file).
 
 ## Doctor
 
@@ -23,7 +23,7 @@ Fire the installed SessionStart hook (`drive.hook(sample, "SessionStart", ...)`,
 
 ## Drive
 
-Drive the hooks as Claude Code fires them: the installed command run by bash, the event's JSON on stdin, cwd the sample (`drive.hook`; lib.sh's `hook`, `arm` for `/orchestrate-agent`). Run kit tools through the entry command copied from the context, `<entry command> <tool> [args]` with the sample as cwd (`drive.ekit`); `<entry command> scenarios run` runs the sample's scenarios. Assert on exit codes, stdout and stderr, the hook's JSON and the files under the sample and `EKIT_STATE`.
+Drive the hooks as Claude Code fires them: the installed command run by bash, the event's JSON on stdin, cwd the sample (`drive.hook`; lib.sh's `hook`, `arm` for `/orchestrate-agent`; the agent loading the skill itself is a `PostToolUse` of tool `Skill`, `tool_input.skill` `ekit:orchestrate-agent`). Run kit tools through the entry command copied from the context, `<entry command> <tool> [args]` with the sample as cwd (`drive.ekit`); `<entry command> scenarios run` runs the sample's scenarios. Assert on exit codes, stdout and stderr, the hook's JSON and the files under the sample and `EKIT_STATE`.
 
 ## Cleanup
 

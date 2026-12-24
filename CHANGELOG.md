@@ -2,6 +2,12 @@
 
 Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`; each one moves the floating `v0` tag that CI callers follow.
 
+## Unreleased
+
+### Changed
+
+- **The agent starts orchestrate-agent**: the skill is no longer user-only; its description narrows it to a GitHub issue or a task with several acceptance criteria, main agent only. The main agent loading it through the Skill tool arms the finish gate as typing the command does (a new `PostToolUse` hook, matcher `Skill`; a subagent's call never arms). Session start's working rules add three lines: when to load orchestrate-agent, taste-it and the finish report.
+
 ## 0.8.0
 
 ### Added

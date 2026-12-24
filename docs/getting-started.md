@@ -27,13 +27,14 @@ Per-OS setup: [README § Setup per OS](../README.md#setup-per-os); the optional 
 
 ## 2. Work in a session
 
-Start a session in your repo. At session start, preflight warns about missing tools and three working rules enter the
+Start a session in your repo. At session start, preflight warns about missing tools and six working rules enter the
 agent's context. From then on:
 
 - A red test, build or CI job is classified (sandbox/env, stale, flaky, unowned, real bug) before code is edited:
   the `failure-triage` skill.
 - `/ekit:orchestrate-agent <task>` (for example `/ekit:orchestrate-agent fix #12`) writes an acceptance checklist,
-  delegates to subagents, reviews their work, and ends with the finish report. In these sessions the Stop gate holds
+  delegates to subagents, reviews their work, and ends with the finish report. The agent also loads it by itself for
+  an issue or a task with several acceptance criteria (the main agent only, never a subagent). In these sessions the Stop gate holds
   `## Finish: done` until every verify command of the branch passed on the current files (`task-verify.py finish`).
 - The finish report lists each criterion with fresh evidence. A row without evidence cannot be marked ✅, and one ⚠️
   row turns "done" into "done except". Checks that could not run here are listed as verification debt.
