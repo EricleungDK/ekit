@@ -69,7 +69,8 @@ def r2(rv, protected_globs, rules=(), linked=()):
 
 def _config_changed(rv, adapter, ch):
     """[the entry] of a change that touches what the stack's mutation tool leaves out, else []"""
-    texts = lambda: (blob(rv[0], rv[1], ch.old) if ch.old else None, blob(rv[0], rv[2], ch.new) if ch.new else None)
+    texts = lambda: (blob(rv.repo, rv.mb, ch.old) if ch.old else None,
+                     blob(rv.repo, rv.head, ch.new) if ch.new else None)
     path = ch.new or ch.old
     what = adapter.mutation_config(path, texts)
     return [entry("R2", path, 0, "mutation-config", "needs-human", "fail",
@@ -185,8 +186,8 @@ RENAME_SHARED = 3  # non-assert body lines the two must share, at least, and at 
 
 
 def _body(text, fn, asserts, breaks):
-    """the stripped non-blank lines of a test's body, its span (first, last) from the adapter (after the signature, up to
-    its end), leaving out its assert lines. No span: no body. breaks: how the adapter's line numbers count lines
+    """the stripped non-blank lines of a test's body, its span (first, last) from the adapter (after the signature, up
+    to its end), leaving out its assert lines. No span: no body. breaks: how the adapter's line numbers count lines
     (scan.line_breaks), so the lines are the span's."""
     if not fn.body:
         return []
@@ -225,7 +226,7 @@ def _same_bodies(gone, new, bas, aas, before, after, breaks):
     pairs = []
     for rf in gone:
         had = len(_sig(bas, rf.name))
-        if not had:  # no assert: no "assertions changed" to confirm
+        if not (had and new):  # no assert: no "assertions changed" to confirm
             continue
         old = _body(before, rf, bas, breaks)
         for nf in new:
