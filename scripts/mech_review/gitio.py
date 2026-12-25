@@ -106,6 +106,51 @@ def blob(repo, rev, path):
     return git(repo, "cat-file", "blob", f"{rev}:{path}")
 
 
+# `git cat-file --batch`'s line before an object's content; the line for a path that is not there never reads so
+FOUND = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}) (\w+) (\d+)\n")
+SPLIT = re.compile(r"[\0\n]|\r\Z")  # in a path: git's input would not hold it as one whole line
+
+
+def batch(repo, wanted):
+    """{(rev, path): the file's bytes, None when no file is there} of wanted, in one git call. Left out, for the caller
+    to ask for alone: a path SPLIT finds, and all of them when the call fails or its output is not what the sizes in it
+    say (a damaged object)."""
+    asked = [(rev, path) for rev, path in wanted if not SPLIT.search(path)]
+    if not asked:
+        return {}
+    lines = "".join(f"{rev}:{path}\n" for rev, path in asked)
+    try:
+        text = git(repo, "cat-file", "--batch", data=lines.encode(errors="surrogateescape"))
+    except Die:
+        return {}
+    out = text.encode(errors="surrogateescape")  # the sizes in it count bytes
+    got, at = {}, 0
+    for key in asked:
+        line = out[at:out.find(b"\n", at) + 1]
+        if not line:
+            return {}
+        found, at = FOUND.fullmatch(line), at + len(line)
+        got[key] = None
+        if found:
+            start, at = at, at + int(found.group(2)) + 1
+            if out[at - 1:at] != b"\n":
+                return {}
+            if found.group(1) == b"blob":
+                got[key] = out[start:at - 1]
+    return got if at == len(out) else {}
+
+
+def blob_reader(repo, wanted):
+    """`blob` for this repo, as read(rev, path): wanted [(rev, path)] are read here, in one git call. One of them that
+    is no file is no error here: it is `blob`'s, once it is asked for."""
+    got = batch(repo, wanted)
+
+    def read(rev, path):
+        raw = got.get((rev, path))
+        return blob(repo, rev, path) if raw is None else raw.decode(errors="surrogateescape")
+    return read
+
+
 def messages(repo, mb, head):
     """the full commit messages of mb..head, joined (#53: R2 reads its `spec: #N reverses <test>` lines)."""
     return git(repo, "log", "--format=%B", f"{mb}..{head}")

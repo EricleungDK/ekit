@@ -485,8 +485,10 @@ def write_adapter(repo, sha, path, dest):
     they are at sha under dest, at the same relative paths."""
     stem = path[:-len(".toml")] if path.endswith(".toml") else path
     listed = gitio.git(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha, "--", stem + ".r0/").split("\0")
-    for p in [path, *(p for p in listed if p)]:
-        raw = _blob(repo, sha, p)
+    paths = [path, *(p for p in listed if p)]
+    got = gitio.batch(repo, [(sha, p) for p in paths])
+    for p in paths:
+        raw = got[sha, p] if (sha, p) in got else _blob(repo, sha, p)
         if raw is None:
             continue
         full = os.path.join(dest, *p.split("/"))
