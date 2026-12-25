@@ -302,6 +302,15 @@ def _pin_digest(path):
     return f"sha256 {hashlib.sha256(raw).hexdigest()}"
 
 
+def _compared(kind, base, args):
+    """(kind, left, right) of a Rust assert macro (base: its name without `debug_`, kind: what that name says) from its
+    arguments: the two sides it compares, None for both when it names none."""
+    if kind in ("eq", "ne") and len(args) >= 2:
+        return kind, args[0], args[1]
+    cmp = top_cmp(args[0]) if base in ("assert", "prop_assert") and args else None
+    return cmp or (kind, None, None)
+
+
 class RustAdapter(Adapter):
     name = "rust"
     default_test_cmd = "cargo test"
@@ -394,12 +403,7 @@ class RustAdapter(Adapter):
             left = right = None
             if m[a.end() - 1] == "(":
                 args = args_of(text, m, a.end() - 1)
-                if kind in ("eq", "ne") and len(args) >= 2:
-                    left, right = args[0], args[1]
-                elif base in ("assert", "prop_assert") and args:
-                    cmp = top_cmp(args[0])
-                    if cmp:
-                        kind, left, right = cmp
+                kind, left, right = _compared(kind, base, args)
             call = " ".join(text[pos:close_of(m, a.end() - 1) + 1].split())
             out.append(Assertion(m.count("\n", 0, pos) + 1, _innermost(tests, pos), any(b <= pos < e for _, b, e in scoped),
                                  kind, norm(left), norm(right), call, _innermost(owners, pos)))
@@ -552,29 +556,32 @@ def _dotted(node):
     return None
 
 
+def _reads(nodes):
+    """the number of OS reads in these nodes together (_platform_only); None when one of them reads anything else"""
+    got = [_platform_only(n) for n in nodes]
+    return None if None in got else sum(got)
+
+
 def _platform_only(node):
     """the number of OS reads in a condition made only of them (PY_PLATFORM, a string method on one), string constants,
     comparisons and not/and/or; None when it reads anything else (an env var, a version, True)."""
-    if isinstance(node, ast.Constant):
-        return 0 if isinstance(node.value, str) else None
-    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-        parts = [_platform_only(e) for e in node.elts]
-    elif _dotted(node) in PY_PLATFORM:
+    if _strs(node) is not None:
+        return 0
+    if _dotted(node) in PY_PLATFORM:
         return 1
-    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PY_STR_METHODS \
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return _reads(node.elts)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PY_STR_METHODS \
             and not node.keywords:
-        parts = [_platform_only(node.func.value)] + [_platform_only(a) for a in node.args]
-        if not parts[0]:  # the method is called on an OS read, not on a constant
-            return None
-    elif isinstance(node, ast.Compare):
-        parts = [_platform_only(node.left)] + [_platform_only(c) for c in node.comparators]
-    elif isinstance(node, ast.BoolOp):
-        parts = [_platform_only(v) for v in node.values]
-    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        parts = [_platform_only(node.operand)]
-    else:
-        return None
-    return None if None in parts else sum(parts)
+        on, args = _platform_only(node.func.value), _reads(node.args)
+        return on + args if on and args is not None else None  # the method is called on an OS read, not on a constant
+    if isinstance(node, ast.Compare):
+        return _reads([node.left] + node.comparators)
+    if isinstance(node, ast.BoolOp):
+        return _reads(node.values)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _platform_only(node.operand)
+    return None
 
 
 def _platform_skip(d):
@@ -618,11 +625,17 @@ def _can_be(values, s, how):
     for v, ver in values:
         versioned = ver and s.startswith(v) and s[len(v):].isdigit()
         bare = s.rstrip("0123456789")
-        if how == "eq" and (s == v or versioned) or how == "start" and (v.startswith(s) or versioned):
-            return True
-        if how == "end" and (v.endswith(s) or ver and (not bare or v.endswith(bare))) or how == "in" and s in v:
+        fits = {"eq": s == v or versioned, "start": v.startswith(s) or versioned,
+                "end": v.endswith(s) or ver and v.endswith(bare), "in": s in v}
+        if fits[how]:
             return True
     return False
+
+
+def _none_fits(values, strings, how="eq"):
+    """True when one of the strings is one no documented value can match (_can_be), so its comparison is decided; False
+    when there are no values or no strings (None: the other side is something else)."""
+    return bool(values and strings) and not all(_can_be(values, s, how) for s in strings)
 
 
 def _strs(node):
@@ -642,16 +655,14 @@ def _compare_decided(left, op, right):
     lv, rv = _os_values(left), _os_values(right)
     if isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
         vals, other = (lv, _strs(right)) if lv else (rv, _strs(left))
-        return bool(vals and other) and not all(_can_be(vals, x, "eq") for x in other)
+        return _none_fits(vals, other)
     if not isinstance(op, (ast.In, ast.NotIn)):
         return False
     if lv and isinstance(right, ast.Constant) and isinstance(right.value, str):  # `read in "..."`: a substring of it
         return not any(v in right.value for v, _ in lv)
-    if lv and _strs(right):  # `read in (...)`: each item a value
-        return not all(_can_be(lv, x, "eq") for x in _strs(right))
-    if rv and _strs(left):  # `"..." in read`: part of a value
-        return not all(_can_be(rv, x, "in") for x in _strs(left))
-    return False
+    if lv:  # `read in (...)`: each item a value
+        return _none_fits(lv, _strs(right))
+    return _none_fits(rv, _strs(left), "in")  # `"..." in read`: part of a value
 
 
 def _decided(cond):
@@ -667,7 +678,7 @@ def _decided(cond):
                 and node.func.attr in ("startswith", "endswith") and node.args:
             vals, got = _os_values(node.func.value), _strs(node.args[0])
             how = "start" if node.func.attr == "startswith" else "end"
-            if vals and got and not all(_can_be(vals, x, how) for x in got):
+            if _none_fits(vals, got, how):
                 return True
     return False
 
@@ -701,6 +712,13 @@ def _body_skips(fn):
             if _last(exc) == "SkipTest":
                 return True
     return False
+
+
+def _called(f):
+    """the name in a call of `name()`, `self.name()` or `cls.name()` (f: what is called); None for any other."""
+    if isinstance(f, ast.Attribute) and _last(f.value) not in ("self", "cls"):
+        return None
+    return _last(f)
 
 
 def _ws(s):
@@ -828,7 +846,7 @@ class _Scan(ast.NodeVisitor):
         f = node.func
         if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "self" and f.attr.startswith("assert"):
             kind, left, right = "other", None, None
-            if f.attr in PY_ASSERT_EQ or f.attr in PY_ASSERT_NE:
+            if f.attr in PY_ASSERT_EQ | PY_ASSERT_NE:
                 if len(node.args) >= 2:
                     kind = "eq" if f.attr in PY_ASSERT_EQ else "ne"
                     left, right = _ws(ast.unparse(node.args[0])), _ws(ast.unparse(node.args[1]))
@@ -836,7 +854,7 @@ class _Scan(ast.NodeVisitor):
         elif isinstance(f, ast.Attribute) and f.attr == "raises" and _last(f.value) == "pytest":
             self._record(node, "other", None, None, " ".join(ast.unparse(node).split()))
         fns = [e[3] for e in self.scope if e[0] == "fn"]
-        name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) and _last(f.value) in ("self", "cls") else None
+        name = _called(f)
         if fns and name:
             self.calls.setdefault(fns[-1], set()).add(name)
         self.generic_visit(node)
@@ -854,6 +872,12 @@ def mutmut_section(text):
         if inside and bare:
             out.append(bare)
     return "\n".join(out) or None
+
+
+def _py_passed(out):
+    """the output of a run that exited 0 names a passed test: pytest's count, or unittest's OK with none skipped"""
+    return PY_PASSED.search(out) or (PY_OK.search(out) and PY_RAN.search(out) and "skipped=" not in out)
+
 
 class PythonAdapter(Adapter):
     """Python: pytest functions and `Test*` classes, unittest TestCase methods (test_* / test* prefix, as both runners collect),
@@ -1027,7 +1051,7 @@ class PythonAdapter(Adapter):
         if PY_NO_TESTS.search(out) or re.search(r"^Ran 0 tests?\b", out, re.M) or rc == 5:
             return "none"
         if rc == 0:
-            if PY_PASSED.search(out) or (PY_OK.search(out) and PY_RAN.search(out) and "skipped=" not in out):
+            if _py_passed(out):
                 return "pass"
             if re.search(r"\b\d+ (skipped|xfailed|deselected)\b", out) or "skipped=" in out:
                 return "none"
@@ -1264,10 +1288,11 @@ def _tests_with_scope(calls):
     for t in (c for c in calls if c.kind == "test"):
         encl = sorted((d for d in describes if d.start < t.start and t.end <= d.end), key=lambda d: d.start)
         name = " > ".join([d.name for d in encl] + [t.name])
+        chain = encl + [t]
         markers = []
-        if t.skip or any(d.skip for d in encl):
+        if any(c.skip for c in chain):
             markers.append("ignore")
-        if t.only or any(d.only for d in encl):
+        if any(c.only for c in chain):
             markers.append("only")
         out.append((name, t, markers))
     return out
@@ -1477,8 +1502,7 @@ class TsAdapter(Adapter):
                 kind, left, right = "other", None, None
             test = next((n for n, s, t_end in reversed(spans) if s <= pos < t_end), None)
             scope = test is not None
-            owner_hits = [o for o in owners if o[1] <= pos < o[2]]
-            owner = max(owner_hits, key=lambda o: o[1])[0] if owner_hits else None
+            owner = _innermost(owners, pos)
             call = " ".join(text[pos:end].split())
             out.append(Assertion(_line(text, pos), test, scope, kind, left, right, call, owner))
         return out
