@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutmut_results, red
+from . import mutated_files, mutmut_results, red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -1772,7 +1772,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out)
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths)
     test_s = suite_seconds(crate)  # the listing ran the whole suite: its times are not measured again
     if test_s is None:  # mutmut kept none (it stops early when no test reaches a mutated function)
         test_s, why = _suite_seconds(runner, crate, budget)
@@ -1861,21 +1861,24 @@ def clear_stats(out):
             pass
 
 
-def save_stats(crate, key, out):
+def save_stats(crate, key, out, paths):
     """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
-    early) or when the suite's python could not be probed."""
+    early) or when the suite's python could not be probed. The key's file also holds mutmut's mutated files of paths
+    (#246): what the key says of the stats holds for them."""
     src = os.path.join(crate, "mutants", STATS_FILE)
     if not os.path.isfile(src) or key["python"] is None:
         return
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
+    mutated = mutated_files.pack(crate, paths)
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
-        json.dump(key, f)
+        json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
 
-def load_stats(src, crate, key):
-    """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate; else why not:
-    missing, unreadable, or for another head, project dir, mutmut version or config. Nothing is written then."""
+def load_stats(src, crate, key, paths=()):
+    """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate, with the mutated
+    files of paths that came with the key (#246); else why not: missing, unreadable, or for another head, project dir,
+    mutmut version or config. Nothing is written then."""
     try:
         with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
             theirs = json.load(f)
@@ -1897,6 +1900,7 @@ def load_stats(src, crate, key):
     os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
     with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
         f.write(data)
+    mutated_files.unpack(crate, paths, theirs.get("mutated"))
     return None
 
 
@@ -2038,10 +2042,10 @@ class Mutmut:
                 return _check("n/a", f"mutmut not installed (env): `{cmd}` not runnable; install mutmut 3.8.1 "
                                      "(python toolchain step) or set setup-command"), []
             t0 = time.monotonic()
-            if stats_in is not None:
-                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd)))
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
+            if stats_in is not None:
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
