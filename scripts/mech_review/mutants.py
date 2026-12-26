@@ -1772,18 +1772,20 @@ def _unmeasured(rv, shards, why):
     return p
 
 
-def _touched_first(runner, rv, files, cmd):
-    """runner for the listing of the mutants in a crate, and what comes after it (#258). Before the first command there it
-    has mutmut generate the mutants of files (the changed production files under project-dir, repo-root paths), and leaves
-    in the mutated copies those of the functions the diff touches alone. mutmut generates nothing again for a mutated file
-    newer than its source, and lists every mutant from `.meta`, which stays. None of this when no file is large, or when
-    there is a `mutants` already (the baseline's, handed to a shard). When a copy is not all right `mutants` goes, and
-    mutmut starts afresh. The first command gets what this leaves of its limit, at least a second."""
+def _touched_first(runner, rv, files, cmd, version):
+    """runner for the baseline's listing of the mutants in a crate, and what comes after it (#258). Before the first command
+    there it has mutmut generate the mutants of files (the changed production files under project-dir, repo-root paths),
+    and leaves in the mutated copies those of the functions the diff touches alone. mutmut generates nothing again for a
+    mutated file newer than its source, and lists every mutant from `.meta`, which stays. None of this when no file is
+    large, for another mutmut (version: what the command's `--version` printed), or when the repo has a `mutants` of its
+    own. When a copy is not all right `mutants` goes, and mutmut starts afresh. The first command gets what this leaves of
+    its limit, at least a second."""
     paths = {f: _crate_path(rv.project_dir, f) for f in files}
 
     def run(argv, crate, limit):
         top = f"{crate}/mutants"
-        if not os.path.lexists(top) and any(mutant_copies.large(f"{crate}/{path}") for path in paths.values()):
+        if version.strip() == mutmut_results.VERSION and not os.path.lexists(top) and \
+                any(mutant_copies.large(f"{crate}/{path}") for path in paths.values()):
             t0 = time.monotonic()
             rc, _ = runner(env_probe(cmd)[:-1] + [mutant_copies.GENERATE], crate, limit)
             changed = added_lines(*rv[:3])  # repo, merge base, head
@@ -1812,7 +1814,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
     if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
-    runner = _touched_first(runner, rv, files, cmd)
+    runner = _touched_first(runner, rv, files, cmd, version)
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
@@ -2099,7 +2101,6 @@ class Mutmut:
             if stats_in is not None:
                 run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
-            runner = _touched_first(runner, rv, files, cmd)
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
             rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget,

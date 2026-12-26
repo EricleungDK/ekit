@@ -17,7 +17,9 @@ import unittest
 from unittest import mock
 
 import _kit
-from scripts.mech_review import mutant_copies
+from scripts.mech_review import mutant_copies, mutants
+from scripts.mech_review.gitio import Review, merge_base
+from scripts.mech_review.stack import ADAPTERS
 from test_mutmut_run import SUB1, SUB2
 from test_r3_stats import STATUSES, Handoff, StatsMutmut
 
@@ -263,7 +265,7 @@ class Generating(StatsMutmut):
 
 
 class Steps(Handoff):
-    """the two steps that have mutmut list its mutants, on DiffOfSub's repo (its diff changes `sub` alone)"""
+    """the baseline and a shard, on DiffOfSub's repo (its diff changes `sub` alone)"""
 
     ALL = {fn: len(BODY[fn][2]) for fn in BODY}
     # the repo's calc.py has no class Calc and no _mutmut_run: whether the diff touches them is not known, so they stay
@@ -278,19 +280,24 @@ class Steps(Handoff):
     def mutants_of(self, fake):
         return {fn: len(names) - 1 for fn, names in fake.seen[0][0].items()}
 
-    def assert_touched_only(self, step):
+    def test_the_baselines_listing_works_on_the_touched_functions(self):
         fake, plain = Generating(STATUSES), Generating(STATUSES)
-        self.assertEqual(self.go(step, fake), self.go(step, plain, large=10 ** 9))
+        self.assertEqual(self.go(self.baseline_cli, fake), self.go(self.baseline_cli, plain, large=10 ** 9))
         self.assertEqual((len(fake.scripts), len(plain.scripts)), (1, 0))
         self.assertEqual((self.mutants_of(fake), self.mutants_of(plain)), (self.TOUCHED, self.ALL))
         # the listing gets what the budget has left
         self.assertEqual((fake.limit, fake.seen[0][1], plain.seen[0][1]), (600, 570, 600))
 
-    def test_the_baselines_listing_works_on_the_touched_functions(self):
-        self.assert_touched_only(self.baseline_cli)
+    def test_a_shard_without_the_baselines_files_has_mutmut_make_its_own(self):
+        fake = Generating(STATUSES)
+        self.go(self.shard, fake)
+        self.assertEqual((fake.scripts, self.mutants_of(fake)), ([], self.ALL))
 
-    def test_a_shards_own_listing_works_on_the_touched_functions(self):
-        self.assert_touched_only(self.shard)
+    def test_another_mutmut_makes_its_own(self):
+        # the command's own word: the python that would generate may have another one
+        fake = Generating(STATUSES, version="mutmut, version 3.8.0")
+        self.go(self.baseline_cli, fake)
+        self.assertEqual((fake.scripts, self.mutants_of(fake)), ([], self.ALL))
 
     def test_each_changed_file_is_done_when_one_is_large(self):
         self.head_files({"other.py": "def other():\n    return 1\n" + "#" * 999})
@@ -321,10 +328,9 @@ class Steps(Handoff):
         mutmut = os.path.join(os.path.dirname(self.stats), "mutmut")
         write(mutmut, "#!/venv/bin/python3\n")
         os.chmod(mutmut, 0o755)
-        for step in (self.baseline_cli, self.shard):
-            fake = Generating(STATUSES)
-            self.go(lambda fake: step(fake, "--mutants-cmd", mutmut), fake)
-            self.assertEqual(fake.scripts, [["/venv/bin/python3", "-c"]])
+        fake = Generating(STATUSES)
+        self.go(lambda fake: self.baseline_cli(fake, "--mutants-cmd", mutmut), fake)
+        self.assertEqual(fake.scripts, [["/venv/bin/python3", "-c"]])
 
     def test_files_made_for_another_base_are_not_used(self):
         # which functions keep their mutants depends on the diff; mutmut's stats do not
@@ -338,21 +344,16 @@ class Steps(Handoff):
                 self.assertIn("stats from the baseline", got["checks"]["R3"]["note"])
                 self.assertEqual(len(fake.seen[0][0][ADD]) - 1, untouched)
 
-    def test_a_shard_given_the_baselines_files_generates_none(self):
-        self.go(self.baseline_cli, Generating(STATUSES))
-        fake = Generating(STATUSES)
-        self.go(lambda fake: self.shard(fake, "--stats-in", self.stats), fake)
-        self.assertEqual((fake.scripts, self.mutants_of(fake)), ([], self.TOUCHED))
-
     def test_a_generation_that_took_the_whole_budget_leaves_the_listing_one_second(self):
         fake = Generating(STATUSES, generate_s=900)
-        self.go(self.shard, fake)
+        self.go(self.baseline_cli, fake)
         self.assertEqual(fake.seen[0][1], 1)
 
     def test_without_a_budget_neither_has_a_limit(self):
         fake = Generating(STATUSES)
         with mock.patch.object(mutant_copies, "LARGE", 1):
-            self.r3(fake, budget_min=None)
+            _, head, mb = merge_base(self.repo, "HEAD~1", "HEAD")
+            mutants.baseline(Review(self.repo, mb, head, ADAPTERS["python"](), ["tests/**"], "."), runner=fake)
         self.assertEqual((len(fake.scripts), fake.limit, fake.seen[0][1]), (1, None, None))
 
 
