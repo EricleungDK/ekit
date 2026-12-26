@@ -10,6 +10,7 @@ from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import gitio, mutants, mutation_tool, r0_runtime
+from scripts.mech_review.stack import ADAPTERS
 
 WAIT = 10  # seconds a run waits for the other before the test fails: a limit, not a measurement
 BASE = {"src/base.x": b"base\n"}
@@ -19,12 +20,10 @@ MISSED = {"check": "R3", "forbidden": "MISSED mutant `+ -> -` in `src/twice.x`",
 
 
 class Adapter:
-    """what r3_control asks of a stack's adapter"""
+    """what r3_control asks of a stack's adapter. Which stacks run at once is asked of ekit's own (ADAPTERS)"""
 
     def __init__(self, name="python", from_file=False, roots=None):
-        self.name = name
-        if from_file:  # a built-in has no such attribute
-            self.from_file = True
+        self.name, self.from_file = name, from_file
         self.linked = []
         if roots is not None:
             self.checkout_roots = roots
@@ -53,7 +52,7 @@ class ControlAtOnce(unittest.TestCase):
         def fake(rv, cmd, budget_min):
             return run(fixture_of(rv), rv, cmd, budget_min)
         wrong = mock.Mock(side_effect=AssertionError("the other kind of stack's R3"))
-        used, unused = (mutation_tool, mutants) if hasattr(adapter, "from_file") else (mutants, mutation_tool)
+        used, unused = (mutation_tool, mutants) if adapter.from_file else (mutants, mutation_tool)
         with mock.patch.object(used, "run", fake), mock.patch.object(unused, "run", wrong), \
                 contextlib.redirect_stderr(io.StringIO()):
             r0_runtime.r3_control(adapter, rt, "/checkout", "tool --x", budget, results, roots)
@@ -67,14 +66,14 @@ class ControlAtOnce(unittest.TestCase):
                 both.wait()  # passes only when the other run is waiting here too
                 return verdict(which == "weak")
             with self.subTest(stack=stack):
-                got = self.control(run, Adapter(stack))
+                got = self.control(run, ADAPTERS[stack]())
                 self.assertEqual([(r["case"], r["status"]) for r in got],
                                  [("r3-weak", "pass"), ("r3-strong", "pass")], got)
 
     def test_runs_that_may_write_one_place_never_overlap(self):
         # rust: a target dir the user's cargo config shares, where both fixtures build a crate of one name;
         # a file's declared tool, one named like a built-in too: a place ekit does not know (Maven's local repository)
-        for adapter in (Adapter("rust"), Adapter("maven", from_file=True), Adapter("python", from_file=True)):
+        for adapter in (ADAPTERS["rust"](), Adapter("maven", from_file=True), Adapter("python", from_file=True)):
             seen, never = [], threading.Event()
 
             def run(which, rv, cmd, budget):
@@ -83,7 +82,7 @@ class ControlAtOnce(unittest.TestCase):
                     never.wait(0.5)  # nothing sets it: time for the other run to start, if anything lets it
                 seen.append("end " + which)
                 return verdict(which == "weak")
-            with self.subTest(stack=adapter.name, from_file=hasattr(adapter, "from_file")):
+            with self.subTest(stack=adapter.name, from_file=adapter.from_file):
                 got = self.control(run, adapter)
                 self.assertEqual(seen, ["start weak", "end weak", "start strong", "end strong"])
                 self.assertEqual([(r["case"], r["status"]) for r in got],
