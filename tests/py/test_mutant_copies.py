@@ -21,8 +21,6 @@ from scripts.mech_review import mutant_copies
 from test_mutmut_run import SUB1, SUB2
 from test_r3_stats import STATUSES, Handoff, StatsMutmut
 
-VERSION = "mutmut, version 3.8.1\n"
-PYTHON = ["/venv/bin/python", "-c"]
 SOURCE = '''"""a module"""
 
 
@@ -42,14 +40,20 @@ class Calc:
 
 def sub(a, b):
     return a - b
+
+
+def _mutmut_run():
+    return 1
 '''
 # each function's mutants: (mangled name, indent, its def line's words, its body, the bodies of its mutants)
 ADD, CALC_ADD, CALC_SUB, SUB = "x_add", "x\u01c1Calc\u01c1add", "x\u01c1Calc\u01c1sub", "x_sub"
+RUN = "x__mutmut_run"  # mutmut's own mark is in the function's name
 BODY = {ADD: ("(a, b)", ["return a + b"], [["return a - b"], ["return None"]]),
         CALC_ADD: ("(self, a)", ['"""adds', 'a"""', "return self.n + a"],
                    [['"""adds', 'a"""', "return self.n - a"], ['"""adds', 'a"""', "return None"]]),
         CALC_SUB: ("(self, a)", ["return self.n - a"], [["return self.n + a"]]),
-        SUB: ("(a, b)", ["return a - b"], [["return a + b"], ["return None"]])}
+        SUB: ("(a, b)", ["return a - b"], [["return a + b"], ["return None"]]),
+        RUN: ("()", ["return 1"], [["return 2"]])}
 
 
 def mutated():
@@ -81,18 +85,17 @@ def mutated():
     functions(CALC_SUB, "    ")
     entries(CALC_ADD, "Calc.")
     entries(CALC_SUB, "Calc.")
-    lines.append(f"mutants_{SUB}__mutmut: MutantDict = {{}}  # type: ignore")
-    functions(SUB, "")
-    entries(SUB)
+    for fn in (SUB, RUN):
+        lines.append(f"mutants_{fn}__mutmut: MutantDict = {{}}  # type: ignore")
+        functions(fn, "")
+        entries(fn)
     return "\n".join(lines) + "\n", spans
 
 
-def write(path, text, at=None):
+def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
-    if at is not None:
-        os.utime(path, ns=(at, at))
 
 
 def read(path):
@@ -100,15 +103,12 @@ def read(path):
         return f.read()
 
 
-def generate(crate, paths, now=10 ** 18):
-    """what GENERATE leaves in mutants/ for paths"""
+def generate(copy):
+    """the three files mutmut leaves in mutants/ for one it mutated"""
     code, spans = mutated()
-    for path in paths:
-        copy = os.path.join(crate, "mutants", path)
-        write(copy, code, now)
-        names = {f"pkg.{name}": None for name in spans if not name.endswith("_orig")}
-        write(copy + ".meta", json.dumps({"exit_code_by_key": names}), now + 1)
-        write(copy + ".spans", json.dumps({"version": 1, "spans": spans}), now + 2)
+    write(copy, code)
+    write(copy + ".meta", '{"exit_code_by_key": {}}')
+    write(copy + ".spans", json.dumps({"version": 1, "spans": spans}))
 
 
 def loaded(text):
@@ -120,43 +120,31 @@ def loaded(text):
 
 
 class Copies(unittest.TestCase):
-    PATHS = ["pkg/a.py", "b.py"]
+    """shrink and large, on a mutated file"""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.crate, self.calls = tmp.name, []
-        for path in self.PATHS:
-            write(os.path.join(self.crate, path), SOURCE + "#" * mutant_copies.LARGE)
+        self.dir, self.copy = tmp.name, os.path.join(tmp.name, "a.py")
 
-    def run_it(self, touched=(CALC_SUB,), rc=0, make=generate, version=VERSION, budget=60):
-        def runner(argv, cwd, timeout):
-            self.calls.append((argv, cwd, timeout))
-            make(self.crate, self.PATHS)
-            return rc, ""
-        return mutant_copies.keep_touched(runner, PYTHON, self.crate, version, self.PATHS,
-                                          lambda name: name.rpartition("__mutmut_")[0] not in touched, budget)
-
-    def copy(self, path="pkg/a.py"):
-        return os.path.join(self.crate, "mutants", path)
+    def shrink(self, touched=(CALC_SUB,)):
+        generate(self.copy)
+        return mutant_copies.shrink(self.copy, lambda name: name.rpartition("__mutmut_")[0] not in touched)
 
     def test_only_the_touched_functions_keep_their_mutants(self):
-        for touched in ([CALC_SUB], [ADD], [SUB, CALC_ADD], []):
+        for touched in ([CALC_SUB], [ADD], [SUB, CALC_ADD], [RUN], [], list(BODY)):
             with self.subTest(touched=touched):
-                self.run_it(touched)
-                for path in self.PATHS:
-                    self.assertEqual(loaded(read(self.copy(path))), {
-                        fn: ["_mutmut_orig"] + [f"{fn}__mutmut_{i + 1}" for i in range(len(BODY[fn][2])) if fn in touched]
-                        for fn in BODY})
-                shutil.rmtree(os.path.join(self.crate, "mutants"))
+                self.assertIs(self.shrink(touched), True)
+                self.assertEqual(loaded(read(self.copy)), {
+                    fn: ["_mutmut_orig"] + [f"{fn}__mutmut_{i + 1}" for i in range(len(BODY[fn][2])) if fn in touched]
+                    for fn in BODY})
 
     def test_what_stays_is_on_its_line(self):
         # mutmut's spans say where a function is: `mutmut apply` cuts the mutant out of the file by them
-        self.run_it()
+        self.shrink()
         was, spans = mutated()
-        was, now = was.split("\n"), read(self.copy()).split("\n")
+        was, now = was.split("\n"), read(self.copy).split("\n")
         self.assertEqual(len(now), len(was))
-        self.assertEqual(json.loads(read(self.copy() + ".spans"))["spans"], spans)
         for name, (first, last) in spans.items():
             fn, _, n = name.rpartition("__mutmut_")
             stays = fn == CALC_SUB or n == "orig"
@@ -165,76 +153,32 @@ class Copies(unittest.TestCase):
         self.assertTrue(all(now[i] == "" for i in gone))
         self.assertTrue(all("__mutmut_1" in was[i] or "__mutmut_2" in was[i] or was[i].startswith("    ") for i in gone))
 
-    def test_mutmuts_list_keeps_every_mutant(self):
-        self.run_it()
-        self.assertEqual(list(json.loads(read(self.copy() + ".meta"))["exit_code_by_key"]),
-                         [f"pkg.{name}" for name in mutated()[1] if not name.endswith("_orig")])
-
     def test_the_file_keeps_its_time_and_mode(self):
         # newer than its source (mutmut then leaves it) and not newer than its .meta (it is then handed to the shards)
-        def script(crate, paths):
-            generate(crate, paths)
-            os.chmod(self.copy(), 0o755)
-        self.run_it(make=script)
-        got = os.stat(self.copy())
+        generate(self.copy)
+        os.chmod(self.copy, 0o755)
+        os.utime(self.copy, ns=(10 ** 18, 10 ** 18))
+        self.assertTrue(mutant_copies.shrink(self.copy, lambda name: True))
+        got = os.stat(self.copy)
         self.assertEqual((got.st_mtime_ns, stat.S_IMODE(got.st_mode)), (10 ** 18, 0o755))
 
-    def test_mutmuts_python_generates_in_the_crate_within_the_budget(self):
-        self.run_it(budget=7)
-        self.assertEqual(self.calls, [(PYTHON + [mutant_copies.GENERATE], self.crate, 7)])
+    def test_a_file_that_does_not_read_as_mutmuts_is_refused(self):
+        for spans in (None, '{"spa', "{}"):
+            with self.subTest(spans=spans):
+                generate(self.copy)
+                os.remove(self.copy + ".spans")
+                if spans:
+                    write(self.copy + ".spans", spans)
+                self.assertIs(mutant_copies.shrink(self.copy, lambda name: True), False)
 
-    def test_the_listing_has_what_the_budget_has_left(self):
-        for budget, left in ((60, 45), (15.5, 1), (None, None)):
-            with self.subTest(budget=budget), mock.patch.object(mutant_copies, "time") as clock:
-                clock.monotonic.side_effect = [100, 115]
-                self.assertEqual(self.run_it(budget=budget), left)
-                shutil.rmtree(os.path.join(self.crate, "mutants"))
-
-    def test_nothing_runs_when_no_file_is_large(self):
-        for size, runs in ((mutant_copies.LARGE - 1, 0), (mutant_copies.LARGE, 1)):
-            with self.subTest(size=size):
-                write(os.path.join(self.crate, "pkg/a.py"), "#")
-                write(os.path.join(self.crate, "b.py"), "#" * size)
-                self.assertEqual(self.run_it() == 60, not runs)  # with nothing run, the whole budget is left
-                self.assertEqual(len(self.calls), runs)
-
-    def test_a_source_that_is_no_file_is_not_large(self):
-        for path in self.PATHS:
-            os.remove(os.path.join(self.crate, path))
-        os.symlink("nowhere", os.path.join(self.crate, "b.py"))
-        self.assertEqual((self.run_it(), self.calls), (60, []))
-
-    def test_another_mutmut_makes_its_own(self):
-        self.run_it(version="mutmut, version 3.8.2\n")
-        self.assertEqual(self.calls, [])
-
-    def test_files_already_there_are_left_alone(self):
-        # the baseline's, handed to a shard
-        write(self.copy(), "the baseline's")
-        self.run_it()
-        self.assertEqual((self.calls, read(self.copy())), ([], "the baseline's"))
-
-    def test_mutmut_starts_afresh_when_the_files_are_not_all_right(self):
-        def without(kind):
-            def make(crate, paths):
-                generate(crate, paths)
-                os.remove(self.copy("b.py") + kind)
-            return make
-
-        def spans(text):
-            def make(crate, paths):
-                generate(crate, paths)
-                write(self.copy("b.py") + ".spans", text)
-            return make
-        cases = {"failed": dict(rc=1), "late": dict(rc="timeout"), "not started": dict(rc=None),
-                 "nothing written": dict(rc=1, make=lambda crate, paths: None),
-                 "no file": dict(make=without("")), "no spans": dict(make=without(".spans")),
-                 "spans cut short": dict(make=spans('{"spa')), "other spans": dict(make=spans("{}"))}
-        for what, how in cases.items():
-            with self.subTest(what):
-                self.run_it(**how)
-                self.assertFalse(os.path.exists(os.path.join(self.crate, "mutants")))
-                self.assertEqual(read(os.path.join(self.crate, "b.py"))[:len(SOURCE)], SOURCE)
+    def test_a_large_file_is_one_of_that_many_bytes(self):
+        path = os.path.join(self.dir, "b.py")
+        os.symlink("nowhere", path)
+        self.assertFalse(mutant_copies.large(path))
+        os.remove(path)
+        for size, is_large in ((mutant_copies.LARGE - 1, False), (mutant_copies.LARGE, True)):
+            write(path, "#" * size)
+            self.assertEqual(mutant_copies.large(path), is_large)
 
 
 class Script(unittest.TestCase):
@@ -291,69 +235,86 @@ def walk_mutatable_files():
 
 
 class Generating(StatsMutmut):
-    """StatsMutmut on the repo's calc.py: GENERATE writes the mutated file, and so does a `run` that finds none. seen: the
-    mutated file each `run` works with, and its limit."""
+    """StatsMutmut that mutates calc.py and these files: GENERATE writes their mutated files, and ends as `ends` says, and
+    so does a `run` that finds none. scripts: the argv of each GENERATE, its script left out. seen: calc.py's mutated file
+    as each `run` finds it, and the run's limit."""
 
-    def __init__(self, statuses, generate_s=30, **kw):
+    def __init__(self, statuses, files=(), ends=lambda cwd: 0, generate_s=30, **kw):
         super().__init__(statuses, **kw)
-        self.generate_s, self.scripts, self.seen = generate_s, [], []
+        self.files, self.ends, self.generate_s, self.scripts, self.seen = ("calc.py", *files), ends, generate_s, [], []
 
     def __call__(self, argv, cwd, timeout):
-        copy = os.path.join(cwd, "mutants", "calc.py")
         if argv[-1] == mutant_copies.GENERATE:
             self.scripts.append(argv[:-1])
+            self.limit = timeout
             self.clock.now += self.generate_s
             self.make(cwd)
-            return 0, ""
+            return self.ends(cwd), ""
         if argv[1:2] == ["run"]:
-            if not os.path.exists(copy):
+            if not os.path.exists(os.path.join(cwd, "mutants", "calc.py")):
                 self.make(cwd)
-            self.seen.append((read(copy), timeout))
+            self.copies = [loaded(read(os.path.join(cwd, "mutants", name))) for name in self.files]
+            self.seen.append((self.copies[0], timeout))
         return super().__call__(argv, cwd, timeout)
 
     def make(self, cwd):
-        code, spans = mutated()
-        copy = os.path.join(cwd, "mutants", "calc.py")
-        write(copy, code)
-        write(copy + ".meta", '{"exit_code_by_key": {}}')
-        write(copy + ".spans", json.dumps({"version": 1, "spans": spans}))
+        for name in self.files:
+            generate(os.path.join(cwd, "mutants", name))
 
 
 class Steps(Handoff):
     """the two steps that have mutmut list its mutants, on DiffOfSub's repo (its diff changes `sub` alone)"""
 
-    @staticmethod
-    def timed(step, fake):
-        with mock.patch.object(mutant_copies, "time", fake.clock):
-            return step(fake)
+    ALL = {fn: len(BODY[fn][2]) for fn in BODY}
+    # the repo's calc.py has no class Calc and no _mutmut_run: whether the diff touches them is not known, so they stay
+    TOUCHED = dict(ALL, **{ADD: 0})
 
-    def both(self, step):
-        """step's (JSON without its seconds, fake) with calc.py a large file, and without"""
-        out = []
-        for large in (1, 10 ** 9):
-            fake = Generating(STATUSES)
-            with mock.patch.object(mutant_copies, "LARGE", large):
-                got = self.timed(step, fake)
-            got["checks"]["R3"].pop("timing", None)
-            out.append((got, fake))
-        return out
+    def go(self, step, fake, large=1):
+        with mock.patch.object(mutant_copies, "LARGE", large):
+            got = step(fake)
+        got["checks"]["R3"].pop("timing", None)
+        return got
+
+    def mutants_of(self, fake):
+        return {fn: len(names) - 1 for fn, names in fake.seen[0][0].items()}
 
     def assert_touched_only(self, step):
-        (got, fake), (want, plain) = self.both(step)
-        self.assertEqual(got, want)
+        fake, plain = Generating(STATUSES), Generating(STATUSES)
+        self.assertEqual(self.go(step, fake), self.go(step, plain, large=10 ** 9))
         self.assertEqual((len(fake.scripts), len(plain.scripts)), (1, 0))
-        # the repo's calc.py has no class Calc: whether the diff touches its methods is not known, so they stay
-        self.assertEqual({k: len(v) - 1 for k, v in loaded(fake.seen[0][0]).items()},
-                         {ADD: 0, CALC_ADD: 2, CALC_SUB: 1, SUB: 2})
-        self.assertEqual({k: len(v) - 1 for k, v in loaded(plain.seen[0][0]).items()},
-                         {ADD: 2, CALC_ADD: 2, CALC_SUB: 1, SUB: 2})
-        self.assertEqual((fake.seen[0][1], plain.seen[0][1]), (570, 600))  # the listing gets what the budget has left
+        self.assertEqual((self.mutants_of(fake), self.mutants_of(plain)), (self.TOUCHED, self.ALL))
+        # the listing gets what the budget has left
+        self.assertEqual((fake.limit, fake.seen[0][1], plain.seen[0][1]), (600, 570, 600))
 
     def test_the_baselines_listing_works_on_the_touched_functions(self):
         self.assert_touched_only(self.baseline_cli)
 
     def test_a_shards_own_listing_works_on_the_touched_functions(self):
         self.assert_touched_only(self.shard)
+
+    def test_each_changed_file_is_done_when_one_is_large(self):
+        self.head_files({"other.py": "def other():\n    return 1\n" + "#" * 999})
+        fake = Generating(STATUSES, files=["other.py"])
+        self.go(self.baseline_cli, fake, large=999)
+        self.assertEqual([len(tables[ADD]) - 1 for tables in fake.copies], [0, 0])
+
+    def test_mutmut_starts_afresh_when_the_files_are_not_all_right(self):
+        def spoiled(cwd):
+            os.remove(os.path.join(cwd, "mutants", "calc.py.spans"))
+            return 0
+        want = self.go(self.baseline_cli, Generating(STATUSES), large=10 ** 9)
+        for what, ends in {"failed": lambda cwd: 1, "late": lambda cwd: "timeout", "not started": lambda cwd: None,
+                           "not all written": spoiled}.items():
+            with self.subTest(what):
+                fake = Generating(STATUSES, ends=ends)
+                self.assertEqual(self.go(self.baseline_cli, fake), want)
+                self.assertEqual((len(fake.scripts), self.mutants_of(fake)), (1, self.ALL))
+
+    def test_a_generation_that_leaves_no_folder_is_no_error(self):
+        # it stops before it makes one when that python has no mutmut
+        fake = Generating(STATUSES, ends=lambda cwd: shutil.rmtree(os.path.join(cwd, "mutants")) or 1)
+        self.go(self.baseline_cli, fake)
+        self.assertEqual(self.mutants_of(fake), self.ALL)
 
     def test_the_python_of_the_mutmut_command_generates(self):
         # the first python3 on PATH may have no mutmut, or another one
@@ -362,29 +323,37 @@ class Steps(Handoff):
         os.chmod(mutmut, 0o755)
         for step in (self.baseline_cli, self.shard):
             fake = Generating(STATUSES)
-            with mock.patch.object(mutant_copies, "LARGE", 1):
-                self.timed(lambda fake: step(fake, "--mutants-cmd", mutmut), fake)
+            self.go(lambda fake: step(fake, "--mutants-cmd", mutmut), fake)
             self.assertEqual(fake.scripts, [["/venv/bin/python3", "-c"]])
 
     def test_files_made_for_another_base_are_not_used(self):
         # which functions keep their mutants depends on the diff; mutmut's stats do not
-        base = Generating(STATUSES)
-        with mock.patch.object(mutant_copies, "LARGE", 1):
-            self.timed(self.baseline_cli, base)
+        self.go(self.baseline_cli, Generating(STATUSES))
         key = os.path.join(self.stats, "ekit-r3-stats-key.json")
         for theirs, untouched in (({}, 0), ({"merge_base": "another"}, 2)):
             with self.subTest(theirs):
                 write(key, json.dumps({**json.loads(read(key)), **theirs}))
                 fake = Generating(STATUSES)
-                got = self.shard(fake, "--stats-in", self.stats)
+                got = self.go(lambda fake: self.shard(fake, "--stats-in", self.stats), fake, large=10 ** 9)
                 self.assertIn("stats from the baseline", got["checks"]["R3"]["note"])
-                self.assertEqual(len(loaded(fake.seen[0][0])[ADD]) - 1, untouched)
+                self.assertEqual(len(fake.seen[0][0][ADD]) - 1, untouched)
+
+    def test_a_shard_given_the_baselines_files_generates_none(self):
+        self.go(self.baseline_cli, Generating(STATUSES))
+        fake = Generating(STATUSES)
+        self.go(lambda fake: self.shard(fake, "--stats-in", self.stats), fake)
+        self.assertEqual((fake.scripts, self.mutants_of(fake)), ([], self.TOUCHED))
 
     def test_a_generation_that_took_the_whole_budget_leaves_the_listing_one_second(self):
         fake = Generating(STATUSES, generate_s=900)
-        with mock.patch.object(mutant_copies, "LARGE", 1):
-            self.timed(self.shard, fake)
+        self.go(self.shard, fake)
         self.assertEqual(fake.seen[0][1], 1)
+
+    def test_without_a_budget_neither_has_a_limit(self):
+        fake = Generating(STATUSES)
+        with mock.patch.object(mutant_copies, "LARGE", 1):
+            self.r3(fake, budget_min=None)
+        self.assertEqual((len(fake.scripts), fake.limit, fake.seen[0][1]), (1, None, None))
 
 
 if __name__ == "__main__":

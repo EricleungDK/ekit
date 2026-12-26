@@ -1772,11 +1772,28 @@ def _unmeasured(rv, shards, why):
     return p
 
 
-def _touched_copies(runner, cmd, crate, version, paths, sources, changed, budget):
-    """before the listing in crate (#258): the mutated copy of a large file gets the mutants of the functions the diff
-    touches alone. Returns the seconds of budget the listing then has (None: no limit)."""
-    return mutant_copies.keep_touched(runner, env_probe(cmd)[:-1], crate, version, paths,
-                                      lambda name: outside_diff(name, sources, changed), budget)
+def _touched_first(runner, rv, files, cmd):
+    """runner for the listing of the mutants in a crate, and what comes after it (#258). Before the first command there it
+    has mutmut generate the mutants of files (the changed production files under project-dir, repo-root paths), and leaves
+    in the mutated copies those of the functions the diff touches alone. mutmut generates nothing again for a mutated file
+    newer than its source, and lists every mutant from `.meta`, which stays. None of this when no file is large, or when
+    there is a `mutants` already (the baseline's, handed to a shard). When a copy is not all right `mutants` goes, and
+    mutmut starts afresh. The first command gets what this leaves of its limit, at least a second."""
+    paths = {f: _crate_path(rv.project_dir, f) for f in files}
+
+    def run(argv, crate, limit):
+        top = f"{crate}/mutants"
+        if not os.path.lexists(top) and any(mutant_copies.large(f"{crate}/{path}") for path in paths.values()):
+            t0 = time.monotonic()
+            rc, _ = runner(env_probe(cmd)[:-1] + [mutant_copies.GENERATE], crate, limit)
+            changed = added_lines(*rv[:3])  # repo, merge base, head
+            sources = {f: _read(f"{crate}/{path}") for f, path in paths.items()}
+            if rc != 0 or not all(mutant_copies.shrink(f"{top}/{path}", lambda n: outside_diff(n, sources, changed))
+                                  for path in paths.values()):
+                shutil.rmtree(top, ignore_errors=True)
+            limit = limit and max(1.0, limit - (time.monotonic() - t0))
+        return runner(argv, crate, limit)
+    return run
 
 
 def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
@@ -1795,16 +1812,14 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
     if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
-    changed = added_lines(repo, mb, head)
-    sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
-    left = _touched_copies(runner, cmd, crate, version, paths, sources, changed, budget)
-    rc, text = runner(base + ["run", LIST_ONLY], crate, left)
+    runner = _touched_first(runner, rv, files, cmd)
+    rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths, mb)
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths)
     test_s = suite_seconds(crate)  # the listing ran the whole suite: its times are not measured again
     if test_s is None:  # mutmut kept none (it stops early when no test reaches a mutated function)
         test_s, why = _suite_seconds(runner, crate, budget)
@@ -1813,6 +1828,8 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rrc, rtext = results(runner, base, crate, paths, version)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
+    changed = added_lines(repo, mb, head)
+    sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
     inside = [n for n, _ in parse_results(rtext) if not outside_diff(n, sources, changed)]
     kept, _ = changed_line_mutants(inside, MutantFiles(crate, paths), sources, changed, project_dir)
     return test_s, len(kept)
@@ -1879,6 +1896,7 @@ def stats_key(rv, crate, version, runner, cmd):
     rc, env = runner(env_probe(cmd), crate, PROBE_TIMEOUT)
     python = hashlib.sha256(env.encode("utf-8", "surrogateescape")).hexdigest() if rc == 0 else None
     return {"format": STATS_FORMAT, "head": rv.head, "project_dir": rv.project_dir, "mutmut": _first_line(version),
+            "merge_base": rv.mb,  # for the mutated files alone (#258): the diff says which functions keep their mutants
             "config": config, "python": python, "environ": {v: os.environ.get(v) for v in ENV_VARS}}
 
 
@@ -1891,24 +1909,26 @@ def clear_stats(out):
             pass
 
 
-def save_stats(crate, key, out, paths, merge_base=None):
+def save_stats(crate, key, out, paths):
     """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
     early) or when the suite's python could not be probed. The key's file also holds mutmut's mutated files of paths
-    (#246): what the key says of the stats holds for them, and they are for the diff from merge_base (#258)."""
+    (#246): what the key says of the stats holds for them."""
     src = os.path.join(crate, "mutants", STATS_FILE)
     if not os.path.isfile(src) or key["python"] is None:
         return
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
     mutated = mutated_files.pack(crate, paths)
+    if not mutated:
+        del key["merge_base"]
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
-        json.dump(dict(key, mutated=mutated, merge_base=merge_base) if mutated else key, f)
+        json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
 
-def load_stats(src, crate, key, paths=(), merge_base=None):
+def load_stats(src, crate, key, paths=()):
     """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate, with the mutated
-    files of paths that came with the key (#246) when they are for merge_base too (#258); else why not: missing,
-    unreadable, or for another head, project dir, mutmut version or config. Nothing is written then."""
+    files of paths that came with the key (#246) when they are for this merge base too; else why not: missing, unreadable,
+    or for another head, project dir, mutmut version or config. Nothing is written then."""
     try:
         with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
             theirs = json.load(f)
@@ -1930,8 +1950,9 @@ def load_stats(src, crate, key, paths=(), merge_base=None):
     os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
     with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
         f.write(data)
-    if theirs.get("merge_base") == merge_base:
-        mutated_files.unpack(crate, paths, theirs.get("mutated"))
+    if theirs.get("merge_base") != key["merge_base"]:
+        return None
+    mutated_files.unpack(crate, paths, theirs.get("mutated"))
     return None
 
 
@@ -2076,13 +2097,12 @@ class Mutmut:
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
             if stats_in is not None:
-                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths,
-                                                    mb))
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
+            runner = _touched_first(runner, rv, files, cmd)
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
-            left = _touched_copies(runner, cmd, crate, version, paths, sources, changed, budget)
-            rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, left, (EARLY, NO_MATCH), budget,
+            rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget,
                                           t0, t0, shard, run, "the listing's")
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
