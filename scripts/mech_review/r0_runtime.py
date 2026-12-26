@@ -46,6 +46,7 @@ import subprocess
 import sys
 import tempfile
 from collections import namedtuple
+from concurrent.futures import ThreadPoolExecutor
 
 from . import adapter_file, gitio, mutants, mutation_tool, r0, red, report, stack_plan
 from .gitio import Review, blob, changes
@@ -774,33 +775,43 @@ def _r3_output(status, note, ents, missed):
     return _tail("\n".join(lines))
 
 
+def _r3_run(adapter, rt, tree, src, mutants_cmd, budget_min):
+    """(R3 check, its entries, None) on the fixture PR that lays tree over r3/base, in a throwaway repo of its own; or
+    (None, None, what R3 crashed with)."""
+    with tempfile.TemporaryDirectory(prefix="ekit-r0-r3-") as tmp:
+        base = _repo_of(tmp, rt.r3_base)
+        _write_tree(tmp, tree)
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "--allow-empty", "--no-verify", "-m", "r0 r3 head")
+        head = _git(tmp, "rev-parse", "HEAD").strip()
+        adapter.worktree_setup(src, tmp, ".")  # an install link (node_modules) stays untracked
+        rv = Review(tmp, base, head, adapter, list(rt.globs) + [r0.FIXTURE_DIR + "/**"], ".")
+        try:
+            tool = mutation_tool if getattr(adapter, "from_file", False) else mutants  # #19: a file's declared tool
+            return (*tool.run(rv, mutants_cmd, budget_min), None)
+        except gitio.Die:
+            raise
+        except Exception as e:
+            return None, None, f"R3 crashed: {type(e).__name__}: {e}"
+
+
 def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
     """the R3 control: R3 on the weak and the strong fixture PR (base: r3/base), each in a throwaway repo. roots: the
-    reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d)."""
+    reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d). A built-in's two runs
+    go at once. A file's declared tool runs one at a time: both runs may write one place (Maven's local repository)."""
     adapter = copy.copy(adapter)
     adapter.checkout_roots = tuple(getattr(adapter, "checkout_roots", ())) + tuple(roots)
-    for case, tree, weak in (("r3-weak", rt.weak, True), ("r3-strong", rt.strong, False)):
-        if not tree:
-            results.append(_case(case, "r3", "unproven", "a MISSED mutant" if weak else "no MISSED mutant",
-                                 f"no fixture runtime/r3/{'weak' if weak else 'strong'}/"))
-            continue
-        with tempfile.TemporaryDirectory(prefix="ekit-r0-r3-") as tmp:
-            base = _repo_of(tmp, rt.r3_base)
-            _write_tree(tmp, tree)
-            _git(tmp, "add", "-A")
-            _git(tmp, "commit", "-q", "--allow-empty", "--no-verify", "-m", "r0 r3 head")
-            head = _git(tmp, "rev-parse", "HEAD").strip()
-            adapter.worktree_setup(src, tmp, ".")  # an install link (node_modules) stays untracked
-            rv = Review(tmp, base, head, adapter, list(rt.globs) + [r0.FIXTURE_DIR + "/**"], ".")
-            try:
-                tool = mutation_tool if getattr(adapter, "from_file", False) else mutants  # #19: a file's declared tool
-                check, ents = tool.run(rv, mutants_cmd, budget_min)
-            except gitio.Die:
-                raise
-            except Exception as e:
-                results.append(_case(case, "r3", "fail", "", f"R3 crashed: {type(e).__name__}: {e}"))
+    cases = (("r3-weak", rt.weak, True), ("r3-strong", rt.strong, False))
+    with ThreadPoolExecutor(1 if getattr(adapter, "from_file", False) else len(cases)) as pool:
+        runs = [pool.submit(_r3_run, adapter, rt, tree, src, mutants_cmd, budget_min) if tree else None
+                for _, tree, _ in cases]
+        for (case, _, weak), run in zip(cases, runs):
+            if run is None:
+                results.append(_case(case, "r3", "unproven", "a MISSED mutant" if weak else "no MISSED mutant",
+                                     f"no fixture runtime/r3/{'weak' if weak else 'strong'}/"))
                 continue
-        results.append(_r3_case(case, check, ents, weak))
+            check, ents, crash = run.result()
+            results.append(_case(case, "r3", "fail", "", crash) if crash else _r3_case(case, check, ents, weak))
 
 
 # ---- a part's result ----
