@@ -46,6 +46,7 @@ import subprocess
 import sys
 import tempfile
 from collections import namedtuple
+from concurrent.futures import ThreadPoolExecutor
 
 from . import adapter_file, gitio, mutants, mutation_tool, r0, red, report, stack_plan
 from .gitio import Review, blob, changes
@@ -76,6 +77,7 @@ BUILTIN_PROBES = {
 # the built-ins whose R3 tool, given as an absolute --mutants-cmd, is probed `<it> --version` in r3 (ts: Stryker prints
 # its version; mutmut's fails outside a project, so python's is not)
 PROBED_MUTANTS_CMD = ("ts",)
+AT_ONCE = ("python", "ts")  # the built-ins whose two R3 control runs go side by side: the caches they share hold (#252)
 
 # dirs as {relpath: bytes}; globs: the fixture project's test paths (controls.json's test-paths, else TEST_GLOBS)
 Runtime = namedtuple("Runtime", "controls project build r3_base weak strong where globs", defaults=(TEST_GLOBS,))
@@ -776,14 +778,18 @@ def _r3_output(status, note, ents, missed):
 
 def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
     """the R3 control: R3 on the weak and the strong fixture PR (base: r3/base), each in a throwaway repo. roots: the
-    reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d)."""
+    reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d).
+    The two go side by side for the built-ins of AT_ONCE. Elsewhere they may write one place, so they go one at a time: a
+    target dir cargo's config shares (both build a crate of one name), a declared tool's own (Maven's repository)."""
     adapter = copy.copy(adapter)
     adapter.checkout_roots = tuple(getattr(adapter, "checkout_roots", ())) + tuple(roots)
-    for case, tree, weak in (("r3-weak", rt.weak, True), ("r3-strong", rt.strong, False)):
+
+    def one(case, tree, weak):
+        results = []  # this case's own: the other may be writing its own at the same time
         if not tree:
             results.append(_case(case, "r3", "unproven", "a MISSED mutant" if weak else "no MISSED mutant",
                                  f"no fixture runtime/r3/{'weak' if weak else 'strong'}/"))
-            continue
+            return results
         with tempfile.TemporaryDirectory(prefix="ekit-r0-r3-") as tmp:
             base = _repo_of(tmp, rt.r3_base)
             _write_tree(tmp, tree)
@@ -799,8 +805,13 @@ def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
                 raise
             except Exception as e:
                 results.append(_case(case, "r3", "fail", "", f"R3 crashed: {type(e).__name__}: {e}"))
-                continue
+                return results
         results.append(_r3_case(case, check, ents, weak))
+        return results
+    at_once = adapter.name in AT_ONCE and not adapter.from_file  # a file may be named like a built-in
+    with ThreadPoolExecutor() as pool:  # not used, and no thread started, one at a time
+        for got in (pool.map if at_once else map)(one, ("r3-weak", "r3-strong"), (rt.weak, rt.strong), (True, False)):
+            results.extend(got)
 
 
 # ---- a part's result ----
