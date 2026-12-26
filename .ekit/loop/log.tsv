@@ -21,4 +21,4 @@ when	ticket	metric	before	after	note
 2026-12-25T00:36:00Z	248	gate_min	32	49	4 CPUs, a whole run with 147 mutants in R3 on 75b649c5, before #247 was merged in; another machine than the row above ran on; nothing here is meant to move it
 2026-12-25T10:26:22Z	250	over_15	109	101	tests/scoreboard.py: eight of the eleven in scripts/mech_review/stack.py
 2026-12-25T10:26:22Z	250	user_s	47.8	49.7	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
-2026-12-26T08:31:04Z	252	user_s	58.8	49.0	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: python 25.5 to 21.3, ts 22.2 to 18.2, rust 11.1 to 9.5; its own measure, wall seconds of the R3 control alone, medians of 3 runs each: python 6.9 to 4.0, rust 3.2 to 1.8, ts 8.1 to 5.0
+2026-12-26T08:42:42Z	252	user_s	52.1	45.7	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: python 22.0 to 20.0, ts 20.0 to 15.9, rust 10.1 to 9.8 (not changed); its own measure, wall seconds of the R3 control alone, medians of 3 runs each: python 6.9 to 4.0, ts 8.1 to 5.0
