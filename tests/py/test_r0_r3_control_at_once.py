@@ -22,7 +22,9 @@ class Adapter:
     """what r3_control asks of a stack's adapter"""
 
     def __init__(self, name="python", from_file=False, roots=None):
-        self.name, self.from_file = name, from_file
+        self.name = name
+        if from_file:  # a built-in has no such attribute
+            self.from_file = True
         self.linked = []
         if roots is not None:
             self.checkout_roots = roots
@@ -51,7 +53,7 @@ class ControlAtOnce(unittest.TestCase):
         def fake(rv, cmd, budget_min):
             return run(fixture_of(rv), rv, cmd, budget_min)
         wrong = mock.Mock(side_effect=AssertionError("the other kind of stack's R3"))
-        used, unused = (mutation_tool, mutants) if adapter.from_file else (mutants, mutation_tool)
+        used, unused = (mutation_tool, mutants) if hasattr(adapter, "from_file") else (mutants, mutation_tool)
         with mock.patch.object(used, "run", fake), mock.patch.object(unused, "run", wrong), \
                 contextlib.redirect_stderr(io.StringIO()):
             r0_runtime.r3_control(adapter, rt, "/checkout", "tool --x", budget, results, roots)
@@ -81,7 +83,7 @@ class ControlAtOnce(unittest.TestCase):
                     never.wait(0.5)  # nothing sets it: time for the other run to start, if anything lets it
                 seen.append("end " + which)
                 return verdict(which == "weak")
-            with self.subTest(stack=adapter.name, from_file=adapter.from_file):
+            with self.subTest(stack=adapter.name, from_file=hasattr(adapter, "from_file")):
                 got = self.control(run, adapter)
                 self.assertEqual(seen, ["start weak", "end weak", "start strong", "end strong"])
                 self.assertEqual([(r["case"], r["status"]) for r in got],
