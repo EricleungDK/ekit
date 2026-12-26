@@ -22,3 +22,4 @@ when	ticket	metric	before	after	note
 2026-12-25T10:26:22Z	250	over_15	109	101	tests/scoreboard.py: eight of the eleven in scripts/mech_review/stack.py
 2026-12-25T10:26:22Z	250	user_s	47.8	49.7	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
 2026-12-26T09:57:19Z	252	user_s	48.8	43.3	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: python 20.5 to 18.0, ts 18.8 to 15.8, rust 9.6 to 9.6 (not changed); a faster machine than the baseline's; its own measure, wall seconds of the R3 control alone, medians of 3 runs each: python 5.8 to 3.6, ts 7.1 to 4.3
+2026-12-26T10:23:58Z	252	gate_min	49	26	4 CPUs, a whole run with 22 mutants in R3, where the row above had 147: most of the difference is that, not this ticket
