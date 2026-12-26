@@ -579,7 +579,8 @@ class TestRun(unittest.TestCase):
         mark = os.path.join(os.path.realpath(self.tmp.name), "late")
         with mock.patch.dict(os.environ, {"EKIT_SCENARIO_TIMEOUT": "1"}):
             t0 = time.time()
-            code, out, doc = self.main(f"(sleep 4; echo x > '{mark}') &\necho $! > '{mark}.pid'\nsleep 30\n")
+            code, out, doc = self.main(f"(sleep 4; echo x > '{mark.replace(os.sep, '/')}') &\n"
+                                       f"echo $! > '{mark.replace(os.sep, '/')}.pid'\nsleep 30\n")
         self.assertEqual((code, doc["scenarios"][0]["reason"]), (1, "timeout after 1s"))
         self.assertLess(time.time() - t0, 20)
         self.assertEqual(_kit.left_running(mark + ".pid"), [])

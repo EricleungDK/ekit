@@ -16,6 +16,7 @@ import time
 os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
 os.environ["GIT_CONFIG_SYSTEM"] = os.devnull
 
+WIN = os.name == "nt"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if ROOT not in sys.path:
@@ -67,7 +68,11 @@ def running(pid):
 def left_running(*pid_files, secs=5):
     """The names of pid_files (each holds one process id) whose process still runs after secs, for a test that says those
     processes were stopped: it goes on as soon as they are gone. A process that ended by itself is gone too: let it leave
-    a file at its end, and check that the file is not there. What is left is killed, so a failing test leaves nothing."""
+    a file at its end, and check that the file is not there. What is left is killed, so a failing test leaves nothing.
+    Windows has no `ps`: there it waits all of secs, and that file alone tells."""
+    if WIN:
+        time.sleep(secs)
+        return []
     left = {}
     for path in pid_files:
         with open(path) as f:

@@ -12,6 +12,7 @@ from unittest import mock
 import _kit
 
 
+@unittest.skipIf(_kit.WIN, "Windows has no `ps`: left_running only waits there")
 class LeftRunning(unittest.TestCase):
     def start(self, name="pid"):
         """(a process that sleeps a minute, the file with its pid)"""
@@ -67,6 +68,13 @@ class LeftRunning(unittest.TestCase):
     def test_a_process_that_was_never_started_is_an_error(self):
         with self.assertRaises(FileNotFoundError):
             _kit.left_running(os.path.join(tempfile.gettempdir(), "ekit-no-such-dir", "pid"))
+
+
+class OnWindows(unittest.TestCase):
+    def test_it_waits_the_whole_time_and_leaves_the_answer_to_the_late_file(self):
+        with mock.patch.object(_kit, "WIN", True), mock.patch.object(_kit.time, "sleep") as sleep:
+            self.assertEqual(_kit.left_running("never read"), [])
+        sleep.assert_called_once_with(5)
 
 
 class ShortWaits(unittest.TestCase):
