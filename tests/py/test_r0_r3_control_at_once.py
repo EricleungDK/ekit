@@ -131,10 +131,20 @@ class ControlAtOnce(unittest.TestCase):
         self.assertEqual((got[1]["case"], got[1]["status"]), ("r3-strong", "pass"))
 
     def test_the_engines_own_error_ends_the_control(self):
-        def run(which, rv, cmd, budget):
-            raise gitio.Die("git is gone")
-        with self.assertRaisesRegex(gitio.Die, "git is gone"):
-            self.control(run)
+        # one at a time: the strong run is never started, as before #252
+        for adapter, ran in ((ADAPTERS["python"](), ["strong", "weak"]), (ADAPTERS["rust"](), ["weak"]),
+                             (Adapter("maven", from_file=True), ["weak"])):
+            seen = []
+
+            def run(which, rv, cmd, budget):
+                seen.append(which)
+                if which == "weak":
+                    raise gitio.Die("git is gone")
+                return verdict(False)
+            with self.subTest(stack=adapter.name):
+                with self.assertRaisesRegex(gitio.Die, "git is gone"):
+                    self.control(run, adapter)
+                self.assertEqual(sorted(seen), ran)
 
 
 if __name__ == "__main__":

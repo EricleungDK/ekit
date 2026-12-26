@@ -809,8 +809,8 @@ def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
         results.append(_r3_case(case, check, ents, weak))
         return results
     at_once = adapter.name in AT_ONCE and not adapter.from_file  # a file may be named like a built-in
-    with ThreadPoolExecutor(2 if at_once else 1) as pool:
-        for got in pool.map(one, ("r3-weak", "r3-strong"), (rt.weak, rt.strong), (True, False)):
+    with ThreadPoolExecutor() as pool:  # not used, and no thread started, one at a time
+        for got in (pool.map if at_once else map)(one, ("r3-weak", "r3-strong"), (rt.weak, rt.strong), (True, False)):
             results.extend(got)
 
 
