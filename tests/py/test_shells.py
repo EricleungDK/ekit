@@ -158,14 +158,15 @@ class KillTree(unittest.TestCase):
         mark = os.path.join(tempfile.mkdtemp(), "late")
         self.addCleanup(shutil.rmtree, os.path.dirname(mark), True)
         grandchild = f"import time; time.sleep(3); open({mark!r}, 'w').close()"
-        child = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(60)"
+        child = (f"import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', {grandchild!r}]); "
+                 f"open({mark + '.pid'!r}, 'w').write(str(p.pid)); print('started', flush=True); time.sleep(60)")
         p = shells.spawn([sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        time.sleep(1)
+        self.assertEqual(p.stdout.readline().strip(), b"started")
         shells.kill_tree(p)
         t0 = time.time()
         p.communicate(timeout=30)
         self.assertLess(time.time() - t0, 10)
-        time.sleep(4)
+        self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
 
     def test_a_spawned_process_runs_gives_its_output_and_is_let_go_of(self):
@@ -180,11 +181,11 @@ class KillTree(unittest.TestCase):
         mark = os.path.join(tempfile.mkdtemp(), "late")
         self.addCleanup(shutil.rmtree, os.path.dirname(mark), True)
         child = f"import time; time.sleep(3); open({mark!r}, 'w').close()"
-        p = shells.spawn([sys.executable, "-c", f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
-                                                f"{child!r}])"])
+        p = shells.spawn([sys.executable, "-c", f"import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', "
+                                                f"{child!r}]); open({mark + '.pid'!r}, 'w').write(str(p.pid))"])
         p.wait(timeout=60)
         shells.finish(p)
-        time.sleep(5)
+        self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
 
     def test_a_process_already_gone_is_no_error(self):

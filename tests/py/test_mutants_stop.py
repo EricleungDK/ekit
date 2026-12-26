@@ -3,6 +3,7 @@ without (Windows has no os.killpg and no signal.SIGKILL)."""
 import contextlib
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -43,9 +44,11 @@ class OverBudget(unittest.TestCase):
 
     def test_without_process_groups_the_run_is_still_stopped(self):
         with without(os, "killpg"), without(signal, "SIGKILL"), mock.patch.object(mutants, "KILL_GRACE", 1):
-            rc, took = self.run_it()
+            with mock.patch.object(mutants.subprocess, "Popen", _kit.short_waits(subprocess.Popen, asked := [])):
+                rc, took = self.run_it()
         self.assertEqual(rc, "timeout")
         self.assertLess(took, 30)
+        self.assertLess(sum(asked), 30)  # what it would have taken with the waits at their full length
 
 
 if __name__ == "__main__":

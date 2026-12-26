@@ -579,10 +579,11 @@ class TestRun(unittest.TestCase):
         mark = os.path.join(os.path.realpath(self.tmp.name), "late")
         with mock.patch.dict(os.environ, {"EKIT_SCENARIO_TIMEOUT": "1"}):
             t0 = time.time()
-            code, out, doc = self.main(f"(sleep 4; echo x > '{mark.replace(os.sep, '/')}') &\nsleep 30\n")
+            code, out, doc = self.main(f"(sleep 4; echo x > '{mark.replace(os.sep, '/')}') &\n"
+                                       f"echo $! > '{mark.replace(os.sep, '/')}.pid'\nsleep 30\n")
         self.assertEqual((code, doc["scenarios"][0]["reason"]), (1, "timeout after 1s"))
         self.assertLess(time.time() - t0, 20)
-        time.sleep(5)
+        self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
 
     def test_what_a_timed_out_scenario_printed_stays_even_when_a_child_escapes_the_stop(self):
@@ -593,7 +594,9 @@ class TestRun(unittest.TestCase):
         def stop_nothing(p):
             escaped.append(p)  # as if the tree kill missed it
 
+        spawn = _kit.short_waits(scenarios.shells.spawn, asked := [])
         with mock.patch.dict(os.environ, {"EKIT_SCENARIO_TIMEOUT": "1"}), \
+                mock.patch.object(scenarios.shells, "spawn", spawn), \
                 mock.patch.object(scenarios.shells, "kill_tree", side_effect=stop_nothing):
             t0 = time.time()
             code, _, doc = self.main("echo early; echo err >&2; sleep 30\n")
@@ -603,6 +606,7 @@ class TestRun(unittest.TestCase):
         r = doc["scenarios"][0]
         self.assertEqual((code, r["reason"]), (1, "timeout after 1s"))
         self.assertLess(took, 25)
+        self.assertLess(sum(asked), 25)  # what it would have taken with the waits at their full length
         with open(r["failed_transcript"], "rb") as f:
             text = f.read()
         self.assertIn(b"--- stdout ---\nearly\n", text)
@@ -612,9 +616,9 @@ class TestRun(unittest.TestCase):
         """`server &` then exit 0: the scenario passes, and its child is stopped with it (a server would keep its
         port); a foreground hang still times out"""
         mark = os.path.join(os.path.realpath(self.tmp.name), "late").replace(os.sep, "/")
-        code, out, doc = self.main(f"(sleep 3; echo x > '{mark}') &\nexit 0\n")
+        code, out, doc = self.main(f"(sleep 3; echo x > '{mark}') &\necho $! > '{mark}.pid'\nexit 0\n")
         self.assertEqual((code, doc["scenarios"][0].get("reason")), (0, None))
-        time.sleep(5)
+        self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
         with mock.patch.dict(os.environ, {"EKIT_SCENARIO_TIMEOUT": "1"}):
             code, _, doc = self.main("sleep 30\n")
@@ -623,7 +627,8 @@ class TestRun(unittest.TestCase):
     def test_a_run_py_timeout_stops_its_whole_tree_a_background_child_included_and_is_a_fail(self):
         mark = os.path.join(os.path.realpath(self.tmp.name), "late")
         child = f"import time; time.sleep(4); open({mark!r}, 'w')"
-        script = (f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\n"
+        script = (f"import subprocess, sys, time\np = subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                  f"open({mark + '.pid'!r}, 'w').write(str(p.pid))\n"
                   "print('started', flush=True)\ntime.sleep(30)\n")
         with mock.patch.dict(os.environ, {"EKIT_SCENARIO_TIMEOUT": "1"}):
             t0 = time.time()
@@ -635,7 +640,7 @@ class TestRun(unittest.TestCase):
             text = f.read()
         self.assertTrue(text.startswith(b"command: python run.py\n"), text)
         self.assertTrue(text.endswith(b"\n--- stdout ---\nstarted\n\n--- stderr ---\n\n--- exit: timeout ---\n"), text)
-        time.sleep(5)
+        self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
 
     def test_a_timeout_stops_a_child_in_its_own_session_and_its_grandchild_for_every_format(self):
@@ -648,9 +653,11 @@ class TestRun(unittest.TestCase):
               "import subprocess, sys, time\n"
               f"late = {late!r}\n"
               "child = ('import subprocess, sys, time; '\n"
-              "         'subprocess.Popen([sys.executable, \"-c\", sys.argv[1], sys.argv[2] + \".grand\"]); '\n"
+              "         'p = subprocess.Popen([sys.executable, \"-c\", sys.argv[1], sys.argv[2] + \".grand\"]); '\n"
+              "         'open(sys.argv[2] + \".grand.pid\", \"w\").write(str(p.pid)); '\n"
               "         'time.sleep(4); open(sys.argv[2], \"w\").close()')\n"
-              "subprocess.Popen([sys.executable, '-c', child, late, sys.argv[1]], start_new_session=True)\n"
+              "p = subprocess.Popen([sys.executable, '-c', child, late, sys.argv[1]], start_new_session=True)\n"
+              "open(sys.argv[1] + '.pid', 'w').write(str(p.pid))\n"
               "time.sleep(30)\n")  # its parent lives on: the own-session child is a descendant when the timeout comes
         py = sys.executable.replace(os.sep, "/")
         for run_file, script in (
@@ -665,16 +672,16 @@ class TestRun(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"EKIT_SCENARIO_TIMEOUT": "2"}):
                     code, out, _ = self.main(script, run_file=run_file)
                 self.assertEqual((code, out), (1, "FAIL one: timeout after 2s\nFAIL: 0/1 scenarios\n"))
-                time.sleep(5)
+                self.assertEqual(_kit.left_running(mark + ".pid", mark + ".grand.pid"), [])
                 self.assertEqual([n for n in (mark, mark + ".grand") if os.path.exists(n)], [])
 
     def test_a_run_py_background_child_does_not_outlive_its_scenario(self):
         mark = os.path.join(os.path.realpath(self.tmp.name), "late")
         child = f"import time; time.sleep(3); open({mark!r}, 'w')"
-        code, _, doc = self.main(f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {child!r}])\n",
-                                 run_file="run.py")
+        code, _, doc = self.main(f"import subprocess, sys\np = subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                                 f"open({mark + '.pid'!r}, 'w').write(str(p.pid))\n", run_file="run.py")
         self.assertEqual((code, doc["scenarios"][0].get("reason")), (0, None))
-        time.sleep(5)
+        self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
 
     def test_a_run_py_keeps_its_failed_transcript_and_lists_its_artifacts(self):
