@@ -155,18 +155,18 @@ class Env(unittest.TestCase):
 
 class KillTree(unittest.TestCase):
     def test_a_child_and_its_childs_child_both_stop(self):
-        mark = os.path.join(tempfile.mkdtemp(), "late")
-        self.addCleanup(shutil.rmtree, os.path.dirname(mark), True)
-        grandchild = f"import time; time.sleep(3); open({mark!r}, 'w').close()"
-        child = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(60)"
+        pid = os.path.join(tempfile.mkdtemp(), "pid")
+        self.addCleanup(shutil.rmtree, os.path.dirname(pid), True)
+        child = ("import subprocess, sys, time; "
+                 "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                 f"open({pid!r}, 'w').write(str(p.pid)); print('started', flush=True); time.sleep(60)")
         p = shells.spawn([sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        time.sleep(1)
+        self.assertEqual(p.stdout.readline().strip(), b"started")
         shells.kill_tree(p)
         t0 = time.time()
         p.communicate(timeout=30)
         self.assertLess(time.time() - t0, 10)
-        time.sleep(4)
-        self.assertFalse(os.path.exists(mark))
+        self.assertEqual(_kit.left_running(pid), [])
 
     def test_a_spawned_process_runs_gives_its_output_and_is_let_go_of(self):
         """started suspended on Windows, joined to its job, resumed: it runs as any child does"""
@@ -177,15 +177,14 @@ class KillTree(unittest.TestCase):
         shells.finish(p)  # twice: nothing left to let go of
 
     def test_finish_stops_what_a_finished_process_left_running(self):
-        mark = os.path.join(tempfile.mkdtemp(), "late")
-        self.addCleanup(shutil.rmtree, os.path.dirname(mark), True)
-        child = f"import time; time.sleep(3); open({mark!r}, 'w').close()"
-        p = shells.spawn([sys.executable, "-c", f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
-                                                f"{child!r}])"])
+        pid = os.path.join(tempfile.mkdtemp(), "pid")
+        self.addCleanup(shutil.rmtree, os.path.dirname(pid), True)
+        p = shells.spawn([sys.executable, "-c", "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', "
+                                                "'import time; time.sleep(60)']); "
+                                                f"open({pid!r}, 'w').write(str(p.pid))"])
         p.wait(timeout=60)
         shells.finish(p)
-        time.sleep(5)
-        self.assertFalse(os.path.exists(mark))
+        self.assertEqual(_kit.left_running(pid), [])
 
     def test_a_process_already_gone_is_no_error(self):
         p = shells.spawn([sys.executable, "-c", "pass"])

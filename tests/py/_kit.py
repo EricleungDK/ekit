@@ -7,7 +7,10 @@ import contextlib
 import importlib.util
 import io
 import os
+import signal
+import subprocess
 import sys
+import time
 
 # The repos these tests build are throwaway: no user or system git config reaches them (signing, hooks, templates).
 os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
@@ -50,6 +53,35 @@ def run_cli(argv, main=None):
                 print(rc, file=sys.stderr)
                 rc = 1
     return Result(0 if rc is None else rc, out.getvalue(), err.getvalue())
+
+
+def running(pid):
+    """Whether process pid still runs, from `ps` (Linux and macOS alike). A paused one does; one that ended and that its
+    parent has not reaped yet (a zombie: an orphan's new parent may be slow, or never do it) does not."""
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    if r.stderr:  # ps says nothing about a pid that is gone: anything else is no answer, never "gone"
+        raise OSError(f"ps cannot tell whether {pid} runs: {r.stderr.strip()}")
+    return r.stdout.strip()[:1] not in ("", "Z", "X")
+
+
+def left_running(*pid_files, secs=5):
+    """The names of pid_files (each holds one process id) whose process still runs after secs, for a test that says those
+    processes were stopped: it goes on as soon as they are gone. What is left is killed here, so a failing test leaves
+    nothing behind; give each a life much longer than secs, or it may end by itself and read as stopped."""
+    left = {}
+    for path in pid_files:
+        with open(path) as f:
+            left[path] = int(f.read())
+    end = time.monotonic() + secs
+    while True:
+        left = {path: pid for path, pid in left.items() if running(pid)}
+        if not left or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    for pid in left.values():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    return [os.path.basename(path) for path in left]
 
 
 def fixture_tools(*stubs):

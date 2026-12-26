@@ -79,7 +79,8 @@ class Api:
                 pass
 
         self.srv = HTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        # a short poll: shutdown() waits up to one poll interval, at every test's end
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_port}"
 
     def close(self):

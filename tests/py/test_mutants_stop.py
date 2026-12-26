@@ -42,7 +42,9 @@ class OverBudget(unittest.TestCase):
         self.assertLess(took, 30)
 
     def test_without_process_groups_the_run_is_still_stopped(self):
-        with without(os, "killpg"), without(signal, "SIGKILL"), mock.patch.object(mutants, "KILL_GRACE", 1):
+        self.assertLess(mutants.REAP, 25)  # the wait below is cut short: the real one is bounded too
+        with without(os, "killpg"), without(signal, "SIGKILL"), mock.patch.object(mutants, "KILL_GRACE", 1), \
+                mock.patch.object(mutants, "REAP", 0.5):
             rc, took = self.run_it()
         self.assertEqual(rc, "timeout")
         self.assertLess(took, 30)
