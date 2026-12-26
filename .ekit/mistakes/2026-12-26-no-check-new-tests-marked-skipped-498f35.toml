@@ -1,0 +1,6 @@
+result = "No check: new tests marked skipped on Windows, pushed before ci-local's mech step had run: environment: R2 catches it already, and ci-local --step mech shows it before a push"
+mistake = "new tests marked skipped on Windows, pushed before ci-local's mech step had run"
+evidence = "PR #255, mech-review on 8b13a829: 6 R2 fail entries"
+rounds = ["bc149b8e7bc15c20487f75115a35fa7f0b269ba2"]
+date = "2026-12-26"
+branch = "claude/loop-254-tests-stop-sleeping"
