@@ -31,12 +31,12 @@ class Conditions(unittest.TestCase):
         self.assertEqual(condition_lines("def f(xs):\n    return [x\n            for x in xs\n            if x >\n"
                                          "            1\n            if x < 9]\n"), [3, 4, 5])
 
-    @unittest.skipUnless(hasattr(ast, "Match"), "no match statement before python 3.10")
     def test_a_match_holds_its_subject_its_patterns_and_its_guards(self):
         self.assertEqual(condition_lines("def f(a, b):\n    match (a,\n           b):\n        case (1,\n"
                                          "              2):\n            return 1\n        case _ if (a >\n"
                                          "                   b):\n            return 2\n    return 3\n"),
-                         [1, 2, 3, 4, 6, 7])
+                         # before python 3.10 a match does not parse: no line of the function is a condition
+                         [1, 2, 3, 4, 6, 7] if hasattr(ast, "Match") else [])
 
 
 def phases(**seconds):
