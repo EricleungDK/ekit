@@ -1907,8 +1907,8 @@ def save_stats(crate, key, out, paths, merge_base=None):
 
 def load_stats(src, crate, key, paths=(), merge_base=None):
     """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate, with the mutated
-    files of paths that came with the key (#246) when they are for merge_base too (#258); else why not: missing, unreadable, or for another head, project dir,
-    mutmut version or config. Nothing is written then."""
+    files of paths that came with the key (#246) when they are for merge_base too (#258); else why not: missing,
+    unreadable, or for another head, project dir, mutmut version or config. Nothing is written then."""
     try:
         with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
             theirs = json.load(f)
@@ -2076,7 +2076,8 @@ class Mutmut:
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
             if stats_in is not None:
-                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths, mb))
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths,
+                                                    mb))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
