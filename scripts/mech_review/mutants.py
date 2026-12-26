@@ -400,9 +400,12 @@ def _phase(phases, name, absent=0.0):
     return sum(vals)
 
 
-def _baseline_timing(doc):
-    """{"baseline_build_s", "baseline_test_s"}: the seconds of the run's baseline, each where it can be read"""
+def _run_timing(doc, wall_s):
+    """{"wall_s", "baseline_build_s", "baseline_test_s"}: _timing's fields that no mutant adds to, each where it can
+    be read"""
     t = {}
+    if wall_s is not None:
+        t["wall_s"] = round(float(wall_s), 2)
     base = _baseline(doc)
     if base:
         for key, phase in (("baseline_build_s", "Build"), ("baseline_test_s", "Test")):
@@ -415,10 +418,7 @@ def _baseline_timing(doc):
 def _timing(doc, rows, wall_s):
     """Per-shard timing from the run's own phase durations: wall (the runner's clock), baseline build and test, summed
     mutant build and test, average per tested mutant, the five slowest mutants. Any field that cannot be read is left out."""
-    t = {}
-    if wall_s is not None:
-        t["wall_s"] = round(float(wall_s), 2)
-    t.update(_baseline_timing(doc))
+    t = _run_timing(doc, wall_s)
     mb = mt = 0.0
     b_ok = t_ok = True
     per = []
@@ -1083,12 +1083,10 @@ def module_stem(path):
     return posixpath.basename(posixpath.dirname(path)) if stem == "__init__" else stem
 
 
-def _test_files(rv):
-    """the test files at head under the project dir: those the test paths hold and pytest collects by name"""
-    repo, _, head, adapter, test_globs, project_dir = rv
-    return [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
-            if p and _under(p, project_dir) and adapter.classify(p, test_globs) == "test"
-            and PY_TEST_FILE.fullmatch(posixpath.basename(p))]
+def _collected(path, adapter, test_globs, project_dir):
+    """true for a test file under the project dir: one the test paths hold and pytest collects by name"""
+    return (path and _under(path, project_dir) and adapter.classify(path, test_globs) == "test"
+            and PY_TEST_FILE.fullmatch(posixpath.basename(path)))
 
 
 def targeted_tests(rv, wt, files):
@@ -1099,8 +1097,9 @@ def targeted_tests(rv, wt, files):
     names it (names_module); then the test files the PR adds or changes that are not among them. A set that holds more
     than half the test files is left out: its run costs about what the whole suite's does. wt: the worktree at head,
     where the files are read."""
-    repo, mb, head, _, _, project_dir = rv
-    tests = _test_files(rv)
+    repo, mb, head, adapter, test_globs, project_dir = rv
+    tests = [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
+             if _collected(p, adapter, test_globs, project_dir)]
     changed = {ch.new for ch in red.changes(repo, mb, head)} & set(tests)
     texts = {}
 

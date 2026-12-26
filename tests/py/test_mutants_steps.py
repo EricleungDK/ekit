@@ -53,9 +53,9 @@ class Timing(unittest.TestCase):
             ("MissedMutant", {"name": "b"}, phases(Build=3.0, Test=4.5))]
 
     def test_every_field_of_a_whole_run_in_order(self):
-        got = mutants._timing(run_doc(phases(Build=10.126, Test=20.254)), self.ROWS, 60)
+        got = mutants._timing(run_doc(phases(Build=10.126, Test=20.254)), self.ROWS, 60.126)
         self.assertEqual(list(got.items()), [
-            ("wall_s", 60.0), ("baseline_build_s", 10.13), ("baseline_test_s", 20.25), ("mutant_build_s", 4.0),
+            ("wall_s", 60.13), ("baseline_build_s", 10.13), ("baseline_test_s", 20.25), ("mutant_build_s", 4.0),
             ("mutant_test_s", 6.5), ("avg_s_per_mutant", 5.25),
             ("slowest", [{"name": "b", "s": 7.5}, {"name": "a", "s": 3.0}])])
 
