@@ -1,5 +1,6 @@
-"""_kit.left_running, by which the tests of the process stops tell that a process is gone (#254): a killed one nobody has
-reaped counts as gone; one that runs, and one that is only paused, do not."""
+"""The helpers of the tests of the process stops (#254). _kit.left_running tells that a process is gone: a killed one
+nobody has reaped counts as gone; one that runs, and one that is only paused, do not. _kit.short_waits cuts a wait short
+and keeps what was asked for."""
 import os
 import signal
 import subprocess
@@ -32,9 +33,9 @@ class LeftRunning(unittest.TestCase):
 
     def test_a_killed_process_nobody_has_reaped_is_gone(self):
         p, path = self.start()
-        p.kill()
-        os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)  # it ended, and stays a zombie
-        self.assertEqual(_kit.left_running(path, secs=0), [])
+        p.kill()  # never waited for: it ends, and stays a zombie
+        self.assertEqual(_kit.left_running(path, secs=30), [])
+        os.kill(p.pid, 0)  # its pid is still taken
 
     def test_a_running_and_a_paused_process_are_named_and_killed(self):
         for pause in (False, True):
@@ -66,6 +67,17 @@ class LeftRunning(unittest.TestCase):
     def test_a_process_that_was_never_started_is_an_error(self):
         with self.assertRaises(FileNotFoundError):
             _kit.left_running(os.path.join(tempfile.gettempdir(), "ekit-no-such-dir", "pid"))
+
+
+class ShortWaits(unittest.TestCase):
+    def test_each_wait_is_cut_short_and_what_was_asked_is_kept(self):
+        started = mock.Mock()
+        real = started.wait
+        p = _kit.short_waits(mock.Mock(return_value=started), asked := [])("argv")
+        for ask in ({"timeout": 90}, {"timeout": 0.5}, {}):
+            p.wait(**ask)
+        self.assertEqual(asked, [90, 0.5, float("inf")])
+        self.assertEqual(real.call_args_list, [mock.call(timeout=1), mock.call(timeout=0.5), mock.call(timeout=1)])
 
 
 if __name__ == "__main__":

@@ -66,8 +66,8 @@ def running(pid):
 
 def left_running(*pid_files, secs=5):
     """The names of pid_files (each holds one process id) whose process still runs after secs, for a test that says those
-    processes were stopped: it goes on as soon as they are gone. What is left is killed here, so a failing test leaves
-    nothing behind; give each a life much longer than secs, or it may end by itself and read as stopped."""
+    processes were stopped: it goes on as soon as they are gone. A process that ended by itself is gone too: let it leave
+    a file at its end, and check that the file is not there. What is left is killed, so a failing test leaves nothing."""
     left = {}
     for path in pid_files:
         with open(path) as f:
@@ -82,6 +82,21 @@ def left_running(*pid_files, secs=5):
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
     return [os.path.basename(path) for path in left]
+
+
+def short_waits(start, asked, most=1):
+    """start (it returns a Popen) for a test in which the process outlives a wait: each wait of that process lasts `most`
+    seconds at the longest, and the seconds the code asked for go to asked (inf: no timeout)."""
+    def started(*args, **kw):
+        proc = start(*args, **kw)
+        real = proc.wait
+
+        def wait(timeout=None):
+            asked.append(float("inf") if timeout is None else timeout)
+            return real(timeout=min(asked[-1], most))
+        proc.wait = wait
+        return proc
+    return started
 
 
 def fixture_tools(*stubs):
