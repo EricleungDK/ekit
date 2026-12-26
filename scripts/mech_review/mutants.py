@@ -134,6 +134,20 @@ def py_risk(removed, added, condition=False):
     return RISK_REST
 
 
+def _condition_spans(node):
+    """[(first line, last line or None)] of the branch conditions a syntax node holds itself (in_condition)"""
+    if isinstance(node, (ast.If, ast.While, ast.Assert)):
+        return [(node.lineno, node.test.end_lineno)]
+    parts = []
+    if isinstance(node, ast.IfExp):
+        parts = [node.test]
+    elif isinstance(node, ast.comprehension):
+        parts = node.ifs
+    elif hasattr(ast, "Match") and isinstance(node, ast.Match):
+        parts = [node.subject] + [c.pattern for c in node.cases] + [c.guard for c in node.cases if c.guard]
+    return [(t.lineno, t.end_lineno) for t in parts]
+
+
 def in_condition(lines, offset):
     """True when line `offset` (0-based from the def line) of a function's source lies in a branch condition: from an
     if/elif/while/assert line to the end of its test, a conditional expression's test, a comprehension's `if`, or a
@@ -147,17 +161,7 @@ def in_condition(lines, offset):
         return False
     target = offset + 1
     for node in ast.walk(tree):
-        spans = []
-        if isinstance(node, (ast.If, ast.While, ast.Assert)):
-            spans = [(node.lineno, node.test.end_lineno)]
-        elif isinstance(node, ast.IfExp):
-            spans = [(node.test.lineno, node.test.end_lineno)]
-        elif isinstance(node, ast.comprehension):
-            spans = [(t.lineno, t.end_lineno) for t in node.ifs]
-        elif hasattr(ast, "Match") and isinstance(node, ast.Match):
-            parts = [node.subject] + [c.pattern for c in node.cases] + [c.guard for c in node.cases if c.guard]
-            spans = [(t.lineno, t.end_lineno) for t in parts]
-        if any(lo <= target <= (hi or lo) for lo, hi in spans):
+        if any(lo <= target <= (hi or lo) for lo, hi in _condition_spans(node)):
             return True
     return False
 
@@ -396,18 +400,25 @@ def _phase(phases, name, absent=0.0):
     return sum(vals)
 
 
-def _timing(doc, rows, wall_s):
-    """Per-shard timing from the run's own phase durations: wall (the runner's clock), baseline build and test, summed
-    mutant build and test, average per tested mutant, the five slowest mutants. Any field that cannot be read is left out."""
+def _baseline_timing(doc):
+    """{"baseline_build_s", "baseline_test_s"}: the seconds of the run's baseline, each where it can be read"""
     t = {}
-    if wall_s is not None:
-        t["wall_s"] = round(float(wall_s), 2)
     base = _baseline(doc)
     if base:
         for key, phase in (("baseline_build_s", "Build"), ("baseline_test_s", "Test")):
             v = _phase(base.get("phase_results"), phase, absent=None)
             if v is not None:
                 t[key] = round(v, 2)
+    return t
+
+
+def _timing(doc, rows, wall_s):
+    """Per-shard timing from the run's own phase durations: wall (the runner's clock), baseline build and test, summed
+    mutant build and test, average per tested mutant, the five slowest mutants. Any field that cannot be read is left out."""
+    t = {}
+    if wall_s is not None:
+        t["wall_s"] = round(float(wall_s), 2)
+    t.update(_baseline_timing(doc))
     mb = mt = 0.0
     b_ok = t_ok = True
     per = []
@@ -1072,6 +1083,14 @@ def module_stem(path):
     return posixpath.basename(posixpath.dirname(path)) if stem == "__init__" else stem
 
 
+def _test_files(rv):
+    """the test files at head under the project dir: those the test paths hold and pytest collects by name"""
+    repo, _, head, adapter, test_globs, project_dir = rv
+    return [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
+            if p and _under(p, project_dir) and adapter.classify(p, test_globs) == "test"
+            and PY_TEST_FILE.fullmatch(posixpath.basename(p))]
+
+
 def targeted_tests(rv, wt, files):
     """{changed production file: its targeted test sets, each a sorted tuple of paths relative to the crate dir} (#131).
     The test files are the files at head under the project dir that the test paths hold and pytest collects by name
@@ -1080,10 +1099,8 @@ def targeted_tests(rv, wt, files):
     names it (names_module); then the test files the PR adds or changes that are not among them. A set that holds more
     than half the test files is left out: its run costs about what the whole suite's does. wt: the worktree at head,
     where the files are read."""
-    repo, mb, head, adapter, test_globs, project_dir = rv
-    tests = [p for p in git(repo, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
-             if p and _under(p, project_dir) and adapter.classify(p, test_globs) == "test"
-             and PY_TEST_FILE.fullmatch(posixpath.basename(p))]
+    repo, mb, head, _, _, project_dir = rv
+    tests = _test_files(rv)
     changed = {ch.new for ch in red.changes(repo, mb, head)} & set(tests)
     texts = {}
 
@@ -1549,6 +1566,16 @@ LINK_MODE = "120000"  # git's mode of a symlink
 FILE_MODES = ("100644", "100755")  # git's modes of a regular file
 
 
+def _tracked(repo, tree):
+    """{path relative to the tree: (mode, object)} of every tracked path in it"""
+    entries = {}
+    for rec in git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).split("\0"):
+        if rec:
+            meta, path = rec.split("\t", 1)
+            entries[path] = (meta[:6], meta.rpartition(" ")[2])  # "<mode> <type> <object>": modes are 6 digits
+    return entries
+
+
 def also_copy(repo, head, project_dir, sources):
     """the also_copy list for mutmut: the git-tracked top-level entries of the project dir at head, relative to it,
     sorted. Left out: the sources (mutmut copies also_copy with copytree over its mutated copy, on each `mutmut run`),
@@ -1557,11 +1584,7 @@ def also_copy(repo, head, project_dir, sources):
     reach a tracked file (see _link_ok): mutmut's copytree follows links, and stops on a dangling one or loops on one
     to an ancestor dir, before any test runs."""
     tree = head if project_dir == "." else f"{head}:{project_dir}"
-    entries = {}  # every tracked path under the project dir, relative to it -> (mode, object)
-    for rec in git(repo, "ls-tree", "-r", "-z", "--full-tree", tree).split("\0"):
-        if rec:
-            meta, path = rec.split("\t", 1)
-            entries[path] = (meta[:6], meta.rpartition(" ")[2])  # "<mode> <type> <object>": modes are 6 digits
+    entries = _tracked(repo, tree)
     skip = set(sources) | MUTMUT_COPIES | {"mutants"}
     names = {p.partition("/")[0] for p in entries}
     names = {n for n in names if n not in skip and not fnmatch.fnmatchcase(n, "test*.py") and _utf8(n)}
@@ -2438,20 +2461,31 @@ def ts_risk(mutator, replacement):
     return TS_RISK.get(mutator, RISK_REST)
 
 
+def _on_changed(listed, changed):
+    """the listed mutants whose every line is a changed one"""
+    lines = {f: {n for n, _ in rows} for f, rows in changed.items()}
+    return [m for m in listed if all(n in lines.get(m[0], ()) for n in range(m[3], m[4] + 1))]
+
+
+def _spanning(cand):
+    """{(file, line): the indexes of the mutants that span it}"""
+    waiting = {}
+    for k, m in enumerate(cand):
+        for n in range(m[3], m[4] + 1):
+            waiting.setdefault((m[0], n), []).append(k)
+    return waiting
+
+
 def ts_pick(listed, changed, max_mutants):
     """The cap for ts (#63), by changed lines: (picked {file: lines} or None when every mutant on the changed lines
     fits under max_mutants, the mutants the picked lines make, the mutants left untested). listed: the mutants
     Stryker can make (repo paths), each made only when every line it spans is in --mutate. Mutants go riskiest first
     (ties: file, first line, last line), each bringing every line it spans; a pick counts every listed mutant its
     lines complete and is kept while that stays within max_mutants. The first mutant that would pass it ends the pick."""
-    lines = {f: {n for n, _ in rows} for f, rows in changed.items()}
-    cand = [m for m in listed if all(n in lines.get(m[0], ()) for n in range(m[3], m[4] + 1))]
+    cand = _on_changed(listed, changed)
     if len(cand) <= max_mutants:
         return None, cand, 0
-    waiting = {}  # (file, line) -> the mutants that span it
-    for k, m in enumerate(cand):
-        for n in range(m[3], m[4] + 1):
-            waiting.setdefault((m[0], n), []).append(k)
+    waiting = _spanning(cand)
     missing = [m[4] - m[3] + 1 for m in cand]  # lines each mutant still needs
     picked, made = {}, []
     for k in sorted(range(len(cand)), key=lambda k: (ts_risk(cand[k][1], cand[k][2]), cand[k][0], cand[k][3],
