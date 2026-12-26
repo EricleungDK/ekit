@@ -12,8 +12,9 @@ from unittest import mock
 import _kit
 
 
-@unittest.skipIf(_kit.WIN, "Windows has no `ps`: left_running only waits there")
 class LeftRunning(unittest.TestCase):
+    """On Windows, which has no `ps`, left_running only waits: the tests of real processes assert that there."""
+
     def start(self, name="pid"):
         """(a process that sleeps a minute, the file with its pid)"""
         tmp = tempfile.TemporaryDirectory()
@@ -35,8 +36,8 @@ class LeftRunning(unittest.TestCase):
     def test_a_killed_process_nobody_has_reaped_is_gone(self):
         p, path = self.start()
         p.kill()  # never waited for: it ends, and stays a zombie
-        self.assertEqual(_kit.left_running(path, secs=30), [])
-        os.kill(p.pid, 0)  # its pid is still taken
+        self.assertEqual(_kit.left_running(path), [])
+        self.assertIsNone(p.returncode)  # nobody has asked for its exit code: its pid is still taken
 
     def test_a_running_and_a_paused_process_are_named_and_killed(self):
         for pause in (False, True):
@@ -45,28 +46,30 @@ class LeftRunning(unittest.TestCase):
                 gone, gone_path = self.start("gone")
                 gone.kill()
                 gone.wait()
+                if _kit.WIN:
+                    self.assertEqual(_kit.left_running(gone_path, path, secs=0), [])
+                    self.assertIsNone(p.poll())
+                    continue
                 if pause:
                     os.kill(p.pid, signal.SIGSTOP)
                 self.assertEqual(_kit.left_running(gone_path, path, secs=0), ["pid"])
                 self.assertEqual(p.wait(timeout=30), -signal.SIGKILL)
 
     def test_it_goes_on_once_the_process_is_gone(self):
-        with mock.patch.object(_kit, "running", side_effect=[True, True, False]) as asked, \
+        with mock.patch.object(_kit, "WIN", False), \
+                mock.patch.object(_kit, "running", side_effect=[True, True, False]) as asked, \
                 mock.patch.object(_kit.os, "kill") as kill:
             self.assertEqual(_kit.left_running(self.start()[1], secs=60), [])
         self.assertEqual((asked.call_count, kill.call_count), (3, 0))
 
     def test_a_ps_that_does_not_answer_is_an_error_never_gone(self):
-        with tempfile.TemporaryDirectory() as d:
-            ps = os.path.join(d, "ps")
-            with open(ps, "w") as f:
-                f.write("#!/bin/sh\necho 'ps: unknown option' >&2\nexit 1\n")
-            os.chmod(ps, 0o755)
-            with mock.patch.dict(os.environ, {"PATH": d}), self.assertRaisesRegex(OSError, "unknown option"):
-                _kit.running(os.getpid())
+        no_answer = subprocess.CompletedProcess(["ps"], 1, "", "ps: unknown option\n")
+        with mock.patch.object(_kit.subprocess, "run", return_value=no_answer), \
+                self.assertRaisesRegex(OSError, "unknown option"):
+            _kit.running(1)
 
     def test_a_process_that_was_never_started_is_an_error(self):
-        with self.assertRaises(FileNotFoundError):
+        with mock.patch.object(_kit, "WIN", False), self.assertRaises(FileNotFoundError):
             _kit.left_running(os.path.join(tempfile.gettempdir(), "ekit-no-such-dir", "pid"))
 
 
