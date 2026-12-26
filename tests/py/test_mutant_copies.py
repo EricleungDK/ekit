@@ -100,12 +100,12 @@ def read(path):
         return f.read()
 
 
-def generate(crate, paths, text=None, now=10 ** 18):
+def generate(crate, paths, now=10 ** 18):
     """what GENERATE leaves in mutants/ for paths"""
     code, spans = mutated()
     for path in paths:
         copy = os.path.join(crate, "mutants", path)
-        write(copy, text or code, now)
+        write(copy, code, now)
         names = {f"pkg.{name}": None for name in spans if not name.endswith("_orig")}
         write(copy + ".meta", json.dumps({"exit_code_by_key": names}), now + 1)
         write(copy + ".spans", json.dumps({"version": 1, "spans": spans}), now + 2)
@@ -229,8 +229,7 @@ class Copies(unittest.TestCase):
         cases = {"failed": dict(rc=1), "late": dict(rc="timeout"), "not started": dict(rc=None),
                  "nothing written": dict(rc=1, make=lambda crate, paths: None),
                  "no file": dict(make=without("")), "no spans": dict(make=without(".spans")),
-                 "spans cut short": dict(make=spans('{"spa')), "other spans": dict(make=spans("{}")),
-                 "a mutant that does not parse": dict(make=lambda crate, paths: generate(crate, paths, "def x(:\n"))}
+                 "spans cut short": dict(make=spans('{"spa')), "other spans": dict(make=spans("{}"))}
         for what, how in cases.items():
             with self.subTest(what):
                 self.run_it(**how)
@@ -239,29 +238,56 @@ class Copies(unittest.TestCase):
 
 
 class Script(unittest.TestCase):
-    """GENERATE itself, on a stand-in for mutmut's package that records what it is asked"""
+    """GENERATE itself, on a stand-in for mutmut's package: it writes b.py's mutated file, as given, and notes its steps"""
 
-    MAIN = '''import ast, json, os
-said = []
+    MAIN = '''import ast, json, os, shutil
+from pathlib import Path
+def note(*step):
+    with open("said.json", "a") as f:
+        f.write(json.dumps(step) + "\\n")
 def copy_src_dir():
-    said.append(["copied", os.path.isdir("mutants")])
+    note("copied", os.path.isdir("mutants"))
 def create_mutants(children):
-    said.append(["generated", children, ast.parse("def x(:")])
-    with open("said.json", "w") as f:
-        json.dump(said, f)
+    note("generated", children, ast.parse("def x(:"))
+    for name in ("b.py", "b.py.spans"):
+        shutil.copy(os.path.join("..", name), os.path.join("mutants", name))
+def walk_mutatable_files():
+    return [Path("b.py")]
 '''
 
-    def test_it_copies_the_sources_then_generates_without_the_syntax_check(self):
+    def script(self, code, spans, version="3.8.1"):
+        """(exit code, the steps noted) of GENERATE when mutmut writes this file"""
         with tempfile.TemporaryDirectory() as top:
             crate, site = os.path.join(top, "crate"), os.path.join(top, "site")
+            write(os.path.join(top, "b.py"), code)
+            write(os.path.join(top, "b.py.spans"), json.dumps({"version": 1, "spans": spans}))
             write(os.path.join(site, "mutmut", "__init__.py"), "")
             write(os.path.join(site, "mutmut", "__main__.py"), self.MAIN)
+            write(os.path.join(site, f"mutmut-{version}.dist-info", "METADATA"), f"Name: mutmut\nVersion: {version}\n")
             write(os.path.join(crate, "mutmut.py"), "raise SystemExit('the repo has a module of that name')")
             r = subprocess.run([sys.executable, "-c", mutant_copies.GENERATE], cwd=crate, capture_output=True, text=True,
                                env={**os.environ, "PYTHONPATH": site})
-            self.assertEqual((r.returncode, r.stderr), (0, ""))
-            self.assertEqual(json.loads(read(os.path.join(crate, "said.json"))),
-                             [["copied", True], ["generated", os.cpu_count() or 4, None]])
+            said = os.path.join(crate, "said.json")
+            return r.returncode, [json.loads(line) for line in read(said).splitlines()] if os.path.exists(said) else []
+
+    STEPS = [["copied", True], ["generated", os.cpu_count() or 4, None]]
+
+    def test_it_copies_the_sources_then_generates_without_mutmuts_check_of_the_whole_file(self):
+        self.assertEqual(self.script(*mutated()), (0, self.STEPS))
+
+    def test_a_mutant_that_is_no_python_fails_it_wherever_it_is(self):
+        # as in mutmut's own check: a function the diff does not touch counts too, and so does the rest of the file
+        code, spans = mutated()
+        lines = code.split("\n")
+        for name in (f"{ADD}__mutmut_2", f"{CALC_SUB}__mutmut_1", f"{SUB}__mutmut_orig"):
+            with self.subTest(name):
+                last = spans[name][1]
+                broken = lines[:last - 1] + [lines[last - 1] + " +"] + lines[last:]
+                self.assertEqual(self.script("\n".join(broken), spans), (1, self.STEPS))
+        self.assertEqual(self.script(code + "x = (", spans), (1, self.STEPS))
+
+    def test_another_mutmut_in_that_python_generates_nothing(self):
+        self.assertEqual(self.script(*mutated(), version="3.8.0"), (1, []))
 
 
 class Generating(StatsMutmut):
@@ -270,12 +296,12 @@ class Generating(StatsMutmut):
 
     def __init__(self, statuses, generate_s=30, **kw):
         super().__init__(statuses, **kw)
-        self.generate_s, self.scripts, self.seen = generate_s, 0, []
+        self.generate_s, self.scripts, self.seen = generate_s, [], []
 
     def __call__(self, argv, cwd, timeout):
         copy = os.path.join(cwd, "mutants", "calc.py")
         if argv[-1] == mutant_copies.GENERATE:
-            self.scripts += 1
+            self.scripts.append(argv[:-1])
             self.clock.now += self.generate_s
             self.make(cwd)
             return 0, ""
@@ -289,6 +315,7 @@ class Generating(StatsMutmut):
         code, spans = mutated()
         copy = os.path.join(cwd, "mutants", "calc.py")
         write(copy, code)
+        write(copy + ".meta", '{"exit_code_by_key": {}}')
         write(copy + ".spans", json.dumps({"version": 1, "spans": spans}))
 
 
@@ -314,7 +341,7 @@ class Steps(Handoff):
     def assert_touched_only(self, step):
         (got, fake), (want, plain) = self.both(step)
         self.assertEqual(got, want)
-        self.assertEqual((fake.scripts, plain.scripts), (1, 0))
+        self.assertEqual((len(fake.scripts), len(plain.scripts)), (1, 0))
         # the repo's calc.py has no class Calc: whether the diff touches its methods is not known, so they stay
         self.assertEqual({k: len(v) - 1 for k, v in loaded(fake.seen[0][0]).items()},
                          {ADD: 0, CALC_ADD: 2, CALC_SUB: 1, SUB: 2})
@@ -327,6 +354,31 @@ class Steps(Handoff):
 
     def test_a_shards_own_listing_works_on_the_touched_functions(self):
         self.assert_touched_only(self.shard)
+
+    def test_the_python_of_the_mutmut_command_generates(self):
+        # the first python3 on PATH may have no mutmut, or another one
+        mutmut = os.path.join(os.path.dirname(self.stats), "mutmut")
+        write(mutmut, "#!/venv/bin/python3\n")
+        os.chmod(mutmut, 0o755)
+        for step in (self.baseline_cli, self.shard):
+            fake = Generating(STATUSES)
+            with mock.patch.object(mutant_copies, "LARGE", 1):
+                self.timed(lambda fake: step(fake, "--mutants-cmd", mutmut), fake)
+            self.assertEqual(fake.scripts, [["/venv/bin/python3", "-c"]])
+
+    def test_files_made_for_another_base_are_not_used(self):
+        # which functions keep their mutants depends on the diff; mutmut's stats do not
+        base = Generating(STATUSES)
+        with mock.patch.object(mutant_copies, "LARGE", 1):
+            self.timed(self.baseline_cli, base)
+        key = os.path.join(self.stats, "ekit-r3-stats-key.json")
+        for theirs, untouched in (({}, 0), ({"merge_base": "another"}, 2)):
+            with self.subTest(theirs):
+                write(key, json.dumps({**json.loads(read(key)), **theirs}))
+                fake = Generating(STATUSES)
+                got = self.shard(fake, "--stats-in", self.stats)
+                self.assertIn("stats from the baseline", got["checks"]["R3"]["note"])
+                self.assertEqual(len(loaded(fake.seen[0][0])[ADD]) - 1, untouched)
 
     def test_a_generation_that_took_the_whole_budget_leaves_the_listing_one_second(self):
         fake = Generating(STATUSES, generate_s=900)

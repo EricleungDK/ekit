@@ -131,6 +131,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - R3 mutated files (#246): done: a shard that uses the baseline's stats uses the files mutmut mutated there too and generates none again; missing or damaged ones, or a file without all three of its files, are generated as before.
 
 - R3 control at once (#252): done: python's and ts's two control runs (weak, strong) are under way together, rust's and an adapter file's declared tool's never; results keep their order, and a missing fixture or a crash is its own case's alone; [CI doc](mech-review-ci.md#runtime-half).
+
 - R3 large files (#258): done: the mutated copy of a large changed file holds the mutants of the touched functions alone, in the baseline and in a shard without handed-over files; mutmut's list, spans and every count stay; whatever goes wrong there leaves the files to mutmut, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
 
 ## Contents
