@@ -77,6 +77,7 @@ BUILTIN_PROBES = {
 # the built-ins whose R3 tool, given as an absolute --mutants-cmd, is probed `<it> --version` in r3 (ts: Stryker prints
 # its version; mutmut's fails outside a project, so python's is not)
 PROBED_MUTANTS_CMD = ("ts",)
+AT_ONCE = ("python", "ts")  # the built-ins whose two R3 control runs go side by side: the caches they share hold (#252)
 
 # dirs as {relpath: bytes}; globs: the fixture project's test paths (controls.json's test-paths, else TEST_GLOBS)
 Runtime = namedtuple("Runtime", "controls project build r3_base weak strong where globs", defaults=(TEST_GLOBS,))
@@ -797,12 +798,14 @@ def _r3_run(adapter, rt, tree, src, mutants_cmd, budget_min):
 
 def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
     """the R3 control: R3 on the weak and the strong fixture PR (base: r3/base), each in a throwaway repo. roots: the
-    reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d). A built-in's two runs
-    go at once. A file's declared tool runs one at a time: both runs may write one place (Maven's local repository)."""
+    reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d). The two runs go at
+    once for the stacks of AT_ONCE. Elsewhere they may write one place, so they go one at a time: a target dir cargo's
+    config shares (both fixtures build a crate of one name), what a file's declared tool keeps (Maven's repository)."""
     adapter = copy.copy(adapter)
     adapter.checkout_roots = tuple(getattr(adapter, "checkout_roots", ())) + tuple(roots)
     cases = (("r3-weak", rt.weak, True), ("r3-strong", rt.strong, False))
-    with ThreadPoolExecutor(1 if getattr(adapter, "from_file", False) else len(cases)) as pool:
+    at_once = adapter.name in AT_ONCE and not getattr(adapter, "from_file", False)
+    with ThreadPoolExecutor(len(cases) if at_once else 1) as pool:
         runs = [pool.submit(_r3_run, adapter, rt, tree, src, mutants_cmd, budget_min) if tree else None
                 for _, tree, _ in cases]
         for (case, _, weak), run in zip(cases, runs):
