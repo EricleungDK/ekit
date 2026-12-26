@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutated_files, mutmut_results, red
+from . import mutant_copies, mutated_files, mutmut_results, red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -1772,6 +1772,13 @@ def _unmeasured(rv, shards, why):
     return p
 
 
+def _touched_copies(runner, cmd, crate, version, paths, sources, changed, budget):
+    """before the listing in crate (#258): the mutated copy of a large file gets the mutants of the functions the diff
+    touches alone. Returns the seconds of budget the listing then has (None: no limit)."""
+    return mutant_copies.keep_touched(runner, env_probe(cmd)[:-1], crate, version, paths,
+                                      lambda name: outside_diff(name, sources, changed), budget)
+
+
 def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     """(the suite's test seconds, mutants on changed lines) in the worktree wt at head, or why not (a str). files: the
     changed production files under project-dir (repo-root paths). stats_out (#130): where the listing's stats go, with
@@ -1788,7 +1795,10 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
     if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
-    rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
+    changed = added_lines(repo, mb, head)
+    sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
+    left = _touched_copies(runner, cmd, crate, version, paths, sources, changed, budget)
+    rc, text = runner(base + ["run", LIST_ONLY], crate, left)
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
@@ -1803,8 +1813,6 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rrc, rtext = results(runner, base, crate, paths, version)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
-    changed = added_lines(repo, mb, head)
-    sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
     inside = [n for n, _ in parse_results(rtext) if not outside_diff(n, sources, changed)]
     kept, _ = changed_line_mutants(inside, MutantFiles(crate, paths), sources, changed, project_dir)
     return test_s, len(kept)
@@ -2071,7 +2079,8 @@ class Mutmut:
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
-            rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget,
+            left = _touched_copies(runner, cmd, crate, version, paths, sources, changed, budget)
+            rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, left, (EARLY, NO_MATCH), budget,
                                           t0, t0, shard, run, "the listing's")
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
