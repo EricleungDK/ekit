@@ -32,7 +32,10 @@ jobs:
     # The hooks, the scenario runner and the cloud installer run on users' machines. macOS is where they differ:
     # bash 3.2, BSD tools, no `timeout`, no `ss`. The mech-review engine runs on ubuntu runners, and on Windows in
     # the windows-mech job below (#108).
-    runs-on: macos-latest
+    # Intel, not macos-latest (arm64): GitHub had no arm64 machine for 33 of 66 runs up to 2026-12-27, and cancels a job
+    # that waits 15 minutes for one. Same macOS, bash and BSD tools. A stopgap: GitHub ends Intel macOS about November
+    # 2027 (actions/runner-images#15456); by then go back to macos-latest, or run this job nightly.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: hook, runner and installer tests

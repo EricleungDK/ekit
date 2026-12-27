@@ -15,6 +15,8 @@ import time
 # The repos these tests build are throwaway: no user or system git config reaches them (signing, hooks, templates).
 os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
 os.environ["GIT_CONFIG_SYSTEM"] = os.devnull
+# No background maintenance after a commit: git 2.47+ detaches it, and it changes .git while a test copies or removes it.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
 
 WIN = os.name == "nt"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
