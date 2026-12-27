@@ -182,7 +182,8 @@ def _regex_literals(d):
 
 
 def _no_clash(ident, member, brackets, strings, openers):
-    """a word or member character that also is a bracket, or starts a string or a comment, would be read two ways."""
+    """member may be no word character, whitespace or bracket; ident_chars no whitespace, bracket, string quote, comment
+    opener or the member character."""
     f = "lexer"
     bracket_chars = "".join(brackets)
     quotes = {s["quote"][0] for s in strings}
