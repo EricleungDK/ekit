@@ -178,15 +178,46 @@ class Writing(unittest.TestCase):
                 self.lay(source=source)
                 self.asked(COST)
 
-    def test_a_copy_with_a_carriage_return_is_asked(self):
-        """mutmut's index counts LF, and python ends a line at a lone CR too"""
-        self.lay(source=SOURCE.replace("in cents", "in\rcents"), copy=COPY.replace("in cents", "in\rcents"))
-        self.asked(COST)
+    def test_a_name_the_source_defines_twice_is_asked_however_it_is_written(self):
+        """mutmut takes the first function of that name, whatever its class"""
+        for name in ("cost", "\u4fdd\u5b58"):
+            for twin in ("def {}(self)", "def  {} (self)", "def \\\n        {}(self)", "def {}[T](self)"):
+                with self.subTest(name=name, twin=twin):
+                    source, copy = (text.replace("cost", name) for text in (SOURCE, COPY))
+                    index = {copy_name.replace("cost", name): at for copy_name, at in SPANS.items()}
+                    mutant = COST.replace("cost", name)
+                    fair = f"\n\nclass Fair:\n    {twin.format(name)}:\n        return 0\n"
+                    self.lay(source + fair, copy + fair, {"version": 1, "spans": index}, (mutant,))
+                    self.asked(mutant)
+
+    def test_a_longer_name_that_starts_the_same_is_another_function(self):
+        for name in ("cost_all", "costs", "cost2", "cost\u4fdd"):
+            with self.subTest(name=name):
+                more = f"\n\ndef {name}():\n    return 0\n"
+                self.lay(SOURCE + more, COPY + more)
+                self.written(COST, '"""\nof n"""', '"""XX\nof nXX"""')
+
+    def test_a_file_mutmut_would_write_with_other_text_is_asked(self):
+        """mutmut writes the whole file anew: LF for each line end, no BOM, no form feed before a `def`, and the function
+        indented as the file's first block is"""
+        for old, new in (("in cents", "in\rcents"), ("RATE = 2\n", "RATE = 2\r\n"), ("RATE = 2\n", "RATE = 2\n\f"),
+                         ('"""prices', '\ufeff"""prices'), ("RATE = 2\n", "RATE = 2\nif RATE:\n  RATE = 3\n"),
+                         ("RATE = 2\n", "RATE = 2\nif RATE:\n\tRATE = 3\n"),
+                         ("RATE = 2\n", "RATE = (\n")):  # the last: a file python cannot read
+            with self.subTest(new=new):
+                self.assertEqual((SOURCE.count(old), COPY.count(old)), (1, 1))
+                self.lay(SOURCE.replace(old, new), COPY.replace(old, new), {"version": 1, "spans": {
+                    name: [n + new.count("\n") - old.count("\n") for n in at] for name, at in SPANS.items()}})
+                self.asked(COST)
+                self.asked(OPEN)
 
     def test_a_name_that_holds_mutmuts_own_mark_is_asked(self):
-        copy, index, name = (json.loads(json.dumps(x).replace("x_cost", "x__mutmut_cost")) for x in (COPY, SPANS, COST))
-        self.lay(SOURCE.replace("def cost", "def _mutmut_cost"), copy, {"version": 1, "spans": index}, (name,))
-        self.asked(name)
+        for name in ("_mutmut_cost", "cost__mutmut"):
+            with self.subTest(name=name):
+                source, copy, index, mutant = (json.loads(json.dumps(x).replace("cost", name))
+                                               for x in (SOURCE, COPY, SPANS, COST))
+                self.lay(source, copy, {"version": 1, "spans": index}, (mutant,))
+                self.asked(mutant)
 
 
 COPY_DEF = re.compile(r"def (x\S+__mutmut_\w+)\(")
