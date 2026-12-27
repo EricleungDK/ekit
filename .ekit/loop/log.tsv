@@ -32,3 +32,4 @@ when	ticket	metric	before	after	note
 2026-12-27T13:42:31Z	260	suite_s	232	253	CI: median of main's last 5 (334 215 229 309 232) against PR #261's first run, inside main's spread; its own measure, CPU seconds of test_java_generated.py, medians of 3 runs each, main and branch side by side: 257 to 225 (wall 179 to 160)
 2026-12-27T16:12:31Z	263	over_15	96	89	tests/scoreboard.py: the seven in scripts/mech_review/adapter_file.py
 2026-12-27T16:21:31Z	263	user_s	49.2	49.8	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
+2026-12-27T17:05:51Z	263	gate_min	24	35	4 CPUs, a whole run with 92 mutants in R3, where the row above had 139; another machine than that row ran on (its own main read 49 on user_s, not 42); nothing here is meant to move it
