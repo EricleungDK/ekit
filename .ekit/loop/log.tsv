@@ -33,3 +33,4 @@ when	ticket	metric	before	after	note
 2026-12-27T16:12:31Z	263	over_15	96	89	tests/scoreboard.py: the seven in scripts/mech_review/adapter_file.py
 2026-12-27T16:21:31Z	263	user_s	49.2	49.8	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
 2026-12-27T17:05:51Z	263	gate_min	24	35	4 CPUs, a whole run with 92 mutants in R3, where the row above had 139; another machine than that row ran on (its own main read 49 on user_s, not 42); nothing here is meant to move it
+2026-12-27T18:34:19Z	265	user_s	45.6	40.0	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: python 20.0 to 13.4, the rest inside the spread; its own measure, R3 on the python sample, medians of 3 runs each, main and branch in turn: wall 19.5 to 14.8 seconds, CPU 18.2 to 13.8
