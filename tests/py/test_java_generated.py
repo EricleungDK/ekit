@@ -44,6 +44,7 @@ TOOLCHAIN = toolchain()
 
 
 MAVEN_ENV = []  # the patches of the environment now in place
+PROVED = {}  # {check: the JSON text of its run on `red` with R0's half}: Fixture.proved
 
 
 def setUpModule():
@@ -144,6 +145,19 @@ class Fixture(unittest.TestCase):
     def check_env(self, check):
         self.assertEqual(check["status"], "n/a", check)
         self.assertIn("(env)", check["note"], check)
+
+    def proved(self, check):
+        """`red` or `mutants` on the head `red`, with R0's half of it (--r0): one run in this process for the two tests
+        that read it, one the check's own result and one R0's. It is held to what both say (HOLDS): R3 credits its lines
+        to the test that made it, which must then see all that the two see. One that does not hold is not kept: the
+        other test makes its own."""
+        if check not in PROVED:
+            branch = ("--head-branch", "claude/t25") if check == "red" else ()
+            env = self.cli(check, "red", *branch, "--r0", os.path.join(self.tmp, "r0"))
+            for holds in HOLDS[check]:
+                holds(self, env)
+            PROVED[check] = json.dumps(env)
+        return json.loads(PROVED[check])
 
 
 def ents(env, check):
@@ -437,7 +451,9 @@ class Run(Fixture):
     """R1 and R4 through [run]: surefire's -Dtest=%regex[...], read from its counts."""
 
     def test_a_new_test_red_on_the_base_passes_r1_and_r4(self):
-        env = self.red("red")
+        self.r1_and_r4_pass(self.proved("red"))
+
+    def r1_and_r4_pass(self, env):
         if not TOOLCHAIN:
             return [self.check_env(env["checks"][c]) for c in ("R1", "R4")]
         self.assertEqual({c: env["checks"][c] for c in ("R1", "R4")}, {
@@ -513,7 +529,9 @@ class Mutation(Fixture):
         self.assertEqual([(e["file"], e["line"]) for e in env["entries"]], [(CALC, 16), (CALC, 16)])
 
     def test_a_strong_test_leaves_none(self):
-        env = self.cli("mutants", "red")
+        self.none_missed(self.proved("mutants"))
+
+    def none_missed(self, env):
         if not TOOLCHAIN:
             return self.check_env(env["checks"]["R3"])
         self.assertEqual(env["checks"]["R3"]["status"], "pass", env["checks"]["R3"])
@@ -527,7 +545,10 @@ class RuntimeHalf(Fixture):
     strong one."""
 
     def test_run_part(self):
-        c = self.red("red", "--r0", os.path.join(self.tmp, "r0"))["checks"]["R0"]
+        self.run_part_holds(self.proved("red"))
+
+    def run_part_holds(self, env):
+        c = env["checks"]["R0"]
         if not LINUX:
             return self.assertIn("the stack runs on linux (target-os)", c["note"], c)
         if not TOOLCHAIN:
@@ -543,13 +564,59 @@ class RuntimeHalf(Fixture):
         self.assertTrue(c["probes"][0].startswith("mvn --version: Apache Maven "), c["probes"])
 
     def test_r3_part(self):
-        c = self.cli("mutants", "red", "--r0", os.path.join(self.tmp, "r0"))["checks"]["R0"]
+        self.r3_part_holds(self.proved("mutants"))
+
+    def r3_part_holds(self, env):
+        c = env["checks"]["R0"]
         if not LINUX:
             return self.assertIn("the stack runs on linux (target-os)", c["note"], c)
         if not TOOLCHAIN:
             return self.assertEqual({x["case"]: x["status"] for x in c["cases"]}, {"r3-weak": "n/a", "r3-strong": "n/a"})
         self.assertEqual((c["status"], {x["case"]: x["status"] for x in c["cases"]}),
                          ("pass", {"r3-weak": "pass", "r3-strong": "pass"}), c)
+
+
+HOLDS = {"red": (Run.r1_and_r4_pass, RuntimeHalf.run_part_holds),
+         "mutants": (Mutation.none_missed, RuntimeHalf.r3_part_holds)}  # what each test says of the run they share
+
+
+class Proved(Fixture):
+    """Fixture.proved, on an engine that answers at once: the real runs are Run's, Mutation's and RuntimeHalf's"""
+
+    def setUp(self):  # no repo: nothing here reads one
+        self.tmp, self.runs, self.says = "tmp", [], []
+        for patch in (mock.patch.dict(PROVED, clear=True), mock.patch.dict(HOLDS, red=(self.first, self.second))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def cli(self, *argv):
+        self.runs.append(argv)
+        return {"entries": [], "run": len(self.runs)}
+
+    def first(self, test, env):
+        self.says.append(("first", env["run"]))
+
+    def second(self, test, env):
+        self.says.append(("second", env["run"]))
+        self.assertGreater(env["run"], 1)
+
+    def test_a_run_is_held_to_both_and_only_one_that_holds_is_kept(self):
+        with self.assertRaises(AssertionError):
+            self.proved("red")
+        env = self.proved("red")
+        env["entries"].append("a reader's own")
+        self.assertEqual(self.proved("red"), {"entries": [], "run": 2})
+        self.assertEqual(self.says, [("first", 1), ("second", 1), ("first", 2), ("second", 2)])
+        self.assertEqual(self.runs, 2 * [
+            ("red", "red", "--head-branch", "claude/t25", "--r0", os.path.join("tmp", "r0"))])
+
+    def test_each_of_the_four_tests_fails_on_a_shared_run_that_is_wrong(self):
+        bad = {c: {"status": "fail", "note": "", "cases": [], "probes": [""]} for c in ("R0", "R1", "R3", "R4")}
+        PROVED.update(dict.fromkeys(("red", "mutants"), json.dumps({"checks": bad, "entries": []})))
+        for test in (Run("test_a_new_test_red_on_the_base_passes_r1_and_r4"), RuntimeHalf("test_run_part"),
+                     Mutation("test_a_strong_test_leaves_none"), RuntimeHalf("test_r3_part")):
+            with self.subTest(test.id()), self.assertRaises(AssertionError):
+                getattr(test, test.id().rsplit(".", 1)[1])()
 
 
 class Commands(Fixture):
