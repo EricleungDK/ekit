@@ -203,6 +203,16 @@ class TestScaffoldHelpers(unittest.TestCase):
         with open(os.path.join(second, ".git", "ekit-eval", "verdict.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "start\n")
 
+    def test_a_commit_in_a_test_repo_starts_no_background_maintenance(self):
+        # git 2.47+ detaches it: it removed .git/objects/maintenance.lock while copytree read the scaffold (hooks-macos)
+        repo, trace = self.repo(), os.path.join(self.tmp, "trace")
+        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "two"], check=True,
+                       env=dict(os.environ, GIT_TRACE=trace))
+        with open(trace, encoding="utf-8") as f:
+            ran = f.read()
+        self.assertIn("commit", ran)
+        self.assertNotIn("maintenance", ran)
+
     def test_a_symlink_of_the_scaffold_stays_one(self):
         self.repo("first")
         case = os.path.join(self.tmp, "case")
