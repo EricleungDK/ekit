@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutant_copies, mutated_files, mutmut_results, red
+from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -2198,6 +2198,7 @@ class Mutmut:
             if found and rc == "timeout":  # the budget ended mutmut's run: no whole-suite retry is reached
                 suite["unreached"], found = found, []
             elif found:
+                runner = mutmut_apply.writing(runner, base, crate, paths, version)
                 found, suite = retry_survivors(runner, base, crate, project_dir, found,
                                                lambda: None if budget is None else budget - (time.monotonic() - t0),
                                                targeted_tests(rv, wt, files), py_order([f[0] for f in found], ranks),
