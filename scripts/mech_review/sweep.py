@@ -219,8 +219,8 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
         outcome = {}  # a survivor's verdict after the whole suite; none on a cut run: each one unconfirmed
         if found and not cut:
             # #131's tiers: a module's own test files first (no PR on main: no changed test files), then the whole suite
-            outcome, why = _confirm(mutmut_apply.writing(runner, base, crate, crate_paths, version), base, crate,
-                                    project_dir, found,
+            runner = mutmut_apply.writing(runner, base, crate, crate_paths, version)
+            outcome, why = _confirm(runner, base, crate, project_dir, found,
                                     lambda: None if budget is None else budget - (time.monotonic() - t0),
                                     mutants.targeted_tests(rv, wt, files),
                                     mutants.py_order([f[0] for f in found], ranks), mutants.suite_seconds(crate))

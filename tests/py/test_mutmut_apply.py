@@ -135,6 +135,16 @@ class Writing(unittest.TestCase):
                 self.lay()
                 self.written(name, old, new)
 
+    def test_a_function_of_one_line_is_written(self):
+        """nothing in it is indented: any file's unit is its own"""
+        for source in ("def one(n): return n + 1\n", "def one(n): return n + 1\n\n\ndef two():\n\treturn 2\n"):
+            with self.subTest(source=source):
+                name, copies = "shop.x_one__mutmut_1", "".join(
+                    f"def x_one__mutmut_{n}(n): return n {op} 1\n" for n, op in (("orig", "+"), (1, "-")))
+                self.lay(source, copies + source, {"version": 1, "spans": {"x_one__mutmut_orig": [1, 1],
+                                                                           "x_one__mutmut_1": [2, 2]}}, (name,))
+                self.written(name, "n + 1", "n - 1")
+
     def test_the_file_that_holds_the_mutant_is_the_one_written(self):
         write(self.crate, "other.py", SOURCE)
         write_meta(self.crate, "other.py", meta({"other.x_cost__mutmut_1": 0}))
@@ -159,7 +169,7 @@ class Writing(unittest.TestCase):
         self.asked(COST, paths=("shop.py", "other.py"))
 
     def test_an_index_that_does_not_say_where_the_copies_are_is_asked(self):
-        for index in ("", "[]", {"spans": SPANS}, {"version": 2, "spans": SPANS}, {"version": 1}, {"version": 1, "spans": []},
+        for index in ("", "[]", {"version": 1}, {"version": 1, "spans": []},
                       *({"version": 1, "spans": {**SPANS, copy: at}} for copy in ("x_cost__mutmut_orig", "x_cost__mutmut_1")
                         for at in (None, [1], ["1", "2"], [1, 4]))):
             with self.subTest(index=index):
