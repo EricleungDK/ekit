@@ -50,7 +50,10 @@ PROVED = {}  # {check: the JSON text of its run on `red` with R0's half}: Fixtur
 def setUpModule():
     """MAVEN_OPTS for the Maven JVMs these tests start: the developer's own, then the first JIT tier alone (#232). A Maven
     run here lives about 2 seconds; the second compiler took 2 in 5 of `mvn test`'s CPU seconds. Only the JVM that runs
-    Maven itself reads it: the forked JVMs, surefire's tests and PIT's, run as in an adopter's repo."""
+    Maven itself reads it: the forked JVMs, surefire's tests and PIT's, run as in an adopter's repo.
+    PROVED starts empty: mutmut runs the tests on the code as written, then once more in a fork for each mutant, and a
+    run kept from before the fork would stand in for the mutant's own."""
+    PROVED.clear()
     own = os.environ.get("MAVEN_OPTS", "")
     MAVEN_ENV.append(mock.patch.dict(os.environ, {"MAVEN_OPTS": f"{own} -XX:TieredStopAtLevel=1".strip()}))
     MAVEN_ENV[-1].start()
@@ -147,10 +150,9 @@ class Fixture(unittest.TestCase):
         self.assertIn("(env)", check["note"], check)
 
     def proved(self, check):
-        """`red` or `mutants` on the head `red`, with R0's half of it (--r0): one run in this process for the two tests
-        that read it, one the check's own result and one R0's. It is held to what both say (HOLDS): R3 credits its lines
-        to the test that made it, which must then see all that the two see. One that does not hold is not kept: the
-        other test makes its own."""
+        """The result of check (`red` or `mutants`) on the head `red`, with R0's half (--r0). One run serves the two tests
+        that read it. It is kept only when what both say of it (HOLDS) is true; else each test makes its own run. The
+        test that makes it checks both parts, because R3 runs only that one against a mutant of the lines it ran."""
         if check not in PROVED:
             branch = ("--head-branch", "claude/t25") if check == "red" else ()
             env = self.cli(check, "red", *branch, "--r0", os.path.join(self.tmp, "r0"))
@@ -215,6 +217,12 @@ class JvmOptions(unittest.TestCase):
             during = os.environ["MAVEN_OPTS"]
             tearDownModule()
             self.assertEqual((during, os.environ.get("MAVEN_OPTS")), ("-XX:TieredStopAtLevel=1", None))
+
+    def test_no_shared_run_is_left_from_before_the_module(self):  # #260: R3's mutants run in forks of a finished run
+        with mock.patch.dict(PROVED, red="{}"):
+            setUpModule()
+            tearDownModule()
+            self.assertEqual(PROVED, {})
 
 
 class NotOffered(Fixture):
