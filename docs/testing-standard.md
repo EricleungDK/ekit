@@ -132,6 +132,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - R3 control at once (#252): done: python's and ts's two control runs (weak, strong) are under way together, rust's and an adapter file's declared tool's never; results keep their order, and a missing fixture or a crash is its own case's alone; [CI doc](mech-review-ci.md#runtime-half).
 
+- R3 large files (#258): done: the mutated copy of a large changed file holds the mutants of the touched functions alone, from the baseline on, for each shard given its files; mutmut's list, spans and every count stay; whatever goes wrong there leaves the files to mutmut, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
+
 ## Contents
 
 1. [Good test](#1-good-test)

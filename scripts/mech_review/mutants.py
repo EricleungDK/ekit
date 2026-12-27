@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutated_files, mutmut_results, red
+from . import mutant_copies, mutated_files, mutmut_results, red
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -1772,6 +1772,32 @@ def _unmeasured(rv, shards, why):
     return p
 
 
+def _touched_first(runner, rv, files, cmd, version):
+    """runner for the baseline's listing of the mutants in a crate, and what comes after it (#258). Before the first command
+    there it has mutmut generate the mutants of files (the changed production files under project-dir, repo-root paths),
+    and leaves in the mutated copies those of the functions the diff touches alone. mutmut generates nothing again for a
+    mutated file newer than its source, and lists every mutant from `.meta`, which stays. None of this when no file is
+    large, for another mutmut (version: what the command's `--version` printed), or when the repo has a `mutants` of its
+    own. When a copy is not all right `mutants` goes, and mutmut starts afresh. The first command gets what this leaves of
+    its limit, at least a second."""
+    paths = {f: _crate_path(rv.project_dir, f) for f in files}
+
+    def run(argv, crate, limit):
+        top = f"{crate}/mutants"
+        if version.strip() == mutmut_results.VERSION and not os.path.lexists(top) and \
+                any(mutant_copies.large(f"{crate}/{path}") for path in paths.values()):
+            t0 = time.monotonic()
+            rc, _ = runner(env_probe(cmd)[:-1] + [mutant_copies.GENERATE], crate, limit)
+            changed = added_lines(*rv[:3])  # repo, merge base, head
+            sources = {f: _read(f"{crate}/{path}") for f, path in paths.items()}
+            if rc != 0 or not all(mutant_copies.shrink(f"{top}/{path}", lambda n: outside_diff(n, sources, changed))
+                                  for path in paths.values()):
+                shutil.rmtree(top, ignore_errors=True)
+            limit = limit and max(1.0, limit - (time.monotonic() - t0))
+        return runner(argv, crate, limit)
+    return run
+
+
 def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     """(the suite's test seconds, mutants on changed lines) in the worktree wt at head, or why not (a str). files: the
     changed production files under project-dir (repo-root paths). stats_out (#130): where the listing's stats go, with
@@ -1788,6 +1814,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
     if rc != 0 or not version.startswith("mutmut, version"):
         return f"mutmut not runnable: `{cmd}`"
+    runner = _touched_first(runner, rv, files, cmd, version)
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
@@ -1871,6 +1898,7 @@ def stats_key(rv, crate, version, runner, cmd):
     rc, env = runner(env_probe(cmd), crate, PROBE_TIMEOUT)
     python = hashlib.sha256(env.encode("utf-8", "surrogateescape")).hexdigest() if rc == 0 else None
     return {"format": STATS_FORMAT, "head": rv.head, "project_dir": rv.project_dir, "mutmut": _first_line(version),
+            "merge_base": rv.mb,  # for the mutated files alone (#258): the diff says which functions keep their mutants
             "config": config, "python": python, "environ": {v: os.environ.get(v) for v in ENV_VARS}}
 
 
@@ -1893,14 +1921,16 @@ def save_stats(crate, key, out, paths):
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
     mutated = mutated_files.pack(crate, paths)
+    if not mutated:
+        del key["merge_base"]
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
         json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
 
 def load_stats(src, crate, key, paths=()):
     """None when the stats in src are for this run (key) and now sit where mutmut loads them in crate, with the mutated
-    files of paths that came with the key (#246); else why not: missing, unreadable, or for another head, project dir,
-    mutmut version or config. Nothing is written then."""
+    files of paths that came with the key (#246) when they are for this merge base too; else why not: missing, unreadable,
+    or for another head, project dir, mutmut version or config. Nothing is written then."""
     try:
         with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:
             theirs = json.load(f)
@@ -1922,6 +1952,8 @@ def load_stats(src, crate, key, paths=()):
     os.makedirs(os.path.join(crate, "mutants"), exist_ok=True)
     with open(os.path.join(crate, "mutants", STATS_FILE), "wb") as f:
         f.write(data)
+    if theirs.get("merge_base") != key["merge_base"]:
+        return None
     mutated_files.unpack(crate, paths, theirs.get("mutated"))
     return None
 
