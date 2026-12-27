@@ -97,7 +97,8 @@ def _idents(v, field, lexer, nonempty=False):
     return v
 
 
-def _lexer(d):
+def _brackets(d):
+    """[lexer]'s keys, its block style and its bracket pairs. Returns the pairs."""
     f = "lexer"
     _table(d, f, ("block_style", "brackets", "ident_chars", "member", "line_comments", "block_comments", "strings",
                   "regex", "unicode_escapes"), ("block_style", "brackets"))
@@ -119,6 +120,12 @@ def _lexer(d):
         _err(f + ".brackets", "want \"()\": calls are `name(...)`")
     if style == "braces" and "{}" not in brackets:
         _err(f + ".brackets", "want \"{}\": block_style braces opens blocks with `{`")
+    return brackets
+
+
+def _words_and_comments(d):
+    """[lexer]'s word and member characters and its comments. Returns ident_chars, member and block_comments."""
+    f = "lexer"
     ident = _str(d.get("ident_chars", ""), f + ".ident_chars", empty=True)
     member = _str(d.get("member", "."), f + ".member", empty=True)
     if len(member) > 1:
@@ -130,6 +137,12 @@ def _lexer(d):
     for i, b in enumerate(blocks):
         if not isinstance(b, list) or len(b) != 2 or any(not isinstance(x, str) or not x for x in b):
             _err(f"{f}.block_comments[{i}]", "want [open, close], two non-empty strings")
+    return ident, member, blocks
+
+
+def _strings(d):
+    """[[lexer.strings]], validated."""
+    f = "lexer"
     strings = d.get("strings", [])
     if not isinstance(strings, list):
         _err(f + ".strings", "want an array of tables ([[lexer.strings]])")
@@ -149,6 +162,12 @@ def _lexer(d):
                 _err(sf + ".interpolation", "needs multiline = true")
         if "name" in s:
             _str(s["name"], sf + ".name")
+    return strings
+
+
+def _regex_literals(d):
+    """[lexer.regex] with its defaults filled, None without one."""
+    f = "lexer"
     if "regex" in d:
         rf = f + ".regex"
         rx = _table(d["regex"], rf, ("delimiter", "after", "after_words"), ("delimiter",))
@@ -159,9 +178,15 @@ def _lexer(d):
         rx = {"delimiter": rx["delimiter"], "after": rx.get("after", ""), "after_words": set(rx.get("after_words", []))}
     else:
         rx = None
+    return rx
+
+
+def _no_clash(ident, member, brackets, strings, openers):
+    """member may be no word character, whitespace or bracket; ident_chars no whitespace, bracket, string quote, comment
+    opener or the member character."""
+    f = "lexer"
     bracket_chars = "".join(brackets)
     quotes = {s["quote"][0] for s in strings}
-    openers = {c[0] for c in d.get("line_comments", [])} | {b[0][0] for b in blocks}
     if member:
         why = ("a word character" if member.isalnum() or member == "_" else "whitespace" if member.isspace()
                else "a bracket" if member in bracket_chars else None)
@@ -172,6 +197,16 @@ def _lexer(d):
                else "a comment opener" if ch in openers else "the member character" if ch == member else None)
         if why:
             _err(f + ".ident_chars", f"`{ch}` cannot be part of a word ({why})")
+
+
+def _lexer(d):
+    f = "lexer"
+    brackets = _brackets(d)
+    ident, member, blocks = _words_and_comments(d)
+    strings = _strings(d)
+    rx = _regex_literals(d)
+    openers = {c[0] for c in d.get("line_comments", [])} | {b[0][0] for b in blocks}
+    _no_clash(ident, member, brackets, strings, openers)
     return Lexer(brackets, ident, member, d.get("line_comments", []), blocks, strings, rx,
                  _bool(d.get("unicode_escapes", False), f + ".unicode_escapes"))
 
@@ -197,6 +232,10 @@ def _tests(d, lexer, functions):
     if "min_args" in d:
         _int(d["min_args"], f + ".min_args")
     _strs(d.get("not_after", []), f + ".not_after")
+    _skipped_text(d, f)
+
+
+def _skipped_text(d, f):
     if "skipped_text" in d:
         _template(d["skipped_text"], f + ".skipped_text", "name")
 
@@ -225,8 +264,7 @@ def _declared(d, lexer, functions):
         _idents(d.get(k, []), f"{f}.{k}", lexer)
     if "separator" in d:
         _str(d["separator"], f + ".separator")
-    if "skipped_text" in d:
-        _template(d["skipped_text"], f + ".skipped_text", "name")
+    _skipped_text(d, f)
 
 
 def _asserts(d, lexer):
@@ -252,6 +290,12 @@ def _asserts(d, lexer):
         _idents(c["eq"], cf + ".eq", lexer, nonempty=True)
         for k in ("negate", "pass_through"):
             _idents(c.get(k, []), f"{cf}.{k}", lexer)
+    _assert_calls(calls, lexer, seen)
+
+
+def _assert_calls(calls, lexer, seen):
+    """[[asserts.call]]. seen: the words that start a chain already."""
+    f = "asserts"
     for i, c in enumerate(calls):
         cf = f"{f}.call[{i}]"
         _table(c, cf, ("names", "kind", "operands"), ("names", "kind"))
@@ -343,9 +387,8 @@ TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]+")  # the tool's name in notes: ASCII, n
 DEFAULT_TOOL_TIMEOUT = 120  # seconds per mutant when the workflow's mutant-timeout is auto
 
 
-def _tool(d, config_files, run):
-    """[mutation.tool]: the command R3 runs on the changed lines, the report it writes and the report's format. Returns
-    the table with its defaults filled and its patterns compiled (version_rx, baseline_rx, pattern_rx)."""
+def _tool_command(d):
+    """[mutation.tool]'s keys and the command it runs: its name, program, args and changed-line ranges. Returns args."""
     f = "mutation.tool"
     _table(d, f, ("name", "command", "args", "mutate", "mutate_join", "module_roots", "version", "version_pattern",
                   "report", "format", "os", "timeout", "baseline_failed", "pattern", "status", "runners"),
@@ -367,6 +410,14 @@ def _tool(d, config_files, run):
         _err(f + ".mutate", "missing: an arg uses `{mutate}`, the changed line ranges")
     elif "module_roots" in d:
         _err(f + ".module_roots", "never used: no mutate has `{module}` or `{package}`")
+    return args
+
+
+def _tool(d, config_files, run):
+    """[mutation.tool]: the command R3 runs on the changed lines, the report it writes and the report's format. Returns
+    the table with its defaults filled and its patterns compiled (version_rx, baseline_rx, pattern_rx)."""
+    f = "mutation.tool"
+    args = _tool_command(d)
     _str(d.get("mutate_join", ","), f + ".mutate_join")
     version = _strs(d["version"], f + ".version", nonempty=True) if "version" in d else None
     if "runners" in d:
@@ -489,6 +540,10 @@ def _lines_format(d, f):
     return rx
 
 
+def _runner_names(run):
+    return [r["name"] for r in run.get("runner", []) if isinstance(r, dict) and isinstance(r.get("name"), str)]
+
+
 def _tool_runners(d, f, config_files, run):
     """mutation.tool.runners.<[[run.runner]] name>: needs (a file the tool needs in the project dir: the runner's
     binary), and for a project with none of [mutation].config_files the args added and the config file written."""
@@ -496,7 +551,7 @@ def _tool_runners(d, f, config_files, run):
         _err(f, "want a table")
     if run is None:
         _err(f, "needs [run]: a runner is one of [[run.runner]]")
-    names = [r["name"] for r in run.get("runner", []) if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    names = _runner_names(run)
     for name, r in d.items():
         rf = f"{f}.{name}"
         if name not in names:
@@ -648,8 +703,8 @@ def _separator(v, field):
     return v
 
 
-def _run(d):
-    """[run]: how R1 and R4 run one test and read the result. Returns the compiled patterns (outcome, name)."""
+def _one_test(d):
+    """[run]'s keys, the words that run one test, its links and [run.name]. Returns the compiled patterns (name)."""
     f = "run"
     _table(d, f, ("test", "name", "runner", "outcome", "links", "list"), ("test", "outcome"))
     words = _strs(d["test"], f + ".test", nonempty=True)
@@ -673,6 +728,12 @@ def _run(d):
             _str(nm["any"], nf + ".any", empty=True)
             if "placeholders" not in nm:
                 _err(nf + ".placeholders", "missing: any is what placeholders become")
+    return compiled
+
+
+def _runners(d):
+    """[[run.runner]]. Returns {name: its field}."""
+    f = "run"
     runners = d.get("runner", [])
     if not isinstance(runners, list):
         _err(f + ".runner", "want an array of tables ([[run.runner]])")
@@ -705,6 +766,14 @@ def _run(d):
                 _str(sc["after"], rf + ".subcommand.after")
         if "separator" in r:
             _separator(r["separator"], rf + ".separator")
+    return seen
+
+
+def _run(d):
+    """[run]: how R1 and R4 run one test and read the result. Returns the compiled patterns (outcome, name)."""
+    f = "run"
+    compiled = _one_test(d)
+    seen = _runners(d)
     if "list" in d:
         compiled["list"] = _list(d["list"], f + ".list", seen)
     of = f + ".outcome"
@@ -818,8 +887,7 @@ def _parser(data):
         timeout = d["timeout"]
         if type(timeout) is not int or not lo <= timeout <= hi:
             _err(f + ".timeout", f"want a whole number of seconds from {lo} to {hi}")
-    if "skipped_text" in d:
-        _template(d["skipped_text"], f + ".skipped_text", "name")
+    _skipped_text(d, f)
     return {"command": argv, "installer": installer, "package": package, "version": version, "timeout": timeout,
             "skipped_text": d.get("skipped_text")}
 
@@ -837,8 +905,8 @@ def _argv(v, field):
     return argv
 
 
-def parse(data):
-    """the DataAdapter a parsed adapter file (a dict, as tomllib reads it) describes; AdapterFileError names the field."""
+def _stack(data):
+    """the top level: its keys, the format, the stack's name, OS and files."""
     _table(data, "", ("format", "name", "manifests", "extensions", "target-os", "lexer", "tests", "functions", "asserts",
                       "suppressions", "mutation", "limits", "parser", "commands", "run"),
            ("format", "name", "extensions") + (() if isinstance(data, dict) and "parser" in data
@@ -859,6 +927,11 @@ def parse(data):
             _err(f"extensions[{i}]", f"`{e}`: want a file extension such as \".ts\"")
         if e in exts[:i]:
             _err(f"extensions[{i}]", f"`{e}` is listed twice")
+
+
+def parse(data):
+    """the DataAdapter a parsed adapter file (a dict, as tomllib reads it) describes; AdapterFileError names the field."""
+    _stack(data)
     run = data.get("run") if isinstance(data.get("run"), dict) else None
     if "parser" in data:
         parser = _parser(data)
