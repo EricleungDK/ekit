@@ -40,10 +40,10 @@ def merge_base(repo, base_ref, head_ref):
     if PLAIN.fullmatch(base_ref) and PLAIN.fullmatch(head_ref):
         try:
             found = SYMMETRIC.fullmatch(git(repo, "rev-parse", f"{base_ref}^{{commit}}...{head_ref}^{{commit}}"))
+            if found:
+                return found[2], found[1], found[3]
         except Die:
-            found = None
-        if found:
-            return found[2], found[1], found[3]
+            pass  # asked again below, ref by ref
     base = resolve(repo, base_ref)
     head = resolve(repo, head_ref)
     try:
