@@ -36,6 +36,16 @@ suite
 eq "$(grep -cE 'tests/py: slowest, seconds \(CPU\): test_c_waits\.py [2-9] \([0-9]\), test_' <<<"$out")" "1" \
   "the modules are listed by the time they took"
 
+seen=""
+for part in 1/2 2/2; do
+  out="$(PY_PART=$part bash "$T/tests/py.test.sh" 2>&1)"; rc=$?
+  eq "$rc" "0" "PY_PART=$part → exit 0"
+  seen+="$(grep -o 'tests/py: Ran [0-9]* tests' <<<"$out" | tr -dc 0-9) "
+done
+eq "$seen" "3 1 " "two parts run every module once: a and c, then b"
+out="$(PY_PART=3/2 bash "$T/tests/py.test.sh" 2>&1)"; rc=$?
+eq "$rc" "1" "a part that holds no module → exit 1, never a pass"
+
 mod d_fails <<'EOF'
     def test_one(self):
         self.fail("seeded")
