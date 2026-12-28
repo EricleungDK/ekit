@@ -841,17 +841,8 @@ def _with_limits(body):
         if key == "<<":
             return None
         if key in WF_LIMITS:
-            out[key] = _value(m.group(5) or "")  # no value on the line: a block scalar or a map
+            out[key] = _value(m.group(5)) if m.group(5) else UNSURE  # none on the line: a block scalar or a map
     return out
-
-
-def _workflow_files(repo, sha):
-    """{path: text} of the workflow files at sha, {} when git cannot list them."""
-    try:
-        names = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", sha, "--", WORKFLOWS).split("\0")
-    except gitio.Die:
-        return {}
-    return {p: (_blob(repo, sha, p) or b"").decode("utf-8", "replace") for p in names if p.endswith((".yml", ".yaml"))}
 
 
 def _workflow_items(repo, mb, head):
@@ -859,45 +850,47 @@ def _workflow_items(repo, mb, head):
     mention mech-review.yml on either side are read; per job, a limit missing on a side reads its default. A file the
     reader cannot read with certainty, a file or caller job with no partner on the other side, or a changed value that
     is not a whole number: one item naming the file (a person compares it)."""
-    b_files, h_files = _workflow_files(repo, mb), _workflow_files(repo, head)
+    def files(sha):
+        try:
+            names = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", sha, "--", WORKFLOWS).split("\0")
+        except gitio.Die:
+            return {}
+        return {p: (_blob(repo, sha, p) or b"").decode("utf-8", "replace") for p in names if p.endswith((".yml", ".yaml"))}
+
+    b_files, h_files = files(mb), files(head)
     out = []
     for p in sorted(set(b_files) | set(h_files)):
         b, h = b_files.get(p), h_files.get(p)
         if b == h or "mech-review.yml" not in (b or "") + (h or ""):
             continue
-        mine = _file_items(p, b, h)
+        closed = [f"{WF_CLOSED}: {p}"]
+        bl = caller_limits(b) if b is not None else {}
+        hl = caller_limits(h) if h is not None else {}
+        if bl is None or hl is None:
+            out.append((p, closed))
+            continue
+        if b is None or h is None or set(bl) != set(hl):  # no partner: compare nothing, unless no limit is set at all
+            if any(v for side in (bl, hl) for v in side.values()):
+                out.append((p, closed))
+            continue
+        mine = []
+        for job in sorted(bl):
+            bj, hj = bl[job], hl[job]
+            for key in WF_LIMITS:
+                bv, hv = bj.get(key, LIMITS[key][1]), hj.get(key, LIMITS[key][1])
+                if bv is UNSURE or hv is UNSURE:
+                    if (bv is UNSURE) != (hv is UNSURE) or _raw_differs(b, h, key):
+                        mine = closed
+                        break
+                    continue
+                way = LIMITS[key][0]
+                if (hv < bv) if way == "lower" else (hv > bv):
+                    mine.append(f"`{key}` {bv} -> {hv} in {p}, job `{job}`")
+            if mine is closed:
+                break
         if mine:
             out.append((p, mine))
     return out
-
-
-def _file_items(p, b, h):
-    """[item] of one workflow file, from its text on each side (None: not there)."""
-    closed = [f"{WF_CLOSED}: {p}"]
-    bl = caller_limits(b) if b is not None else {}
-    hl = caller_limits(h) if h is not None else {}
-    if bl is None or hl is None:
-        return closed
-    if b is None or h is None or set(bl) != set(hl):  # no partner: compare nothing, unless no limit is set at all
-        return closed if any(v for side in (bl, hl) for v in side.values()) else []
-    return _looser_jobs(p, b, h, bl, hl, closed)
-
-
-def _looser_jobs(p, b, h, bl, hl, closed):
-    """[item] of each limit a job of both sides loosens; closed when a changed value cannot be compared."""
-    mine = []
-    for job in sorted(bl):
-        bj, hj = bl[job], hl[job]
-        for key in WF_LIMITS:
-            bv, hv = bj.get(key, LIMITS[key][1]), hj.get(key, LIMITS[key][1])
-            if bv is UNSURE or hv is UNSURE:
-                if (bv is UNSURE) != (hv is UNSURE) or _raw_differs(b, h, key):
-                    return closed
-                continue
-            way = LIMITS[key][0]
-            if (hv < bv) if way == "lower" else (hv > bv):
-                mine.append(f"`{key}` {bv} -> {hv} in {p}, job `{job}`")
-    return mine
 
 
 ACCEPTED = ".ekit/r0-accepted.json"  # the tests a person accepted with no recognised assert (#21), per stack

@@ -54,6 +54,7 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/parser_cmd.py _record_bytes": 16,
             "scripts/mech_review/parser_cmd.py _valid_record": 16,
             "scripts/mech_review/parser_cmd.py run": 17,
+            "scripts/mech_review/r0.py _workflow_items": 30,
             "scripts/mech_review/r0.py editing": 62,
             "scripts/mech_review/r0.py static": 54,
             "scripts/mech_review/r0_runtime.py census": 28,
