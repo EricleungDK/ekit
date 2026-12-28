@@ -75,12 +75,12 @@ def _placed(source, mutated, spans, copy):
     return b"\n".join(lines[:first] + now[above:] + lines[last:]) if lines[first:last] == was[above:] else None
 
 
-def _others(source, copy):
-    """what a python file (bytes) holds besides the function of a mutant"""
+def _parts(source, copy):
+    """(what a python file (bytes) holds besides the function of a mutant, that function), as python reads them"""
     tree = ast.parse(source)
     body, node = _own(tree, copy)
     body.remove(node)
-    return ast.dump(tree)
+    return ast.dump(tree), ast.dump(node)
 
 
 def _holders(crate, paths, name):
@@ -89,12 +89,13 @@ def _holders(crate, paths, name):
 
 
 def _landed(crate, before, name):
-    """true when one file is not as it was (before: {path: bytes}) and it changed in the mutant's own function alone"""
+    """true when one file is not as it was (before: {path: bytes}) and what python reads
+    in it changed in the mutant's own function alone"""
     try:
         [path] = [p for p, was in before.items() if Path(crate, p).read_bytes() != was]
         copy = name.rpartition(".")[2]
-        return (len(_holders(crate, before, name)) < 2
-                and _others(before[path], copy) == _others(Path(crate, path).read_bytes(), copy))
+        (rest, own), (rest_now, own_now) = (_parts(t, copy) for t in (before[path], Path(crate, path).read_bytes()))
+        return len(_holders(crate, before, name)) < 2 and rest == rest_now and own != own_now
     except UNREADABLE:
         return False
 
