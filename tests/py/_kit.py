@@ -10,6 +10,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 # The repos these tests build are throwaway: no user or system git config reaches them (signing, hooks, templates).
@@ -104,6 +105,34 @@ def short_waits(start, asked, most=1):
         proc.wait = wait
         return proc
     return started
+
+
+def growth(small, large, limit, clock=time.thread_time, tries=20):
+    """How many times as long large() takes as small(), each at its fastest and by this thread's own CPU time: for a test
+    that says code stays linear. Another process can only slow a run down, so both run in turn, three times at the least,
+    and go on while the answer is at limit or over it: code that is over it stays there through all the tries."""
+    fastest = [float("inf")] * 2
+    for n in range(1, tries + 1):
+        for i, call in enumerate((small, large)):
+            began = clock()
+            call()
+            fastest[i] = min(fastest[i], clock() - began)
+        ratio = fastest[1] / max(fastest[0], 1e-6)
+        if n >= 3 and ratio < limit:
+            break
+    return ratio
+
+
+def within(call, secs):
+    """[call()], or None when it is not done after secs seconds of this process's CPU time, or after three times secs on
+    the clock (a call that waits for something uses no CPU). It runs in a thread, which goes on when it is not done."""
+    got = []
+    t = threading.Thread(target=lambda: got.append(call()), daemon=True)
+    cpu, clock = time.process_time() + secs, time.monotonic() + 3 * secs
+    t.start()
+    while t.is_alive() and time.process_time() < cpu and time.monotonic() < clock:
+        t.join(0.05)
+    return None if t.is_alive() else got
 
 
 def fixture_tools(*stubs):

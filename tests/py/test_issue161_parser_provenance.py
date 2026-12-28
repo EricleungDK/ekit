@@ -10,7 +10,6 @@ import re
 import shutil
 import sys
 import tempfile
-import threading
 import tracemalloc
 import unittest
 import zipfile
@@ -470,15 +469,12 @@ class HostileRecords(Provenance):
                      "gem": '  s.name = "facts".freeze\n  s.executables = ["facts".freeze]\n'}
 
     def bounded(self, call, seconds, peak):
-        """call's result, within seconds and peak bytes allocated by this Python (None: not traced)."""
-        got = []
+        """call's result, within seconds (_kit.within) and peak bytes allocated by this Python (None: not traced)."""
         if peak:
             tracemalloc.start()
             self.addCleanup(tracemalloc.stop)
-        t = threading.Thread(target=lambda: got.append(call()), daemon=True)
-        t.start()
-        t.join(seconds)
-        self.assertFalse(t.is_alive(), f"not done after {seconds}s")
+        got = _kit.within(call, seconds)
+        self.assertIsNotNone(got, f"not done after {seconds}s")
         if peak:
             self.assertLess(tracemalloc.get_traced_memory()[1], peak)
             tracemalloc.stop()
