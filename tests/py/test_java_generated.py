@@ -12,6 +12,7 @@ everywhere. R0's runtime half runs only on the stack's target OS (linux): elsewh
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,7 @@ import unittest
 from unittest import mock
 
 import _kit
-from scripts.mech_review import adapter_file, r0_runtime
+from scripts.mech_review import adapter_file, r0_runtime, red
 
 FIXTURES = os.path.join(_kit.ROOT, "tests", "fixtures")
 MAVEN = os.path.join(FIXTURES, "adapters", "maven.toml")
@@ -94,6 +95,34 @@ def copy_tree(src, dst):
             shutil.copyfile(full, out)
 
 
+TESTS_RUN = re.compile(r"Tests run: \d+, Failures: \d+, Errors: \d+, Skipped: \d+")
+
+
+def equal_runs_once(runner):
+    """runner(argv, cwd) for R4's five runs of one test: the first (a fresh checkout) and the second (its target/ is
+    there) are real. When both ended alike, the same command in the same folder gets the second one's answer from then
+    on (#287). Any other call in between, and a second run that ended otherwise, start it all over: real runs."""
+    last = []  # the real runs of the newest command, one after the other: (argv, cwd, (exit code, output))
+
+    def ended(run):
+        rc, out = run[2]
+        return rc, TESTS_RUN.findall(out)
+
+    def run(argv, cwd):
+        if last and last[-1][:2] != (argv, cwd):
+            last.clear()
+        if len(last) < 2 or ended(last[-2]) != ended(last[-1]):
+            last.append((argv, cwd, runner(argv, cwd)))
+        return last[-1][2]
+    return run
+
+
+def r4_on_two_real_runs():
+    """red.default_runner with equal_runs_once, as long as the block runs. Fixture.proved goes without: there Maven
+    starts all five times."""
+    return mock.patch.object(red, "default_runner", lambda real=red.default_runner: equal_runs_once(real()))
+
+
 class Fixture(unittest.TestCase):
     """the fixture repo: `main` holds base/, a branch per case holds its head (the case's files over base/)."""
 
@@ -143,7 +172,8 @@ class Fixture(unittest.TestCase):
         return name
 
     def red(self, head, *extra):
-        return self.cli("red", head, "--head-branch", "claude/t25", *extra)
+        with r4_on_two_real_runs():
+            return self.cli("red", head, "--head-branch", "claude/t25", *extra)
 
     def check_env(self, check):
         self.assertEqual(check["status"], "n/a", check)
@@ -223,6 +253,55 @@ class JvmOptions(unittest.TestCase):
             setUpModule()
             tearDownModule()
             self.assertEqual(PROVED, {})
+
+
+class EqualRuns(unittest.TestCase):
+    """equal_runs_once, on a runner that answers at once, and which reviews use it"""
+
+    def runs(self, calls, answers=()):
+        """(what each of calls got, the calls that reached the runner); the runner gives answers, then its own count"""
+        real, given = [], iter(answers)
+
+        def runner(argv, cwd):
+            real.append((argv, cwd))
+            return next(given, (0, f"Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: {len(real)} s"))
+        run = equal_runs_once(runner)
+        return [run(*c) for c in calls], real
+
+    def test_five_equal_calls_start_it_twice_and_get_the_second_runs_answer(self):
+        got, real = self.runs([(["mvn", "a"], "wt")] * 5)
+        self.assertEqual(real, [(["mvn", "a"], "wt")] * 2)
+        self.assertEqual([out.split()[-2] for _, out in got], ["1", "2", "2", "2", "2"])
+
+    def test_another_command_or_folder_starts_it_and_so_does_the_first_one_after_it(self):
+        a, b, c = (["mvn", "a"], "wt"), (["mvn", "b"], "wt"), (["mvn", "a"], "base")
+        calls = [a, a, a, b, a, c, c, c, a]
+        self.assertEqual(self.runs(calls)[1], [a, a, b, a, c, c, a])
+
+    def test_runs_that_end_in_turn_one_way_and_the_other_are_all_real(self):
+        says = "Tests run: 1, Failures: 0, Errors: 0, Skipped: %d"
+        for name, one, other in (("exit code", (0, says % 0), (1, says % 0)), ("counts", (0, says % 0), (0, says % 1)),
+                                 ("no result", (0, says % 0), ("timeout", ""))):
+            with self.subTest(name):
+                answers = [one, other, one, other, one]
+                self.assertEqual(self.runs([(["mvn", "a"], "wt")] * 5, answers)[0], answers)
+
+    def test_the_shared_run_starts_maven_each_time_and_the_other_reviews_use_it(self):
+        """the runner a review gets: `proved` the engine's own, so one test here has five real runs; `red` this one"""
+        made, own = [], red.default_runner
+
+        def cli(*_):
+            made.append(red.default_runner)
+            return {}
+        fixture = Fixture()
+        fixture.tmp = "tmp"
+        with mock.patch.object(fixture, "cli", cli), mock.patch.dict(PROVED, clear=True), \
+                mock.patch.dict(HOLDS, red=()):
+            fixture.proved("red")
+            fixture.red("broken")
+        self.assertIs(made[0], own)
+        self.assertEqual(made[1]().__qualname__, "equal_runs_once.<locals>.run")
+        self.assertIs(red.default_runner, own)
 
 
 class NotOffered(Fixture):
@@ -446,8 +525,9 @@ class JavaGaps(Fixture):
         signs = "\n    @Nested\n    class Signs {\n%s    }\n}\n"
         base = self.branch("odds", "main", {TEST: text[:text.rindex("}")] + signs % odds})
         head = self.branch("adds", base, {TEST: text[:text.rindex("}")] + signs % (adds + odds)})
-        r = _kit.run_cli(["red", "--repo", self.repo, "--base", base, "--head", head, "--stack", "maven", "--adapter",
-                          MAVEN, "--test-paths", "src/test/**", "--head-branch", "claude/t140"])
+        with r4_on_two_real_runs():
+            r = _kit.run_cli(["red", "--repo", self.repo, "--base", base, "--head", head, "--stack", "maven", "--adapter",
+                              MAVEN, "--test-paths", "src/test/**", "--head-branch", "claude/t140"])
         self.assertIn(r.returncode, (0, 1), r.stderr)
         env = json.loads(r.stdout)
         if not TOOLCHAIN:

@@ -1,0 +1,6 @@
+result = "No check: a loop-log row took the CI job's whole time where the measure is the tests/run.sh step, and main's median from a scoreboard read before the newest run: decidable: which runs and which step a row's two numbers come from is prose in its note, so no file or diff shows it wrong"
+mistake = "a loop-log row took the CI job's whole time where the measure is the tests/run.sh step, and main's median from a scoreboard read before the newest run: decidable: which runs and which step a row's two numbers come from is prose in its note, so no file or diff shows it wrong"
+evidence = "review of PR #288 at d3b7e86e, runs 52349924765 and 52352191804"
+rounds = ["b9187c8bc97f514c7ea26e71dcc2edc215dc7dcf"]
+date = "2026-12-28"
+branch = "claude/loop-287-equal-maven-runs"
