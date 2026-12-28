@@ -3,6 +3,7 @@ command names says the same in its package.json, and a run that gives a listing 
 then starts Stryker for its version only when one of these is missing."""
 import json
 import os
+import pathlib
 import re
 import shlex
 
@@ -21,8 +22,7 @@ def installed(cmd):
     if not program.endswith(PROGRAM):
         return False
     try:
-        with open(os.path.join(os.path.dirname(program), os.pardir, "package.json"), "rb") as f:
-            package = json.load(f)
+        package = json.loads(pathlib.Path(program).parents[1].joinpath("package.json").read_bytes())
     except (OSError, ValueError):
         return False
     return isinstance(package, dict) and package.get("version") == PLAIN
