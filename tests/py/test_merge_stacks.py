@@ -126,6 +126,11 @@ class TestDriftPart(unittest.TestCase):
         env = merge.combine_stacks(self.LEGS, drift=self.drift(), drift_reason="unused")
         self.assertEqual((sorted(env["checks"]), env["entries"]), (sorted(CHECKS), []))
 
+    def test_with_no_stack_result_at_all_the_drift_result_gives_the_base_and_head(self):
+        env = merge.combine_stacks([(API, None)], drift=self.drift())
+        self.assertEqual((env["base"], env["head"]), (BASE, HEAD))
+        self.assertEqual([e["problem"] for e in env["entries"]], ["stack api (python in api) produced no result"])
+
     def test_no_drift_and_no_reason_says_nothing(self):
         env = merge.combine_stacks(self.LEGS)
         self.assertEqual((sorted(env["checks"]), env["entries"]), (sorted(CHECKS), []))

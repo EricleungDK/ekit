@@ -202,5 +202,12 @@ class TestJobEntries(unittest.TestCase):
         self.assertEqual(self.ids("drift", with_r0), ["CI-1", "D-1"])
 
 
+class TestNoJob(unittest.TestCase):
+    def test_no_job_with_a_result_is_an_error_that_says_so(self):
+        with self.assertRaises(ValueError) as e:
+            merge.merge({"r2": None}, {})
+        self.assertEqual(str(e.exception), "merge needs at least one envelope")
+
+
 if __name__ == "__main__":
     unittest.main()
