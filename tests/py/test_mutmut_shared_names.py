@@ -35,9 +35,17 @@ def defined(source):
     return out
 
 
+def top(lines, node):
+    """the index of a function's first line: what stands above its `def` is part of it, for mutmut"""
+    at = node.lineno - 1
+    while at and lines[at - 1].strip()[:1] in ("", "@", "#"):
+        at -= 1
+    return at
+
+
 def spliced(source, node, text):
     lines = source.split("\n")
-    lines[node.lineno - 1:node.end_lineno] = text.split("\n")
+    lines[top(lines, node):node.end_lineno] = text.split("\n")
     return "\n".join(lines)
 
 
@@ -57,10 +65,8 @@ class Shop:
         source, text, spans = self.read(cwd), "", {}
         for cls, fn, old, new in self.edits:
             node = [n for c, n in defined(source) if (c, n.name) == (cls, fn)][-1]
-            lines, top = source.split("\n"), node.lineno - 1
-            while lines[top - 1].strip()[:1] in ("", "@", "#"):  # what stands above it is in its copies too
-                top -= 1
-            was = "\n".join(lines[top:node.end_lineno])
+            lines = source.split("\n")
+            was = "\n".join(lines[top(lines, node):node.end_lineno])
             stem = f"x\u01c1{cls}\u01c1{fn}" if cls else f"x_{fn}"
             number = sum(1 for c in self.copies if c.rpartition("__mutmut_")[0] == stem) + 1
             self.copies[f"{stem}__mutmut_{number}"] = was.replace(old, new)
@@ -220,10 +226,12 @@ class Writing(unittest.TestCase):
 
     def write(self, paths=("shop.py",), version=VERSION, runner=None):
         run = mutmut_apply.writing(runner or self.shop, BASE, self.crate, paths, version)
-        return run(BASE + ["apply", self.shop.names()[0]], self.crate, 60)[0]
+        rc, self.said = run(BASE + ["apply", self.shop.names()[0]], self.crate, 60)
+        return rc
 
     def refused(self, source, **kwargs):
         self.assertEqual((self.write(**kwargs), self.get()), (1, source))
+        self.assertEqual(self.said, f"ekit: no certain place in the source for {self.shop.names()[0]}")
 
     def test_the_mutant_is_in_the_class_its_name_says(self):
         """want: the source with the mark written as the mutant has it, and nothing else changed"""
@@ -253,7 +261,7 @@ class Writing(unittest.TestCase):
                 ("no line end at the end", cart + "\n\n" + invoice.rstrip(), "Invoice")):
             with self.subTest(name=name):
                 self.lay(source.replace("<>", OLD), (cls, "total", OLD, MINUS))
-                self.assertEqual((self.write(), self.get()), (0, source.replace("<>", MINUS)))
+                self.assertEqual((self.write(), self.said, self.get()), (0, "", source.replace("<>", MINUS)))
 
     def test_a_file_with_other_line_ends_is_written_with_lf_as_mutmut_does(self):
         for end in ("\r\n", "\r"):
@@ -277,6 +285,13 @@ class Writing(unittest.TestCase):
                 self.lay(source)
                 self.assertEqual((self.write(version=version), self.get()), (0, source.replace(OLD, MINUS)))
                 self.assertEqual(self.shop.applied, self.shop.names())
+
+    def test_what_mutmut_writes_into_a_function_whose_name_holds_its_mark_stands(self):
+        """size__mutmut_b, beside size: its first mutant's copy is x_size__mutmut_b__mutmut_1"""
+        source = "def size(a, b):\n    return a * b\n\n\ndef size__mutmut_b(a, b):\n    return a * b + 5\n"
+        self.lay(source, (None, "size__mutmut_b", OLD, MINUS))
+        self.assertEqual((self.write(), self.get()), (0, source.replace(OLD, MINUS)))
+        self.assertEqual(self.shop.applied, ["shop.x_size__mutmut_b__mutmut_1"])
 
     def test_what_mutmut_writes_elsewhere_is_refused_when_its_files_do_not_hold_the_mutant(self):
         source = "\n\n".join((CART, INVOICE))
