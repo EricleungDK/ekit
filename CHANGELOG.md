@@ -17,6 +17,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 ### Fixed
 
 - **An adapter file with a number for `run.runner` gets a message** (#274): `runner = 1`, `1.5` or `true` beside a `[mutation.tool.runners]` table ended with a Python traceback and exit 1. It is now a usage error like every other mistake in the file: exit 2 and `run.runner: want an array of tables ([[run.runner]])`. A string or a single table there gets the same message, no longer one about `mutation.tool.runners`.
+- **Python R3 tries a surviving mutant in its own class** (#273): when two classes of a file have a method of one name, such as `__init__`, `mutmut apply` writes the mutant into the first of them. Another class's test then failed, and R3 counted the mutant as caught. R3 and the sweep now check where mutmut wrote it, and write it into its own method when that was elsewhere. A mutant whose place is not certain (a class or a method the file defines twice) is reported, never counted as caught. A pull request that passed by this mistake can now fail.
 
 ## 0.8.0
 
