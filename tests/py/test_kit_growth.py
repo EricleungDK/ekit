@@ -1,7 +1,9 @@
 """The two helpers of tests/py/_kit.py that time code on a machine which does other work too (#267): growth and within."""
+import itertools
 import threading
 import time
 import unittest
+from unittest import mock
 
 import _kit
 
@@ -48,6 +50,7 @@ class Growth(unittest.TestCase):
     def test_at_the_limit_is_too_slow(self):
         self.assertEqual(self.growth([1], [8], tries=5), (8, ["small", "large"] * 5))
 
+    @unittest.skipIf(_kit.WIN, "the wall clock there: Windows' CPU time has steps of 16 ms")
     def test_the_time_this_thread_sleeps_is_not_its_own(self):
         def work():
             sum(range(200000))
@@ -63,24 +66,33 @@ class Within(unittest.TestCase):
         self.addCleanup(setattr, threading, "excepthook", hook)
         self.assertEqual(_kit.within(lambda: 1 / 0, 5), [])
 
-    def test_time_the_machine_gave_to_others_does_not_count(self):
-        self.assertEqual(_kit.within(lambda: time.sleep(0.6), 0.4), [None])
+    def looks(self, call, secs, cpu):
+        """within's answer, and how often it looked, when this process uses cpu seconds between two looks"""
+        with mock.patch.object(_kit.time, "process_time", side_effect=itertools.count(0, cpu)) as clock:
+            return _kit.within(call, secs), clock.call_count - 1
 
-    def test_a_call_that_waits_for_ever_is_not_done(self):
+    def for_ever(self):
         free = threading.Event()
         self.addCleanup(free.set)
-        self.assertIsNone(_kit.within(free.wait, 0.1))
+        return free.wait
 
-    def test_a_call_that_works_for_ever_is_not_done_after_its_cpu_time(self):
+    def test_a_call_that_works_has_its_cpu_time(self):
+        self.assertEqual(self.looks(self.for_ever(), 1, 0.25), (None, 4))
+
+    def test_a_call_that_waits_has_the_time_on_the_clock(self):
+        self.assertEqual(self.looks(self.for_ever(), 0.2, 0), (None, 4))
+
+    def test_time_the_machine_gave_to_others_does_not_count(self):  # 0.4 seconds, 0.04 of them this process's
+        self.assertEqual(self.looks(lambda: time.sleep(0.4), 0.2, 0.005)[0], [None])
+
+    def test_a_real_call_that_works_for_ever_is_not_done(self):
         free = threading.Event()
         self.addCleanup(free.set)
 
         def work():
             while not free.is_set():
                 pass
-        began = time.process_time()
         self.assertIsNone(_kit.within(work, 0.3))
-        self.assertGreaterEqual(time.process_time() - began, 0.3)
 
 
 if __name__ == "__main__":
