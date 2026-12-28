@@ -21,7 +21,7 @@ def installed(cmd):
     if not program.endswith(PROGRAM):
         return False
     try:
-        with open(os.path.join(os.path.dirname(program), os.pardir, "package.json"), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(program), os.pardir, "package.json"), "rb") as f:
             package = json.load(f)
     except (OSError, ValueError):
         return False
@@ -41,4 +41,4 @@ class Version:
             return False
         self.asked = True
         rc, text = self.ask()
-        return rc != 0 or not SAID.search(text or "")
+        return rc != 0 or not text or not SAID.search(text)

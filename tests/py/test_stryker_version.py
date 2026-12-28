@@ -4,10 +4,10 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-import _kit
 import test_r3_cap
-from scripts.mech_review import stryker_version
+from scripts.mech_review import mutants, stryker_version
 from scripts.mech_review.stack import ADAPTERS
 
 GONE = ("stryker not installed (env): `{}` not runnable; install @stryker-mutator/core 10.0.0 and its test runner plugin "
@@ -98,12 +98,13 @@ class Runs(test_r3_cap.TsCli):
         self.asked(["--version"], "--max-mutants", "3")
 
     def test_a_comma_in_a_file_name_asks(self):
-        self.write("src/a,b.ts", test_r3_cap.TS_HEAD)
+        self.write("src/z,b.ts", test_r3_cap.TS_HEAD)  # after calc.ts, whose lines could run
         test_r3_cap.git(self.repo, "add", "src")
         test_r3_cap.git(self.repo, "commit", "-q", "--amend", "--no-edit")
         self.asked(["--version"])
-        self.assertEqual(self.r3(self.there)[0]["note"],
-                         "src/a,b.ts: a comma in a file name cannot be passed to stryker --mutate (env)")
+        check = self.r3(self.there)[0]
+        self.assertEqual((check["status"], check["note"]), (
+            "n/a", "src/z,b.ts: a comma in a file name cannot be passed to stryker --mutate (env)"))
 
     def test_no_test_runner_asks(self):
         os.remove(os.path.join(self.repo, "node_modules", ".bin", "vitest"))
@@ -112,6 +113,32 @@ class Runs(test_r3_cap.TsCli):
 
     def test_an_answer_that_names_no_version_is_a_stryker_that_is_missing(self):
         self.missing(STUB_BROKEN="10.0.0-beta.1", STUB_BROKEN_RC="0")
+
+
+    def test_the_question_has_its_own_time_limit_and_the_runs_folder(self):
+        started, default_runner = {}, mutants.default_runner
+
+        def recording():
+            run = default_runner()
+
+            def recorded(argv, cwd, budget):
+                started[argv[1]] = cwd, budget
+                return run(argv, cwd, budget)
+            return recorded
+
+        with mock.patch.object(mutants, "default_runner", recording):
+            self.r3(self.elsewhere, "--mutation-budget", "5")
+        self.assertEqual(started["--version"], (started["run"][0], mutants.PROBE_TIMEOUT))
+        self.assertEqual(started["run"][1], 300)
+
+
+class Ranges(unittest.TestCase):
+    def test_a_file_with_no_added_line_has_no_range(self):
+        changed = {"src/a.ts": [(2, "x"), (3, "y"), (7, "z")]}
+        self.assertEqual(mutants._mutate_ranges(["src/a.ts", "src/b.ts"], changed, None, "."),
+                         (["src/a.ts:2-3", "src/a.ts:7-7"], None))
+        self.assertEqual(mutants._mutate_ranges(["src/a.ts", "src/b.ts"], changed, {"src/a.ts": {3}}, "."),
+                         (["src/a.ts:3-3"], None))
 
 
 class Installed(unittest.TestCase):
