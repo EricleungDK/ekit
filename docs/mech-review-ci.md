@@ -247,7 +247,7 @@ The `report` job writes one comment on the PR and sets the check. The comment ha
 
 **What to expect.**
 
-- A missing project file gives R3 `n/a`, and the note says `set project-dir`. For Rust, R1 and R4 `fail` too, because no test can run without a `Cargo.toml`; Python tests can run without a project file.
+- A missing project file: for Rust and Python, R3 is `n/a` and the note says `set project-dir`. For Rust, R1 and R4 `fail` too, because no test can run without a `Cargo.toml`; Python tests can run without a project file. For TypeScript, the install step stops the jobs, and the comment shows `CI` entries.
 - On a PR from a fork or from Dependabot, GitHub gives a read-only token and answers 403 to the comment. The job then warns and puts the result in the job summary. The check still passes or fails on the result, and waiver comments are still read.
 - When you push again during a run, the older run leaves the comment alone. The newest push owns it.
 - `confirm`, `waived` and other rows are folded under their count (`44 confirm entries`, `1 waived entry`, `N other entries`), and so are the `Waived:` lines (`23 waived: who and why`). `fail` rows, `Waiver ignored:` and the ready-made waiver lines stay open. The JSON is folded at the end (`JSON (full result)`).
