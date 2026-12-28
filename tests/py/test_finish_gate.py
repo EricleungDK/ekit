@@ -633,6 +633,27 @@ class TestVerifyCommands(GateCase):
         self.assertIsNone(self.stop(DONE))
         self.assertIsNone(self.stop("later"))  # a reported done tree stays allowed
 
+    def test_a_repeated_done_report_on_files_already_reported_done_stands(self):
+        """a verify command declared after the accepted report is red until it is run: only changed files ask for it"""
+        self.work()
+        self.assertIsNone(self.stop(DONE))
+        self.verifier.result = (1, "`npm test`: no run recorded")
+        self.assertIsNone(self.stop(DONE))
+        self.runner.tree = (0, "T2")
+        self.assertIn("`npm test`: no run recorded", self.stop(DONE)["reason"])
+
+    def test_a_done_report_kept_by_an_older_ekit_as_a_bare_tree_still_stands(self):
+        """before the kind was kept, the state file held the tree alone: an update mid-session keeps the report"""
+        self.work()
+        self.assertIsNone(self.stop(DONE))
+        (reported,) = [n for n in os.listdir(fg.STATE) if ".reported-" in n]
+        with open(os.path.join(fg.STATE, reported), "w") as f:
+            f.write("T1")
+        self.verifier.result = (1, "`npm test`: no run recorded")
+        self.assertIsNone(self.stop(DONE))
+        self.runner.tree = (0, "T2")
+        self.assertIn("`npm test`: no run recorded", self.stop(DONE)["reason"])
+
     def test_on_the_same_files_the_owed_debt_stands_without_asking_the_verifier_again(self):
         self.owe_pytest()
         self.verifier.result, calls = (0, ""), len(self.verifier.calls)  # the tree is still T1
