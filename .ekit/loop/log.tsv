@@ -42,3 +42,4 @@ when	ticket	metric	before	after	note
 2026-12-28T11:00:33Z	275	gate_min	25	25	4 CPUs, a whole run with 16 mutants in R3, where the row above had 155, on 5447c59c, before main was merged in; nothing here is meant to move it
 2026-12-28T12:12:11Z	281	over_15	83	78	tests/scoreboard.py: the five in scripts/mech_review/merge.py
 2026-12-28T12:12:11Z	281	user_s	40.0	40.9	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: inside the spread, nothing here is meant to move it
+2026-12-28T16:12:05Z	285	user_s	42.3	40.7	tests/samples.py, 4 CPUs, main and branch in one pass, same findings: R3 on ts 17.1 to 15.5, but its checks took 16.3, so the wait there fell 0.8 only; python and rust are not changed, inside the spread; its own measure, R3 and its control on the ts sample, medians of 6 runs each, main and branch in turn: wall 17.2 to 15.8 seconds, CPU 38.9 to 35.4
