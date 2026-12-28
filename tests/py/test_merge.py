@@ -1,5 +1,6 @@
 """The mutants job reports one R3 for all its shards: fail > n/a > partial > skipped > pass. A shard that could not run
 must never read as a pass because another shard passed."""
+import json
 import unittest
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
@@ -103,6 +104,102 @@ class TestDriftJob(unittest.TestCase):
         self.assertEqual(env["checks"]["D"]["status"], "fail")
         [ci] = env["entries"]
         self.assertEqual((ci["check"], ci["problem"]), ("CI", "drift job produced no result: no JSON from the job"))
+
+
+class TestShardEntries(unittest.TestCase):
+    """Which of a shard's entries the merged result keeps, and under which id."""
+
+    def entry(self, id, problem="p", check="R3"):
+        return {"id": id, "check": check, "class": "agent-fixable", "severity": "fail", "file": "calc.py", "line": 2,
+                "problem": problem, "hint": "h", "forbidden": "f"}
+
+    def test_r0_entries_come_only_from_the_shard_that_ran_its_control(self):
+        r0 = self.entry("R0-11111111", check="R0")
+        other = self.entry("R2-22222222", check="R2")
+        ran = dict(shard("pass"), entries=[r0, other])
+        ran["checks"]["R0"] = {"status": "fail", "note": "control"}
+        self.assertEqual(merged(ran, shard("pass"))["entries"], [r0])
+        self.assertEqual(merged(dict(shard("pass"), entries=[r0, other]), shard("pass"))["entries"], [])
+
+    def test_two_entries_that_share_an_id_across_shards_are_both_kept_the_second_under_its_shards_id(self):
+        a, b = self.entry("R3-aaaaaaaa", "one"), self.entry("R3-aaaaaaaa", "two")
+        env = merged(dict(shard("fail"), entries=[a]), dict(shard("fail"), entries=[a, b]))
+        self.assertEqual({e["id"]: e["problem"] for e in env["entries"]}, {"R3-aaaaaaaa": "one", "R3-0272a319": "two"})
+
+    def test_no_shard_at_all_is_a_pass_with_an_empty_note(self):
+        self.assertEqual(merge.combine_shards(BASE, HEAD, 0, {}, {})["checks"]["R3"], {"status": "pass", "note": "", "by_risk": {}})
+
+
+class TestShardTiming(unittest.TestCase):
+    A = {"wall_s": 4.0, "mutant_build_s": 1.004, "mutant_test_s": 2.0, "listing_s": 3.0}
+    B = {"wall_s": 6.5, "mutant_build_s": 1.5, "mutant_test_s": 2.5, "listing_s": 0.25}
+
+    def timing(self, *shards):
+        return merged(*shards)["checks"]["R3"].get("timing")
+
+    def test_seconds_are_summed_and_the_wall_is_the_slowest_shards(self):
+        self.assertEqual(self.timing(shard("pass", tested=1, total=1, timing=self.A),
+                                     shard("pass", tested=3, total=3, timing=self.B)), {
+            "mutant_build_s": 2.5, "mutant_test_s": 4.5, "listing_s": 3.25, "wall_s": 6.5, "avg_s_per_mutant": 1.75,
+            "shards": [{"shard": "0/2", "wall_s": 4.0}, {"shard": "1/2", "wall_s": 6.5}]})
+
+    def test_a_shard_that_tested_nothing_counts_as_no_mutant_time_but_its_listing_and_wall_are_not_known(self):
+        self.assertEqual(self.timing(shard("pass", tested=2, total=2, timing=self.A), shard("pass", tested=0, total=0)), {
+            "mutant_build_s": 1.0, "mutant_test_s": 2.0, "avg_s_per_mutant": 1.5,
+            "shards": [{"shard": "0/2", "wall_s": 4.0}]})
+
+    def test_a_shard_that_tested_mutants_and_reports_no_seconds_for_them_drops_only_those_sums(self):
+        for tested in (1, 2):
+            got = self.timing(shard("pass", tested=2, total=2, timing=self.A),
+                              shard("pass", tested=tested, total=tested, timing={"wall_s": 1.0, "listing_s": 1.0}))
+            self.assertEqual((got["listing_s"], got["wall_s"]), (4.0, 4.0))
+            self.assertEqual({"mutant_build_s", "mutant_test_s", "avg_s_per_mutant"} & set(got), set(), tested)
+
+    def test_seconds_that_are_not_a_number_are_not_summed(self):
+        got = self.timing(shard("pass", tested=1, total=1, timing=dict(self.A, listing_s="3", wall_s=True)),
+                          shard("pass", tested=1, total=1, timing=self.B))
+        self.assertEqual(sorted(got), ["avg_s_per_mutant", "mutant_build_s", "mutant_test_s", "shards"])
+
+    def test_a_shard_with_no_result_drops_every_sum(self):
+        env = merge.combine_shards(BASE, HEAD, 2, {0: shard("pass", tested=1, total=1, timing=self.A), 1: None}, {})
+        self.assertEqual(env["checks"]["R3"]["timing"], {"shards": [{"shard": "0/2", "wall_s": 4.0}]})
+
+    def test_no_tested_count_gives_no_average(self):
+        got = self.timing(shard("pass", timing=self.A), shard("pass", timing=self.B))
+        self.assertNotIn("avg_s_per_mutant", got)
+        self.assertEqual(got["mutant_test_s"], 4.5)
+
+
+class TestShardFields(unittest.TestCase):
+    """The shard an envelope says it ran as, against the slot it was given in."""
+
+    def problems(self, *fields):
+        shards = {k: dict(shard("pass"), shard=f) for k, f in enumerate(fields)}
+        return merge.shard_problems(BASE, HEAD, len(fields), shards)
+
+    def test_the_smallest_shard_field_is_one_shard_of_one_mutant(self):
+        self.assertEqual(self.problems({"k": 0, "n": 1, "max_mutants": 1}), [])
+
+    def test_a_field_of_no_shard_or_no_mutant_or_short_of_a_number_is_malformed(self):
+        for bad in ({"k": 0, "n": 0, "max_mutants": 1}, {"k": 0, "n": 1, "max_mutants": 0}, {"n": 1, "max_mutants": 1},
+                    {"k": 0, "max_mutants": 1}, {"k": 0, "n": 1}, {"k": -1, "n": 1, "max_mutants": 1}, None, []):
+            self.assertEqual(self.problems(bad), ["--envelope 0: malformed shard " + json.dumps(bad)])
+
+
+class TestJobEntries(unittest.TestCase):
+    """Each job's entries reach the merged result only for the checks it owns, its CI ones, and R0's where it ran it."""
+
+    def ids(self, job, env):
+        return [e["id"] for e in merge.merge({"r2": job_env({}), job: env}, {})["entries"]]
+
+    def test_a_job_keeps_its_own_checks_and_ci_entries_and_r0s_only_when_it_ran_r0(self):
+        entries = [{"id": f"{c}-1", "check": c, "class": "env", "severity": "fail", "file": "", "line": 0, "problem": "p",
+                    "hint": "h", "forbidden": "f"} for c in ("CI", "D", "R0", "R1", "R2", "R3", "R4")]
+        with_r0 = job_env({"R0": {"status": "pass", "note": "run"}}, entries)
+        self.assertEqual(self.ids("red", job_env({}, entries)), ["CI-1", "R1-1", "R4-1"])
+        self.assertEqual(self.ids("red", with_r0), ["CI-1", "R0-1", "R1-1", "R4-1"])
+        self.assertEqual(self.ids("mutants", with_r0), ["CI-1", "R0-1", "R3-1"])
+        self.assertEqual(self.ids("drift", with_r0), ["CI-1", "D-1"])
 
 
 if __name__ == "__main__":

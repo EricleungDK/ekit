@@ -105,5 +105,44 @@ class TestVerdict(unittest.TestCase):
         self.assertTrue(env["summary"].startswith(f"fail {HEAD} "), env["summary"])
 
 
+class TestDriftPart(unittest.TestCase):
+    """What the repo's one drift result adds to the whole."""
+
+    LEGS = [(API, stack_env()), (WEB, stack_env())]
+
+    def entry(self, id):
+        return dict(PROTECTED, id=id, check=id.split("-")[0])
+
+    def drift(self, *entries, **checks):
+        return envelope(BASE, HEAD, list(entries), dict({c: {"status": "skipped", "note": ""} for c in CHECKS}, **checks))
+
+    def test_only_its_d_and_ci_entries_are_kept(self):
+        d = {"status": "fail", "note": "n"}
+        env = merge.combine_stacks(self.LEGS, drift=self.drift(*map(self.entry, ("CI-1", "D-1", "R2-1")), D=d))
+        self.assertEqual([e["id"] for e in env["entries"]], ["CI-1", "D-1"])
+        self.assertEqual(env["checks"]["D"], d)
+
+    def test_a_drift_result_without_d_adds_no_check_whatever_the_reason_says(self):
+        env = merge.combine_stacks(self.LEGS, drift=self.drift(), drift_reason="unused")
+        self.assertEqual((sorted(env["checks"]), env["entries"]), (sorted(CHECKS), []))
+
+    def test_no_drift_and_no_reason_says_nothing(self):
+        env = merge.combine_stacks(self.LEGS)
+        self.assertEqual((sorted(env["checks"]), env["entries"]), (sorted(CHECKS), []))
+
+    def test_the_waivers_reach_the_drift_result(self):
+        waive = lambda env: dict(env, entries=[dict(e, severity="waived") for e in env["entries"]])
+        env = merge.combine_stacks(self.LEGS, drift=self.drift(self.entry("D-1"), D={"status": "fail", "note": "n"}),
+                                   waive=waive)
+        self.assertEqual([e["severity"] for e in env["entries"]], ["waived"])
+
+    def test_the_entry_of_a_missing_drift_result_in_full(self):
+        [ci] = merge.combine_stacks(self.LEGS, drift_reason="no JSON")["entries"]
+        self.assertEqual(ci, {
+            "id": "CI-115910c1", "check": "CI", "class": "env", "severity": "fail", "file": "", "line": 0,
+            "problem": "drift job produced no result: no JSON",
+            "hint": "see the job log; the checks it owns did not run", "forbidden": "a merged result without that job"})
+
+
 if __name__ == "__main__":
     unittest.main()

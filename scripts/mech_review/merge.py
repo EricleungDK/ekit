@@ -20,6 +20,13 @@ OWNS = {"r2": ("R2",), "red": ("R1", "R4"), "mutants": ("R3",), "drift": ("D",),
 RUNTIME = ("red", "mutants")  # the jobs whose result may hold a part of R0's runtime half (#21)
 
 
+def _own(env, owned, runtime):
+    """A job's entries that reach the merged result: those of its checks, and R0's when it ran the runtime half."""
+    # a job's own CI entries (the mutants merge: a missing or mismatched shard, #42) reach the comment too
+    return [e for e in env["entries"] if e["check"] in owned or e["check"] == "CI"
+            or (runtime and e["check"] == "R0")]
+
+
 def merge(parts, reasons):
     """parts: {job: envelope or None}, reasons: {job: why it has no envelope}. At least one envelope is present."""
     present = [env for env in parts.values() if env is not None]
@@ -45,9 +52,7 @@ def merge(parts, reasons):
         runtime = job in RUNTIME and "R0" in env["checks"]  # R0's runtime half, from the jobs that run it (#21)
         if runtime:
             rt_parts.append(env["checks"]["R0"])
-        # a job's own CI entries (the mutants merge: a missing or mismatched shard, #42) reach the comment too
-        kept += [e for e in env["entries"] if e["check"] in owned or e["check"] == "CI"
-                 or (runtime and e["check"] == "R0")]
+        kept += _own(env, owned, runtime)
     if rt_parts:
         checks["R0"] = combine([checks.get("R0")] + rt_parts)
     # a failed R0 (#20) blocks the checks that read tests through the adapter, whichever job ran them: n/a, cause named
@@ -81,6 +86,32 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+def _values(reported, key, untested=None):
+    """The key's seconds, one per shard, or none at all when a shard did not report them. untested: what a shard that
+    tested nothing counts as when it does not."""
+    vals = [(t or {}).get(key, untested if n == 0 else None) for _, t, n in reported]
+    return vals if all(_num(v) for v in vals) else []
+
+
+def _sums(items, reported, tested):
+    """combine_timing's numbers over the shards: none unless every shard reported."""
+    out = {}
+    if reported and len(reported) == len(items):
+        for key in MUT_SUMS:
+            vals = _values(reported, key, 0.0)
+            if vals:
+                out[key] = round(sum(vals), 2)
+        fixed = _values(reported, FIXED)
+        if fixed:  # a shard that does not report it (an older engine, rust) leaves it out
+            out[FIXED] = round(sum(fixed), 2)
+        walls = _values(reported, "wall_s")
+        if walls:
+            out["wall_s"] = max(walls)
+        if "mutant_build_s" in out and "mutant_test_s" in out and tested:
+            out["avg_s_per_mutant"] = round((out["mutant_build_s"] + out["mutant_test_s"]) / tested, 2)
+    return out
+
+
 def combine_timing(items, tested, baseline_timing=None):
     """Timing of the merged R3. items: [(shard label, timing dict or None, shard tested or None)] for every shard.
     Mutant build and test sums and the average are kept when every shard reported them. A shard that tested nothing
@@ -89,20 +120,7 @@ def combine_timing(items, tested, baseline_timing=None):
     over the shards. The listing seconds (#130) are summed when every shard reported them. Wall is the
     slowest shard (they run in parallel); per-shard wall is kept; top five slowest."""
     reported = [(lab, t, n) for lab, t, n in items if t or n == 0]
-    out = {}
-    if reported and len(reported) == len(items):
-        for key in MUT_SUMS:
-            vals = [(t or {}).get(key, 0.0 if n == 0 else None) for _, t, n in reported]
-            if all(_num(v) for v in vals):
-                out[key] = round(sum(vals), 2)
-        fixed = [(t or {}).get(FIXED) for _, t, _ in reported]
-        if all(_num(v) for v in fixed):  # a shard that does not report it (an older engine, rust) leaves it out
-            out[FIXED] = round(sum(fixed), 2)
-        walls = [(t or {}).get("wall_s") for _, t, _ in reported]
-        if all(_num(w) for w in walls):
-            out["wall_s"] = max(walls)
-        if "mutant_build_s" in out and "mutant_test_s" in out and tested:
-            out["avg_s_per_mutant"] = round((out["mutant_build_s"] + out["mutant_test_s"]) / tested, 2)
+    out = _sums(items, reported, tested)
     for key in BASE_KEYS:
         if baseline_timing and _num(baseline_timing.get(key)):
             out[key] = round(baseline_timing[key], 2)
@@ -159,12 +177,14 @@ def stack_problem(env, stack, project_dir):
     return None
 
 
-def shard_problems(base, head, n, shards):
-    """Why the given shard envelopes are not the n shards of one run (#42), in a fixed order: [] when they are. Each
-    envelope names the shard it ran as and its cap (`shard: {k, n, max_mutants}`, set by `mutants`); one without it (an
-    older engine's) is checked on base and head only, unless another carries it: then its missing field is a problem.
-    A field that is not {k, n, max_mutants} of whole numbers is malformed, named, never a crash. A slot with no
-    envelope is the missing-shard CI entry's, not this."""
+def _well_formed(sh):
+    """whether a shard field is {k, n, max_mutants} of whole numbers, of at least one shard and one mutant"""
+    return (isinstance(sh, dict) and all(_count(sh.get(x)) for x in ("k", "n", "max_mutants"))
+            and sh["n"] >= 1 and sh["max_mutants"] >= 1)
+
+
+def _read_slots(n, shards):
+    """(problems, {slot: shard field}): what the envelopes' shard fields say, against the n slots they were given in."""
     out, carried, slots = [], {}, {}
     given = {k: shards.get(k) for k in range(n) if shards.get(k) is not None}
     any_field = any("shard" in env for env in given.values())
@@ -174,8 +194,7 @@ def shard_problems(base, head, n, shards):
                 out.append(f"--envelope {k}: no shard field")
             continue
         sh = env["shard"]
-        if not (isinstance(sh, dict) and all(_count(sh.get(x)) for x in ("k", "n", "max_mutants"))
-                and sh["n"] >= 1 and sh["max_mutants"] >= 1):
+        if not _well_formed(sh):
             out.append(f"--envelope {k}: malformed shard {json.dumps(sh, default=str)}")
             continue
         lab = f"{sh['k']}/{sh['n']}"
@@ -191,6 +210,16 @@ def shard_problems(base, head, n, shards):
         if len(at) > 1:
             out.append(f"shard {k}/{m} given {len(at)} times (--envelope {', '.join(map(str, at))})")
     out += [f"shard {k}/{n} missing" for k in slots if (k, n) not in carried]
+    return out, slots
+
+
+def shard_problems(base, head, n, shards):
+    """Why the given shard envelopes are not the n shards of one run (#42), in a fixed order: [] when they are. Each
+    envelope names the shard it ran as and its cap (`shard: {k, n, max_mutants}`, set by `mutants`); one without it (an
+    older engine's) is checked on base and head only, unless another carries it: then its missing field is a problem.
+    A field that is not {k, n, max_mutants} of whole numbers is malformed, named, never a crash. A slot with no
+    envelope is the missing-shard CI entry's, not this."""
+    out, slots = _read_slots(n, shards)
     for k in range(n):
         env = shards.get(k)
         if env is None:
@@ -218,6 +247,23 @@ def sum_risk(shards, n):
             for key in RISK_KEYS if any(key in g for g in got)}
 
 
+def _keep_shard(kept, seen, env, label):
+    """Keep a shard's R3 entries, and R0's from the shard that ran its control."""
+    # a shard's own partial confirm is replaced by the one for the merged run
+    guard_id = partial_entry({})["id"]
+    for e in env["entries"]:
+        if (e["check"] == "R3" and e["id"] != guard_id) or (e["check"] == "R0" and "R0" in env["checks"]):
+            _add_unique(kept, seen, e, label)
+
+
+def _shard_status(statuses):
+    """fail > n/a > partial > skipped > pass, skipped only when every shard is"""
+    for status in ("fail", "n/a", "partial"):
+        if status in statuses:
+            return status
+    return "skipped" if statuses and all(s == "skipped" for s in statuses) else "pass"
+
+
 def combine_shards(base, head, n, shards, reasons, baseline_timing=None):
     """The mutants job: R3 from n shard envelopes (0-based shard k of n). shards: {k: envelope or None},
     reasons: {k: why there is no envelope}. A missing shard fails R3 with a CI entry naming it; the other shards'
@@ -229,7 +275,6 @@ def combine_shards(base, head, n, shards, reasons, baseline_timing=None):
     seen = {}
     tested = total = 0
     counted = unknown = False
-    guard_id = partial_entry({})["id"]
     for k in range(n):
         label = f"{k}/{n}"
         env = shards.get(k)
@@ -246,10 +291,7 @@ def combine_shards(base, head, n, shards, reasons, baseline_timing=None):
         statuses.append(c["status"])
         notes.append(f"shard {label}: {c['note']}")
         timings.append((label, c.get("timing"), c.get("tested")))
-        # a shard's own partial confirm is replaced by the one for the merged run
-        for e in env["entries"]:
-            if (e["check"] == "R3" and e["id"] != guard_id) or (e["check"] == "R0" and "R0" in env["checks"]):
-                _add_unique(kept, seen, e, label)
+        _keep_shard(kept, seen, env, label)
         if "R0" in env["checks"]:  # R0's R3 control (#21): shard 0 runs it
             r0_parts.append(env["checks"]["R0"])
         if c.get("tested") is not None:
@@ -267,16 +309,7 @@ def combine_shards(base, head, n, shards, reasons, baseline_timing=None):
                         "mutants shards do not match: " + "; ".join(problems),
                         "re-run the mutants job: every shard of one run, at one head, base and max-mutants",
                         "a merged result from shards of different runs"))
-    if "fail" in statuses:
-        status = "fail"
-    elif "n/a" in statuses:
-        status = "n/a"
-    elif "partial" in statuses:
-        status = "partial"
-    elif statuses and all(s == "skipped" for s in statuses):
-        status = "skipped"
-    else:
-        status = "pass"
+    status = _shard_status(statuses)
     check = {"status": status, "note": "; ".join(notes)}
     if counted:
         check["tested"] = tested
@@ -286,7 +319,7 @@ def combine_shards(base, head, n, shards, reasons, baseline_timing=None):
         check["by_risk"] = risk
         if n > 1:
             check["note"] += risk_note(risk, "all shards, ")
-    timing = combine_timing(timings, tested if counted else None, baseline_timing)
+    timing = combine_timing(timings, check.get("tested"), baseline_timing)
     if timing:
         check["timing"] = timing
     checks["R3"] = check
@@ -388,6 +421,21 @@ def _distinct(legs):
     return kept, finalize(ci)
 
 
+def _drift_part(drift, reason, waive):
+    """({D: check}, entries) from the repo's drift result, waived; with none, from reason: why there is none, or None
+    when nothing is to be said of it."""
+    if drift is not None:
+        drift = waive(drift)
+        return ({"D": drift["checks"]["D"]} if "D" in drift["checks"] else {},
+                [e for e in drift["entries"] if e["check"] in ("D", "CI")])
+    if reason is None:
+        return {}, []
+    return ({"D": {"status": "fail", "note": f"no result from drift job: {reason}"}},
+            finalize([entry("CI", "", 0, "no-result:drift", "env", "fail",
+                            f"drift job produced no result: {reason}",
+                            "see the job log; the checks it owns did not run", "a merged result without that job")]))
+
+
 def combine_stacks(legs, drift=None, waive=None, drift_reason=None):
     """One result from the results of several stacks (#17). legs: [(leg {name, stack, project_dir}, envelope or None)]
     in the plan's order, at least one envelope present; None is a stack with no result at all (it fails, named). Each
@@ -412,16 +460,8 @@ def combine_stacks(legs, drift=None, waive=None, drift_reason=None):
         named = [(s["name"], s["checks"][c]) for s in stacks if c in s["checks"]]
         if named:
             checks[c] = _worst(named)
-    entries = [e for env in envs for e in env["entries"]] + dups
-    if drift is not None:
-        drift = waive(drift)
-        if "D" in drift["checks"]:
-            checks["D"] = drift["checks"]["D"]
-        entries += [e for e in drift["entries"] if e["check"] in ("D", "CI")]
-    elif drift_reason is not None:
-        checks["D"] = {"status": "fail", "note": f"no result from drift job: {drift_reason}"}
-        entries += finalize([entry("CI", "", 0, "no-result:drift", "env", "fail",
-                                   f"drift job produced no result: {drift_reason}",
-                                   "see the job log; the checks it owns did not run", "a merged result without that job")])
+    drift_checks, drift_entries = _drift_part(drift, drift_reason, waive)
+    checks.update(drift_checks)
+    entries = [e for env in envs for e in env["entries"]] + dups + drift_entries
     entries = sorted(entries, key=lambda e: (e["file"], e["line"] == 0, e["line"], e["id"]))
     return dict(envelope(base, head, entries, checks), stacks=stacks)
