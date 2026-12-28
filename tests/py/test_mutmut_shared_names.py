@@ -35,9 +35,17 @@ def defined(source):
     return out
 
 
+def top(lines, node):
+    """the index of a function's first line: what stands above its `def` is part of it, for mutmut"""
+    at = node.lineno - 1
+    while at and lines[at - 1].strip()[:1] in ("", "@", "#"):
+        at -= 1
+    return at
+
+
 def spliced(source, node, text):
     lines = source.split("\n")
-    lines[node.lineno - 1:node.end_lineno] = text.split("\n")
+    lines[top(lines, node):node.end_lineno] = text.split("\n")
     return "\n".join(lines)
 
 
@@ -57,10 +65,8 @@ class Shop:
         source, text, spans = self.read(cwd), "", {}
         for cls, fn, old, new in self.edits:
             node = [n for c, n in defined(source) if (c, n.name) == (cls, fn)][-1]
-            lines, top = source.split("\n"), node.lineno - 1
-            while lines[top - 1].strip()[:1] in ("", "@", "#"):  # what stands above it is in its copies too
-                top -= 1
-            was = "\n".join(lines[top:node.end_lineno])
+            lines = source.split("\n")
+            was = "\n".join(lines[top(lines, node):node.end_lineno])
             stem = f"x\u01c1{cls}\u01c1{fn}" if cls else f"x_{fn}"
             number = sum(1 for c in self.copies if c.rpartition("__mutmut_")[0] == stem) + 1
             self.copies[f"{stem}__mutmut_{number}"] = was.replace(old, new)
