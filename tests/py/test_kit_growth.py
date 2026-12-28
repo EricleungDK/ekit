@@ -50,11 +50,11 @@ class Growth(unittest.TestCase):
     def test_at_the_limit_is_too_slow(self):
         self.assertEqual(self.growth([1], [8], tries=5), (8, ["small", "large"] * 5))
 
-    @unittest.skipIf(_kit.WIN, "the wall clock there: Windows' CPU time has steps of 16 ms")
     def test_the_time_this_thread_sleeps_is_not_its_own(self):
         def work():
             sum(range(200000))
-        self.assertLess(_kit.growth(work, lambda: (work(), time.sleep(0.2)), 8.0), 8.0)
+        ratio = _kit.growth(work, lambda: (work(), time.sleep(0.2)), 8.0)
+        self.assertEqual(ratio < 8.0, not _kit.WIN)  # Windows: the wall clock, which counts it
 
 
 class Within(unittest.TestCase):
@@ -80,7 +80,7 @@ class Within(unittest.TestCase):
         self.assertEqual(self.looks(self.for_ever(), 1, 0.25), (None, 4))
 
     def test_a_call_that_waits_has_the_time_on_the_clock(self):
-        self.assertEqual(self.looks(self.for_ever(), 0.2, 0), (None, 4))
+        self.assertEqual(self.looks(self.for_ever(), 0.2, 0.001), (None, 4))
 
     def test_time_the_machine_gave_to_others_does_not_count(self):  # 0.4 seconds, 0.04 of them this process's
         self.assertEqual(self.looks(lambda: time.sleep(0.4), 0.2, 0.005)[0], [None])
