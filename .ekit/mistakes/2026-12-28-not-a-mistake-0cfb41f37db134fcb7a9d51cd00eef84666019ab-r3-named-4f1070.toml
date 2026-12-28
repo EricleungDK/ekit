@@ -1,0 +1,6 @@
+result = "Not a mistake: 0cfb41f37db134fcb7a9d51cd00eef84666019ab: R3 named a survivor no test had covered yet; test only"
+mistake = "R3 named a survivor no test had covered yet; test only"
+evidence = ""
+rounds = ["0cfb41f37db134fcb7a9d51cd00eef84666019ab"]
+date = "2026-12-28"
+branch = "claude/ticket-273-shared-method-names"
