@@ -1,0 +1,6 @@
+result = "No check: committed a new test that fails on the unmutated code, run only with the mutant in place: visible at check time: a check judges the head, and there R4 of ekit mech-head runs each new test and the full suite runs before the review request, which is how it was found; only a commit in the middle of the branch was red"
+mistake = "committed a new test that fails on the unmutated code, run only with the mutant in place: visible at check time: a check judges the head, and there R4 of ekit mech-head runs each new test and the full suite runs before the review request, which is how it was found; only a commit in the middle of the branch was red"
+evidence = "0cfb41f3: test_what_mutmut_writes_into_a_function_whose_name_holds_its_mark_stands fails on the unmutated code; 56237a72 fixes the stand-in"
+rounds = ["56237a7232ac03bdf3337c276a7d7bb518583a1c"]
+date = "2026-12-28"
+branch = "claude/ticket-273-shared-method-names"
