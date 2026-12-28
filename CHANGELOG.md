@@ -14,6 +14,10 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 - **R2 and an adapter file's R0 proof start git less often** (#248): the changed files R2 reads come from one `git cat-file --batch`, and so do an adapter file and its R0 fixtures, no longer from one or two git processes for each file. On a range of 400 files R2 starts 12 git processes, not 181. Same findings.
 - **The agent starts orchestrate-agent**: the skill is no longer user-only; its description narrows it to a GitHub issue or a task with several acceptance criteria, main agent only. The main agent loading it through the Skill tool arms the finish gate as typing the command does (a new `PostToolUse` hook, matcher `Skill`; a subagent's call never arms). Session start's working rules add three lines: when to load orchestrate-agent, taste-it and the finish report.
 
+### Fixed
+
+- **Python R3 tries a surviving mutant in its own class** (#273): when two classes of a file have a method of one name, such as `__init__`, `mutmut apply` writes the mutant into the first of them. Another class's test then failed, and R3 counted the mutant as caught. R3 and the sweep now check where mutmut wrote it, and write it into its own method when that was elsewhere. A mutant whose place is not certain (a class or a method the file defines twice) is reported, never counted as caught. A pull request that passed by this mistake can now fail.
+
 ## 0.8.0
 
 ### Added

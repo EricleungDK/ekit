@@ -135,6 +135,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - R3 large files (#258): done: the mutated copy of a large changed file holds the mutants of the touched functions alone, from the baseline on, for each shard given its files; mutmut's list, spans and every count stay; whatever goes wrong there leaves the files to mutmut, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
 
 - R3 mutant writes (#265): done: a survivor's retry, in R3 and in the sweep, puts the mutant in the source from mutmut's own files and starts no `mutmut apply`; whatever they do not say plainly is asked of mutmut, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
+- R3 shared method names (#273): done: a survivor's retry, in R3 and in the sweep, puts the mutant in the method of its own class, whichever class of the file that is; one whose place is not certain is reported, never counted as caught; [CI doc](mech-review-ci.md#python-r3-mutmut).
 
 ## Contents
 
