@@ -63,6 +63,7 @@ class MergeBase(unittest.TestCase):
         self.git("tag", "-a", "v1", "-m", "t", self.base)
         self.assertNotEqual(self.git("rev-parse", "v1"), self.base)
         self.assertEqual(self.starts("v1", self.head), ((self.base, self.head, self.root), 1))
+        self.assertEqual(self.starts(self.head, "v1"), ((self.head, self.base, self.root), 1))
 
     def test_of_several_merge_bases_it_is_the_one_git_merge_base_names(self):
         one = self.commit("one", self.base, self.head)
@@ -82,12 +83,14 @@ class MergeBase(unittest.TestCase):
         self.assertEqual(self.refused("main", "lone"), "no merge base for main and lone")
 
     def test_a_ref_git_reads_another_way_beside_a_second_one_is_asked_for_alone(self):
-        """`main...-dash` would be read as two commits, and `x...y` as a range or, before `@{0}`, as a date"""
+        """`main...-dash` would be read as two commits, and `x...y` as a range, whose end takes the second ref in: before
+        `@{0}` as a date, before `x-1-g<sha>` (a name `git describe` gives) as the front of that name"""
         self.git("update-ref", "refs/heads/-dash", self.head)
         self.git("update-ref", "--create-reflog", "HEAD", self.head, self.base)
         self.git("update-ref", "--create-reflog", "HEAD", self.base, self.head)
         self.assertEqual(self.refused("main", "-dash"), "unknown ref: -dash")
         self.assertEqual(self.refused("main...feat/a-b.c", "@{0}"), "unknown ref: main...feat/a-b.c")
+        self.assertEqual(self.refused("main...feat/a-b.c", f"x-1-g{self.head}"), "unknown ref: main...feat/a-b.c")
         self.assertEqual(self.refused("main..feat/a-b.c", "main"), "unknown ref: main..feat/a-b.c")
         self.assertEqual(gitio.merge_base(self.repo, "@{0}", self.head), (self.base, self.head, self.root))
 
