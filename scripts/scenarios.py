@@ -88,6 +88,23 @@ def cannot_hash(r):
     sys.exit(3)
 
 
+def index_copy(gd, tmp):
+    """A copy, in `tmp`, of the index in the git dir `gd`; a path with no file at it when there is none yet."""
+    fd, index = tempfile.mkstemp(dir=tmp)
+    os.close(fd)
+    real = os.path.join(gd, "index")
+    if os.path.exists(real):
+        # unchanged files keep their entries: not re-read, and sparse entries stay. The copy keeps the index's
+        # mtime: git re-reads an entry written in the same second as the index (racy git), because a same-size
+        # edit in that second leaves the stat data git compares unchanged. A fresh mtime would hide that edit.
+        st = os.stat(real)  # before the copy: an index rewritten in between only makes git re-read more
+        shutil.copyfile(real, index)
+        os.utime(index, ns=(st.st_atime_ns, st.st_mtime_ns))
+    else:
+        os.unlink(index)  # no index yet (fresh repo): git starts from none, an empty file is an error
+    return index
+
+
 def tree_hash(repo):
     """Content id of the working tree: the git tree `git add -A` would write (tracked + untracked, ignore rules
     honoured, untracked Python bytecode left out), whichever dir of the repo it is asked from. A commit, amend or
@@ -98,18 +115,7 @@ def tree_hash(repo):
         return ""
     objects = os.path.join(repo, git(repo, "rev-parse", "--git-path", "objects").strip())
     with tempfile.TemporaryDirectory() as tmp:  # the throwaway object dir; the index copy sits in it too
-        fd, index = tempfile.mkstemp(dir=tmp)
-        os.close(fd)
-        real = os.path.join(gd, "index")
-        if os.path.exists(real):
-            # unchanged files keep their entries: not re-read, and sparse entries stay. The copy keeps the index's
-            # mtime: git re-reads an entry written in the same second as the index (racy git), because a same-size
-            # edit in that second leaves the stat data git compares unchanged. A fresh mtime would hide that edit.
-            st = os.stat(real)  # before the copy: an index rewritten in between only makes git re-read more
-            shutil.copyfile(real, index)
-            os.utime(index, ns=(st.st_atime_ns, st.st_mtime_ns))
-        else:
-            os.unlink(index)  # no index yet (fresh repo): git starts from none, an empty file is an error
+        index = index_copy(gd, tmp)
         alt = os.pathsep.join(x for x in (objects, os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")) if x)
         genv = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
         genv.update(GIT_INDEX_FILE=index, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=alt)
@@ -257,14 +263,27 @@ def argv(name, exe, path):
     return [exe, path]
 
 
+def run_files(d):
+    """the run files of the scenario dir `d`: one, unless its author left more"""
+    # files and links to files, as find() sees them: a dangling link is still the run file the author wrote (it fails
+    # as itself); a directory, or a link to one, is not a run file
+    return [f for f in RUN_FILES if os.path.lexists(os.path.join(d, f)) and not os.path.isdir(os.path.join(d, f))]
+
+
+def scenario_env(repo, d, pdir, art):
+    """the environment a scenario runs in"""
+    env = dict(os.environ, EKIT_REPO=repo, EKIT_SCENARIO_DIR=d, EKIT_PARENT_DIR=pdir, EKIT_ARTIFACT_DIR=art,
+               EK_REPO=repo, EK_SCENARIO_DIR=d, EK_PARENT_DIR=pdir,  # EK_*: pre-rename scenarios
+               PYTHONDONTWRITEBYTECODE="1")  # a scenario writes nothing into a checkout, bytecode included
+    return {k: v for k, v in env.items() if k not in PY_UNSET}
+
+
 def run_one(repo, sid, ids, tdir, kept=None):
     """ids: every scenario in the repo, not only the ones this run was filtered to: a child run alone still gets its
     parent's dir. kept: the dir that holds each scenario's last failed transcript (none: not kept)."""
     d = os.path.join(root(repo), sid)
     res = {"id": sid, "exit": None, "duration": 0.0, "transcript": os.path.join(tdir, sid.replace("/", "__") + ".log")}
-    # files and links to files, as find() sees them: a dangling link is still the run file the author wrote (it fails
-    # as itself); a directory, or a link to one, is not a run file
-    found = [f for f in RUN_FILES if os.path.lexists(os.path.join(d, f)) and not os.path.isdir(os.path.join(d, f))]
+    found = run_files(d)
     run_file = found[0]
     name, exe = program(run_file)
     command = f"{name} {run_file}"
@@ -288,10 +307,7 @@ def run_one(repo, sid, ids, tdir, kept=None):
         art = os.path.join(tdir, sid.replace("/", "__"))
         shutil.rmtree(art, ignore_errors=True)  # a rerun on the same tree lists only its own files
         os.makedirs(art)
-        env = dict(os.environ, EKIT_REPO=repo, EKIT_SCENARIO_DIR=d, EKIT_PARENT_DIR=pdir, EKIT_ARTIFACT_DIR=art,
-                   EK_REPO=repo, EK_SCENARIO_DIR=d, EK_PARENT_DIR=pdir,  # EK_*: pre-rename scenarios
-                   PYTHONDONTWRITEBYTECODE="1")  # a scenario writes nothing into a checkout, bytecode included
-        env = {k: v for k, v in env.items() if k not in PY_UNSET}
+        env = scenario_env(repo, d, pdir, art)
         cwd = tempfile.mkdtemp(prefix="ekit-scenario-")
         t0 = time.time()
         limit = timeout()
@@ -324,6 +340,12 @@ def run_one(repo, sid, ids, tdir, kept=None):
                 shutil.rmtree(art, ignore_errors=True)
         if res["exit"] and "reason" not in res:
             res["reason"] = f"exit {res['exit']}"
+    write_transcript(res, command, d, cwd, out, err, kept)
+    return res
+
+
+def write_transcript(res, command, d, cwd, out, err, kept):
+    """Write what one run said to its transcript, and a copy of a failed one to `kept` (None: no copy)."""
     text = (f"command: {command}\nscenario: {d}\ncwd: {cwd}\n--- stdout ---\n".encode() + out
             + b"\n--- stderr ---\n" + err + f"\n--- exit: {res['exit'] if res['exit'] is not None else 'timeout'} ---\n".encode())
     with open(res["transcript"], "wb") as f:
@@ -331,8 +353,7 @@ def run_one(repo, sid, ids, tdir, kept=None):
     if res.get("reason") and kept:
         # a flake's evidence: the next run on this tree (a pass) rewrites the transcript, so a copy stays until the
         # same scenario fails again
-        res["failed_transcript"] = keep(kept, quote(sid, safe="") + ".log", text)
-    return res
+        res["failed_transcript"] = keep(kept, quote(res["id"], safe="") + ".log", text)
 
 
 def keep(kept, name, text):
@@ -400,6 +421,11 @@ def marker(repo, sid):
             text = f.read()
     except OSError as e:  # a file the runner cannot read is named, never a crash after the scenarios ran
         return None, f"SCENARIO.md cannot be read: {e.strerror or e}"
+    return feature_of(text)
+
+
+def feature_of(text):
+    """marker()'s (feature, error) of a SCENARIO.md that holds `text`"""
     found, hidden = [], []
     rows, left_open = blocks(text)
     for kind, line in rows:
@@ -494,6 +520,11 @@ def guide_and_features(repo, proven):
         print(text)
 
 
+def under(ids, only):
+    """those of `ids` that are the scenario `only` or a child of it"""
+    return [i for i in ids if i == only or i.startswith(only + "/")]
+
+
 def cmd_run(repo, only=None, by=None, jobs=1):
     ids = known = find(repo)
     if not ids:
@@ -501,14 +532,13 @@ def cmd_run(repo, only=None, by=None, jobs=1):
         return 2
     if only:
         only = only.strip("/")
-        ids = [i for i in ids if i == only or i.startswith(only + "/")]
+        ids = under(ids, only)
         if not ids:
             print(f"no scenario '{only}' (or children) under .ekit/scenarios/")
             return 2
     before = repo_state(repo)
-    th = before[1]
     out = outdir(repo)
-    tdir = os.path.join(out, th)
+    tdir = os.path.join(out, before[1])
     os.makedirs(tdir, exist_ok=True)
     def one(sid):
         return run_one(repo, sid, known, tdir, os.path.join(out, FAILED))
@@ -523,13 +553,23 @@ def cmd_run(repo, only=None, by=None, jobs=1):
             r["feature"] = name  # results.json keeps it: check counts the features from there
         elif err and err not in (NODOC, EMPTY):  # no SCENARIO.md is run_one's FAIL already; an empty line marks none
             r["reason"] = err  # the folder is to be fixed, whatever the run gave
+    return report_run(repo, only, by, out, before, ids, results)
+
+
+def verdict(results):
+    if any(r.get("reason") and not not_here(r) for r in results):
+        return "FAIL"
+    if any(r.get("reason") for r in results):
+        return "NOT-RUN"  # nothing failed, but this host could not run each scenario: never a PASS
+    return "PASS"
+
+
+def report_run(repo, only, by, out, before, ids, results):
+    """Print, and keep, what the scenarios `ids` gave: cmd_run's second half. before: the repo's state before them."""
+    th = before[1]
     for r in results:
         print(f"{'NOT-RUN' if not_here(r) else 'FAIL'} {r['id']}: {r['reason']}" if r.get("reason") else f"PASS {r['id']}")
-    doc = {"verdict": "PASS", "tree": th, "repo": os.path.realpath(repo), "filter": only or None, "scenarios": results}
-    if any(r.get("reason") and not not_here(r) for r in results):
-        doc["verdict"] = "FAIL"
-    elif any(r.get("reason") for r in results):
-        doc["verdict"] = "NOT-RUN"  # nothing failed, but this host could not run each scenario: never a PASS
+    doc = {"verdict": verdict(results), "tree": th, "repo": os.path.realpath(repo), "filter": only or None, "scenarios": results}
     after = repo_state(repo)
     if after != before:
         doc.update(verdict="FAIL", reason="scenarios modified the repo: run in the temp cwd")
@@ -633,6 +673,11 @@ def changed(repo):
     return out
 
 
+def written(before, after):
+    """the paths two readings of changed() do not agree on"""
+    return sorted(p for p in set(after) | set(before) if after.get(p) != before.get(p))
+
+
 def last_said(transcript):
     """the last non-blank line the scenario wrote to stderr, else to stdout, cut to 200 characters ("" when none)"""
     with open(transcript, encoding="utf-8", errors="replace") as f:
@@ -655,7 +700,7 @@ def cmd_seeded(repo, only=None):
         usage()
     only = only.strip("/")
     known = find(repo)
-    ids = [i for i in known if i == only or i.startswith(only + "/")]
+    ids = under(known, only)
     if not ids:
         print(f"no scenario '{only}' (or children) under .ekit/scenarios/")
         return 2
@@ -674,8 +719,7 @@ def cmd_seeded(repo, only=None):
             res = run_one(repo, sid, known, tmp, os.path.join(outdir(repo), FAILED))
             now_head, now = git(repo, "rev-parse", "HEAD").strip(), changed(repo)
             if (now_head, now) != (head, status):  # its FAIL may be its own write, not the missing feature
-                names = sorted(p for p in set(now) | set(status) if now.get(p) != status.get(p))
-                names += ["HEAD"] if now_head != head else []
+                names = written(status, now) + (["HEAD"] if now_head != head else [])
                 print(f"ERROR {sid}: modified the repo" + (f" ({', '.join(names)})" if names else "") + ": run in the temp cwd")
                 bad = True
                 head, status = now_head, now
@@ -693,6 +737,11 @@ def cmd_seeded(repo, only=None):
             else:
                 print(f"CHECKS NOTHING YET {sid}: passes on the repo as it is")
                 flagged += 1
+    return end_seeded(only, bad, flagged, na)
+
+
+def end_seeded(only, bad, flagged, na):
+    """seeded's exit code, after its `next:` lines. bad: one was an ERROR; flagged, na: how many passed, were N/A."""
     said = [fix_errors(f"seeded {only}")] if bad else []
     if flagged:
         said.append("a CHECKS NOTHING YET scenario passes before its feature exists, so it is not seeded: tighten its "
@@ -733,16 +782,20 @@ def cmd_check(repo):
         print("no results: run scenarios")
         guide_and_features(repo, None)
         return 1
-    ran = [r for r in res.get("scenarios") or [] if isinstance(r, dict)]
+    return check_last_run(repo, res, now)
+
+
+def lacking(res, ran):
+    """The rows this host could not run, when the last run `res` failed on nothing else; else none."""
     failed = [r for r in ran if r.get("reason")]
     # every failure is what this host lacks: the Stop gate takes a blocked report naming it. Said only of a full run
     # on the files as they are: else the scenarios that did run prove nothing about them now
     env_only = res.get("verdict") != "PASS" and failed and not res.get("reason") and all(not_here(r) for r in failed)
+    return failed if env_only else []
 
-    def fresh():
-        """a full run on the files as they are"""
-        return not res.get("filter") and res.get("tree") == now()
 
+def say_verdict(res, env_only, fresh):
+    """Print check's verdict on the last run `res`; its exit code. env_only: lacking()'s rows."""
     rc = 1
     if res.get("verdict") != "PASS" and not env_only:
         print("last run FAIL")
@@ -751,9 +804,22 @@ def cmd_check(repo):
     elif not fresh():
         print("stale: tree changed since run")
     elif env_only:
-        print("cannot run here: " + "; ".join(f"{r.get('id')}: {r['reason']}" for r in failed))
+        print("cannot run here: " + "; ".join(f"{r.get('id')}: {r['reason']}" for r in env_only))
     else:
         rc = 0
+    return rc
+
+
+def check_last_run(repo, res, now):
+    """check on the last run's results.json, `res`, when no full pass is recorded for the files as they are"""
+    ran = [r for r in res.get("scenarios") or [] if isinstance(r, dict)]
+    env_only = lacking(res, ran)
+
+    def fresh():
+        """a full run on the files as they are"""
+        return not res.get("filter") and res.get("tree") == now()
+
+    rc = say_verdict(res, env_only, fresh)
     line = features_line(ran, valid=not res.get("reason"))
     if line and fresh():  # after the verdict line, which the Stop gate reads first
         print(line)
@@ -773,6 +839,19 @@ def usage():
     sys.exit(2)
 
 
+def run_option(a, flag, valid):
+    """Take `flag` and its value out of the arguments `a`; the value, None without the flag. It is run's alone, and
+    valid(value) has to hold."""
+    if flag not in a:
+        return None
+    i = a.index(flag)
+    if i + 1 >= len(a) or not valid(a[i + 1]) or a[:1] != ["run"]:
+        usage()
+    value = a[i + 1]
+    del a[i:i + 2]
+    return value
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # ✓ and → on a Windows pipe, which reads as cp1252
@@ -784,20 +863,9 @@ def main(argv=None):
             usage()
         repo = a[i + 1]
         del a[i:i + 2]
-    by = None
-    if "--by" in a:  # who runs it, named in the pass it records: run only
-        i = a.index("--by")
-        if i + 1 >= len(a) or not a[i + 1].split() or a[:1] != ["run"]:
-            usage()
-        by = " ".join(a[i + 1].split())
-        del a[i:i + 2]
-    jobs = 1
-    if "--jobs" in a:  # how many scenarios at once: run only
-        i = a.index("--jobs")
-        if i + 1 >= len(a) or not re.fullmatch(r"[1-9][0-9]*", a[i + 1]) or a[:1] != ["run"]:
-            usage()
-        jobs = int(a[i + 1])
-        del a[i:i + 2]
+    by = run_option(a, "--by", str.split)  # who runs it, named in the pass it records
+    by = by and " ".join(by.split())
+    jobs = int(run_option(a, "--jobs", re.compile(r"[1-9][0-9]*").fullmatch) or 1)  # how many scenarios at once
     if not os.path.isdir(repo):  # not "no scenarios found": the path itself is wrong
         print(f"scenarios.py: no such directory: {repo}", file=sys.stderr)
         sys.exit(2)

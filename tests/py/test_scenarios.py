@@ -375,6 +375,22 @@ class TestRun(unittest.TestCase):
                          (os.path.abspath(sys.executable), self.repo, os.path.join(self.repo, ".ekit", "scenarios", "one"), "", "1"))
         self.assertFalse(os.path.realpath(cwd).startswith(self.repo))
 
+    def test_a_scenario_written_before_the_rename_reads_its_dirs_under_the_old_names(self):
+        self.run_all("import json, os\n"
+                     "keys = ('EK_REPO', 'EK_SCENARIO_DIR', 'EK_PARENT_DIR')\n"
+                     "json.dump([os.environ.get(k) for k in keys],\n"
+                     "          open(os.path.join(os.environ['EKIT_STATE'], 'seen.json'), 'w'))\n", "run.py")
+        with open(os.path.join(self.state, "seen.json")) as f:
+            self.assertEqual(json.load(f), [self.repo, os.path.join(self.repo, ".ekit", "scenarios", "one"), ""])
+
+    def test_results_json_names_the_tree_the_repo_and_what_the_run_was_filtered_to(self):
+        _, _, doc = self.main("exit 0\n")
+        tree = scenarios.tree_hash(self.repo)
+        self.assertEqual((doc["verdict"], doc["tree"], doc["repo"], doc["filter"], [r["id"] for r in doc["scenarios"]]),
+                         ("PASS", tree, self.repo, None, ["one"]))
+        _, _, doc = self.main("exit 0\n", "one")
+        self.assertEqual((doc["verdict"], doc["tree"], doc["repo"], doc["filter"]), ("PASS", tree, self.repo, "one"))
+
     def test_a_run_clears_old_transcripts_of_other_trees_and_keeps_its_own(self):
         write(self.repo, ".ekit/scenarios/one/run.sh", "exit 0\n")
         git(self.repo, "add", "-A")
@@ -923,6 +939,13 @@ class TestRun(unittest.TestCase):
             self.main("exit 0\n")
         self.assertEqual(self.check(), (1, "cannot run here: one: bash is not on this machine (env)\n"))
 
+    def test_check_names_every_scenario_this_host_could_not_run(self):
+        self.ps_beside()
+        with mock.patch.object(scenarios.shells, "find", return_value=None):
+            self.main("exit 0\n")
+        self.assertEqual(self.check(), (1, "cannot run here: one: bash is not on this machine (env); "
+                                           "ps: PowerShell is not on this machine (env)\n"))
+
     def test_check_after_a_real_failure_is_a_failed_run(self):
         self.main("exit 1\n")
         self.assertEqual(self.check(), (1, "last run FAIL\n"))
@@ -1464,6 +1487,12 @@ class TestFeatures(unittest.TestCase):
         self.assertEqual(self.writer("subprocess.run(['git', '-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t',"
                                      " 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)\n"),
                          (2, "ERROR writer: modified the repo (HEAD): run in the temp cwd\n"))
+
+    def test_seeded_names_a_file_and_a_commit_one_scenario_left(self):
+        self.assertEqual(self.writer("open(os.path.join(repo, 'made.txt'), 'w').close()\n"
+                                     "subprocess.run(['git', '-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t',"
+                                     " 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)\n"),
+                         (2, "ERROR writer: modified the repo (made.txt, HEAD): run in the temp cwd\n"))
 
     def test_seeded_names_each_scenarios_own_write_and_not_the_one_before_it(self):
         self.scenario("cart", "import os\nopen(os.path.join(os.environ['EKIT_REPO'], 'a'), 'w').close()\n", "cart")
