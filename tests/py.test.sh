@@ -3,13 +3,22 @@
 # One unittest discover per test module, as many at once as the machine has CPUs: the tests one discover of the folder
 # finds, in a third of the time on 4 CPUs. A failing module's output is printed whole, under its name.
 # PY_PART=k/n: only the k-th of n parts, every n-th module from the k-th (CI's macOS jobs share the modules so).
+# The slowest modules start first: each part gets its share of them, and none is left to run alone at the end. They are
+# macOS's slowest (the `slowest` line in its logs), the longer of each two second: part 1 there runs other files too.
 source "$(dirname "$0")/lib.sh"
 res="$(mktemp -d)"
 mods=()
+slow=(
+  test_java_generated.py test_ci_doctor_repair_evals.py
+  test_eval_taste_setup_guide.py test_ci_doctor_setup_evals.py
+  test_issue108_parser.py test_r3_cap.py
+  test_issue107_launchers.py test_parser_cli.py
+)
 part="${PY_PART:-1/1}"; i=0
 while IFS= read -r m; do
   (( i++ % ${part#*/} == ${part%/*} - 1 )) && mods+=("$m")
-done < <(cd "$ROOT/tests/py" && ls test*.py)
+done < <(cd "$ROOT/tests/py" && { for m in "${slow[@]}"; do [[ -f $m ]] && echo "$m"; done; ls test*.py; } |
+  awk '!seen[$0]++')
 printf '%s\n' "${mods[@]}" | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -I{} bash -c \
   'cd "$1" && TIMEFORMAT="%R %U %S" &&
    { time python3 -m unittest discover -s tests/py -p "$2" >"$3/$2.out" 2>&1; } 2>"$3/$2.time"

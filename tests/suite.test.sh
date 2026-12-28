@@ -46,6 +46,24 @@ eq "$seen" "3 1 " "two parts run every module once: a and c, then b"
 out="$(PY_PART=3/2 bash "$T/tests/py.test.sh" 2>&1)"; rc=$?
 eq "$rc" "1" "a part that holds no module → exit 1, never a pass"
 
+# two names py.test.sh lists as slow: with a part per module, part k holds the k-th to start
+for m in ci_doctor_repair_evals java_generated; do
+  mod "$m" <<'EOF'
+    def test_one(self):
+        pass
+EOF
+done
+seen=""
+for k in 1 2 3 4 5; do
+  out="$(PY_PART=$k/5 bash "$T/tests/py.test.sh" 2>&1)"
+  seen+="$(grep 'tests/py: slowest' <<<"$out" | grep -oE 'test_[a-z0-9_]+\.py' | tr '\n' ' ')"
+done
+eq "$seen" "test_java_generated.py test_ci_doctor_repair_evals.py test_a_two.py test_b_shows_a_suite.py test_c_waits.py " \
+  "the slow modules start first, in the list's order, then the others, each once"
+named="$(grep -oE 'test_[a-z0-9_]+\.py' "$ROOT/tests/py.test.sh")"
+gone="$(for m in $named; do [[ -f $ROOT/tests/py/$m ]] || echo "$m"; done)"
+eq "${named:+named} $gone" "named " "each module py.test.sh lists as slow is there"
+
 mod d_fails <<'EOF'
     def test_one(self):
         self.fail("seeded")
