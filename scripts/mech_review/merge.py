@@ -20,19 +20,8 @@ OWNS = {"r2": ("R2",), "red": ("R1", "R4"), "mutants": ("R3",), "drift": ("D",),
 RUNTIME = ("red", "mutants")  # the jobs whose result may hold a part of R0's runtime half (#21)
 
 
-def _own(env, owned, runtime):
-    """A job's entries that reach the merged result: those of its checks, and R0's when it ran the runtime half."""
-    # a job's own CI entries (the mutants merge: a missing or mismatched shard, #42) reach the comment too
-    return [e for e in env["entries"] if e["check"] in owned or e["check"] == "CI"
-            or (runtime and e["check"] == "R0")]
-
-
-def merge(parts, reasons):
-    """parts: {job: envelope or None}, reasons: {job: why it has no envelope}. At least one envelope is present."""
-    present = [env for env in parts.values() if env is not None]
-    if not present:
-        raise ValueError("merge needs at least one envelope")
-    first = present[0]
+def _read_jobs(parts, reasons):
+    """(checks, entries kept, CI entries of the jobs with no result, parts of R0's runtime half) from every job."""
     checks = {c: {"status": "skipped", "note": "not run by any job"} for c in CHECKS}
     checks["R3"] = {"status": "skipped", "note": "not run: no production file changed"}
     kept, ci, rt_parts = [], [], []
@@ -52,7 +41,19 @@ def merge(parts, reasons):
         runtime = job in RUNTIME and "R0" in env["checks"]  # R0's runtime half, from the jobs that run it (#21)
         if runtime:
             rt_parts.append(env["checks"]["R0"])
-        kept += _own(env, owned, runtime)
+        # a job's own CI entries (the mutants merge: a missing or mismatched shard, #42) reach the comment too
+        kept += [e for e in env["entries"] if e["check"] in owned or e["check"] == "CI"
+                 or (runtime and e["check"] == "R0")]
+    return checks, kept, ci, rt_parts
+
+
+def merge(parts, reasons):
+    """parts: {job: envelope or None}, reasons: {job: why it has no envelope}. At least one envelope is present."""
+    present = [env for env in parts.values() if env is not None]
+    if not present:
+        raise ValueError("merge needs at least one envelope")
+    first = present[0]
+    checks, kept, ci, rt_parts = _read_jobs(parts, reasons)
     if rt_parts:
         checks["R0"] = combine([checks.get("R0")] + rt_parts)
     # a failed R0 (#20) blocks the checks that read tests through the adapter, whichever job ran them: n/a, cause named
@@ -177,14 +178,8 @@ def stack_problem(env, stack, project_dir):
     return None
 
 
-def _well_formed(sh):
-    """whether a shard field is {k, n, max_mutants} of whole numbers, of at least one shard and one mutant"""
-    return (isinstance(sh, dict) and all(_count(sh.get(x)) for x in ("k", "n", "max_mutants"))
-            and sh["n"] >= 1 and sh["max_mutants"] >= 1)
-
-
-def _read_slots(n, shards):
-    """(problems, {slot: shard field}): what the envelopes' shard fields say, against the n slots they were given in."""
+def _shard_fields(n, shards):
+    """(problems, {(k, n) of a shard field: the slots it was given in}, {slot: its field}) of the envelopes given."""
     out, carried, slots = [], {}, {}
     given = {k: shards.get(k) for k in range(n) if shards.get(k) is not None}
     any_field = any("shard" in env for env in given.values())
@@ -194,7 +189,8 @@ def _read_slots(n, shards):
                 out.append(f"--envelope {k}: no shard field")
             continue
         sh = env["shard"]
-        if not _well_formed(sh):
+        if not (isinstance(sh, dict) and all(_count(sh.get(x)) for x in ("k", "n", "max_mutants"))
+                and sh["n"] >= 1 and sh["max_mutants"] >= 1):
             out.append(f"--envelope {k}: malformed shard {json.dumps(sh, default=str)}")
             continue
         lab = f"{sh['k']}/{sh['n']}"
@@ -206,11 +202,7 @@ def _read_slots(n, shards):
                 out.append(msg)
         carried.setdefault((sh["k"], sh["n"]), []).append(k)
         slots[k] = sh
-    for (k, m), at in carried.items():
-        if len(at) > 1:
-            out.append(f"shard {k}/{m} given {len(at)} times (--envelope {', '.join(map(str, at))})")
-    out += [f"shard {k}/{n} missing" for k in slots if (k, n) not in carried]
-    return out, slots
+    return out, carried, slots
 
 
 def shard_problems(base, head, n, shards):
@@ -219,7 +211,11 @@ def shard_problems(base, head, n, shards):
     older engine's) is checked on base and head only, unless another carries it: then its missing field is a problem.
     A field that is not {k, n, max_mutants} of whole numbers is malformed, named, never a crash. A slot with no
     envelope is the missing-shard CI entry's, not this."""
-    out, slots = _read_slots(n, shards)
+    out, carried, slots = _shard_fields(n, shards)
+    for (k, m), at in carried.items():
+        if len(at) > 1:
+            out.append(f"shard {k}/{m} given {len(at)} times (--envelope {', '.join(map(str, at))})")
+    out += [f"shard {k}/{n} missing" for k in slots if (k, n) not in carried]
     for k in range(n):
         env = shards.get(k)
         if env is None:
@@ -421,19 +417,24 @@ def _distinct(legs):
     return kept, finalize(ci)
 
 
-def _drift_part(drift, reason, waive):
-    """({D: check}, entries) from the repo's drift result, waived; with none, from reason: why there is none, or None
-    when nothing is to be said of it."""
-    if drift is not None:
-        drift = waive(drift)
-        return ({"D": drift["checks"]["D"]} if "D" in drift["checks"] else {},
-                [e for e in drift["entries"] if e["check"] in ("D", "CI")])
-    if reason is None:
-        return {}, []
-    return ({"D": {"status": "fail", "note": f"no result from drift job: {reason}"}},
-            finalize([entry("CI", "", 0, "no-result:drift", "env", "fail",
-                            f"drift job produced no result: {reason}",
-                            "see the job log; the checks it owns did not run", "a merged result without that job")]))
+def _read_legs(legs, drift, waive):
+    """(base, head, stacks, checks, entries) of the legs, waived; drift gives base and head when no leg has a result."""
+    # base and head from any result given, a repeat's too: a stack given twice always reports its entry (#62)
+    present = [env for _, env in legs if env is not None] + ([drift] if drift is not None else [])
+    legs, dups = _distinct(legs)
+    if not present:
+        raise ValueError("combine_stacks needs at least one envelope")
+    base, head = present[0]["base"], present[0]["head"]
+    envs = [waive(label_stack(env if env is not None else _no_stack_result(leg, head, base), leg)) for leg, env in legs]
+    stacks = [{"name": leg["name"], "stack": leg["stack"], "project_dir": leg["project_dir"], "summary": env["summary"],
+               "checks": env["checks"]} for (leg, _), env in zip(legs, envs)]
+    checks = {}
+    for c in ALL:
+        named = [(s["name"], s["checks"][c]) for s in stacks if c in s["checks"]]
+        if named:
+            checks[c] = _worst(named)
+    entries = [e for env in envs for e in env["entries"]] + dups
+    return base, head, stacks, checks, entries
 
 
 def combine_stacks(legs, drift=None, waive=None, drift_reason=None):
@@ -445,23 +446,17 @@ def combine_stacks(legs, drift=None, waive=None, drift_reason=None):
     The whole: `stacks` [{name, stack, project_dir, summary, checks}], every entry, and per check the worst of the
     stacks that report it (R0 only where it ran); the summary from those. A stack given twice counts once, with one CI
     entry naming it (_distinct)."""
-    # base and head from any result given, a repeat's too: a stack given twice always reports its entry (#62)
-    present = [env for _, env in legs if env is not None] + ([drift] if drift is not None else [])
-    legs, dups = _distinct(legs)
-    if not present:
-        raise ValueError("combine_stacks needs at least one envelope")
-    base, head = present[0]["base"], present[0]["head"]
     waive = waive or (lambda env: env)
-    envs = [waive(label_stack(env if env is not None else _no_stack_result(leg, head, base), leg)) for leg, env in legs]
-    stacks = [{"name": leg["name"], "stack": leg["stack"], "project_dir": leg["project_dir"], "summary": env["summary"],
-               "checks": env["checks"]} for (leg, _), env in zip(legs, envs)]
-    checks = {}
-    for c in ALL:
-        named = [(s["name"], s["checks"][c]) for s in stacks if c in s["checks"]]
-        if named:
-            checks[c] = _worst(named)
-    drift_checks, drift_entries = _drift_part(drift, drift_reason, waive)
-    checks.update(drift_checks)
-    entries = [e for env in envs for e in env["entries"]] + dups + drift_entries
+    base, head, stacks, checks, entries = _read_legs(legs, drift, waive)
+    if drift is not None:
+        drift = waive(drift)
+        if "D" in drift["checks"]:
+            checks["D"] = drift["checks"]["D"]
+        entries += [e for e in drift["entries"] if e["check"] in ("D", "CI")]
+    elif drift_reason is not None:
+        checks["D"] = {"status": "fail", "note": f"no result from drift job: {drift_reason}"}
+        entries += finalize([entry("CI", "", 0, "no-result:drift", "env", "fail",
+                                   f"drift job produced no result: {drift_reason}",
+                                   "see the job log; the checks it owns did not run", "a merged result without that job")])
     entries = sorted(entries, key=lambda e: (e["file"], e["line"] == 0, e["line"], e["id"]))
     return dict(envelope(base, head, entries, checks), stacks=stacks)
