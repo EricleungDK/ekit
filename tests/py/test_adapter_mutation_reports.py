@@ -4,7 +4,6 @@ mull), PIT's mutations.xml and a line pattern with named groups. Each reads a re
 R3 n/a (env), never a pass and never a crash. Fixtures: tests/fixtures/mutation-reports."""
 import json
 import os
-import time
 import unittest
 from unittest import mock
 
@@ -242,17 +241,12 @@ class Lines(unittest.TestCase):
         def report(n):
             return "".join(f"src/a.mini:{i % 500 + 1} KILLED mutant {i}\n" for i in range(n)).encode()
 
-        def best(raw, n):  # the fastest of three reads: one slow read (another process on the machine) is not the reader
-            times = []
-            for _ in range(3):
-                t0 = time.monotonic()
-                rows = M.read_lines(raw, lines_tool(), CRATE)
-                times.append(time.monotonic() - t0)
-                self.assertEqual(len(rows), n)
-            return min(times)
+        def read(n):
+            text = report(n)
+            return lambda: self.assertEqual(len(M.read_lines(text, lines_tool(), CRATE)), n)
 
-        small, large = 2000, 8000
-        ratio = best(report(large), large) / max(best(report(small), small), 1e-6)
+        large = 8000
+        ratio = _kit.growth(read(2000), read(large), 8.0)
         self.assertLess(ratio, 8.0)  # 4x the lines: about 4x linear, 16x quadratic (counting lines anew per match)
         bad = report(large) + b"src/a.mini:1 ODD x\n"
         with self.assertRaises(M.ReportError) as cm:
