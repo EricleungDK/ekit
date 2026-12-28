@@ -88,6 +88,11 @@ def cannot_hash(r):
     sys.exit(3)
 
 
+def alternates(objects):
+    """git's list of object dirs to read from: `objects`, and those the caller's own list names"""
+    return os.pathsep.join(x for x in (objects, os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")) if x)
+
+
 def tree_hash(repo):
     """Content id of the working tree: the git tree `git add -A` would write (tracked + untracked, ignore rules
     honoured, untracked Python bytecode left out), whichever dir of the repo it is asked from. A commit, amend or
@@ -110,9 +115,8 @@ def tree_hash(repo):
             os.utime(index, ns=(st.st_atime_ns, st.st_mtime_ns))
         else:
             os.unlink(index)  # no index yet (fresh repo): git starts from none, an empty file is an error
-        alt = os.pathsep.join(x for x in (objects, os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")) if x)
         genv = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
-        genv.update(GIT_INDEX_FILE=index, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=alt)
+        genv.update(GIT_INDEX_FILE=index, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=alternates(objects))
         top = git(repo, "rev-parse", "--show-toplevel").strip() or repo
 
         def run(*args, **kw):
@@ -400,6 +404,11 @@ def marker(repo, sid):
             text = f.read()
     except OSError as e:  # a file the runner cannot read is named, never a crash after the scenarios ran
         return None, f"SCENARIO.md cannot be read: {e.strerror or e}"
+    return feature_of(text)
+
+
+def feature_of(text):
+    """marker()'s (feature, error) of a SCENARIO.md that holds `text`"""
     found, hidden = [], []
     rows, left_open = blocks(text)
     for kind, line in rows:
@@ -494,6 +503,11 @@ def guide_and_features(repo, proven):
         print(text)
 
 
+def under(ids, only):
+    """those of `ids` that are the scenario `only` or a child of it"""
+    return [i for i in ids if i == only or i.startswith(only + "/")]
+
+
 def cmd_run(repo, only=None, by=None, jobs=1):
     ids = known = find(repo)
     if not ids:
@@ -501,7 +515,7 @@ def cmd_run(repo, only=None, by=None, jobs=1):
         return 2
     if only:
         only = only.strip("/")
-        ids = [i for i in ids if i == only or i.startswith(only + "/")]
+        ids = under(ids, only)
         if not ids:
             print(f"no scenario '{only}' (or children) under .ekit/scenarios/")
             return 2
@@ -523,13 +537,23 @@ def cmd_run(repo, only=None, by=None, jobs=1):
             r["feature"] = name  # results.json keeps it: check counts the features from there
         elif err and err not in (NODOC, EMPTY):  # no SCENARIO.md is run_one's FAIL already; an empty line marks none
             r["reason"] = err  # the folder is to be fixed, whatever the run gave
+    return report_run(repo, only, by, out, before, ids, results)
+
+
+def verdict(results):
+    if any(r.get("reason") and not not_here(r) for r in results):
+        return "FAIL"
+    if any(r.get("reason") for r in results):
+        return "NOT-RUN"  # nothing failed, but this host could not run each scenario: never a PASS
+    return "PASS"
+
+
+def report_run(repo, only, by, out, before, ids, results):
+    """Print, and keep, what the scenarios `ids` gave: cmd_run's second half. before: the repo's state before them."""
+    th = before[1]
     for r in results:
         print(f"{'NOT-RUN' if not_here(r) else 'FAIL'} {r['id']}: {r['reason']}" if r.get("reason") else f"PASS {r['id']}")
-    doc = {"verdict": "PASS", "tree": th, "repo": os.path.realpath(repo), "filter": only or None, "scenarios": results}
-    if any(r.get("reason") and not not_here(r) for r in results):
-        doc["verdict"] = "FAIL"
-    elif any(r.get("reason") for r in results):
-        doc["verdict"] = "NOT-RUN"  # nothing failed, but this host could not run each scenario: never a PASS
+    doc = {"verdict": verdict(results), "tree": th, "repo": os.path.realpath(repo), "filter": only or None, "scenarios": results}
     after = repo_state(repo)
     if after != before:
         doc.update(verdict="FAIL", reason="scenarios modified the repo: run in the temp cwd")
@@ -633,6 +657,11 @@ def changed(repo):
     return out
 
 
+def written(before, after):
+    """the paths two readings of changed() do not agree on"""
+    return sorted(p for p in set(after) | set(before) if after.get(p) != before.get(p))
+
+
 def last_said(transcript):
     """the last non-blank line the scenario wrote to stderr, else to stdout, cut to 200 characters ("" when none)"""
     with open(transcript, encoding="utf-8", errors="replace") as f:
@@ -655,7 +684,7 @@ def cmd_seeded(repo, only=None):
         usage()
     only = only.strip("/")
     known = find(repo)
-    ids = [i for i in known if i == only or i.startswith(only + "/")]
+    ids = under(known, only)
     if not ids:
         print(f"no scenario '{only}' (or children) under .ekit/scenarios/")
         return 2
@@ -674,7 +703,7 @@ def cmd_seeded(repo, only=None):
             res = run_one(repo, sid, known, tmp, os.path.join(outdir(repo), FAILED))
             now_head, now = git(repo, "rev-parse", "HEAD").strip(), changed(repo)
             if (now_head, now) != (head, status):  # its FAIL may be its own write, not the missing feature
-                names = sorted(p for p in set(now) | set(status) if now.get(p) != status.get(p))
+                names = written(status, now)
                 names += ["HEAD"] if now_head != head else []
                 print(f"ERROR {sid}: modified the repo" + (f" ({', '.join(names)})" if names else "") + ": run in the temp cwd")
                 bad = True
@@ -693,6 +722,11 @@ def cmd_seeded(repo, only=None):
             else:
                 print(f"CHECKS NOTHING YET {sid}: passes on the repo as it is")
                 flagged += 1
+    return end_seeded(only, bad, flagged, na)
+
+
+def end_seeded(only, bad, flagged, na):
+    """seeded's exit code, after its `next:` lines. bad: one was an ERROR; flagged, na: how many passed, were N/A."""
     said = [fix_errors(f"seeded {only}")] if bad else []
     if flagged:
         said.append("a CHECKS NOTHING YET scenario passes before its feature exists, so it is not seeded: tighten its "
@@ -733,16 +767,20 @@ def cmd_check(repo):
         print("no results: run scenarios")
         guide_and_features(repo, None)
         return 1
-    ran = [r for r in res.get("scenarios") or [] if isinstance(r, dict)]
+    return check_last_run(repo, res, now)
+
+
+def lacking(res, ran):
+    """The rows this host could not run, when the last run `res` failed on nothing else; else none."""
     failed = [r for r in ran if r.get("reason")]
     # every failure is what this host lacks: the Stop gate takes a blocked report naming it. Said only of a full run
     # on the files as they are: else the scenarios that did run prove nothing about them now
     env_only = res.get("verdict") != "PASS" and failed and not res.get("reason") and all(not_here(r) for r in failed)
+    return failed if env_only else []
 
-    def fresh():
-        """a full run on the files as they are"""
-        return not res.get("filter") and res.get("tree") == now()
 
+def say_verdict(res, env_only, fresh):
+    """Print check's verdict on the last run `res`; its exit code. env_only: lacking()'s rows."""
     rc = 1
     if res.get("verdict") != "PASS" and not env_only:
         print("last run FAIL")
@@ -751,9 +789,22 @@ def cmd_check(repo):
     elif not fresh():
         print("stale: tree changed since run")
     elif env_only:
-        print("cannot run here: " + "; ".join(f"{r.get('id')}: {r['reason']}" for r in failed))
+        print("cannot run here: " + "; ".join(f"{r.get('id')}: {r['reason']}" for r in env_only))
     else:
         rc = 0
+    return rc
+
+
+def check_last_run(repo, res, now):
+    """check on the last run's results.json, `res`, when no full pass is recorded for the files as they are"""
+    ran = [r for r in res.get("scenarios") or [] if isinstance(r, dict)]
+    env_only = lacking(res, ran)
+
+    def fresh():
+        """a full run on the files as they are"""
+        return not res.get("filter") and res.get("tree") == now()
+
+    rc = say_verdict(res, env_only, fresh)
     line = features_line(ran, valid=not res.get("reason"))
     if line and fresh():  # after the verdict line, which the Stop gate reads first
         print(line)
@@ -798,6 +849,11 @@ def main(argv=None):
             usage()
         jobs = int(a[i + 1])
         del a[i:i + 2]
+    command(repo, a, by, jobs)
+
+
+def command(repo, a, by, jobs):
+    """Run the command the arguments `a` name (main took its options out of them) and exit with its code."""
     if not os.path.isdir(repo):  # not "no scenarios found": the path itself is wrong
         print(f"scenarios.py: no such directory: {repo}", file=sys.stderr)
         sys.exit(2)
