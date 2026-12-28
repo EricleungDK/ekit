@@ -14,6 +14,10 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 - **R2 and an adapter file's R0 proof start git less often** (#248): the changed files R2 reads come from one `git cat-file --batch`, and so do an adapter file and its R0 fixtures, no longer from one or two git processes for each file. On a range of 400 files R2 starts 12 git processes, not 181. Same findings.
 - **The agent starts orchestrate-agent**: the skill is no longer user-only; its description narrows it to a GitHub issue or a task with several acceptance criteria, main agent only. The main agent loading it through the Skill tool arms the finish gate as typing the command does (a new `PostToolUse` hook, matcher `Skill`; a subagent's call never arms). Session start's working rules add three lines: when to load orchestrate-agent, taste-it and the finish report.
 
+### Fixed
+
+- **An adapter file with a number for `run.runner` gets a message** (#274): `runner = 1`, `1.5` or `true` beside a `[mutation.tool.runners]` table ended with a Python traceback and exit 1. It is now a usage error like every other mistake in the file: exit 2 and `run.runner: want an array of tables ([[run.runner]])`. A string or a single table there gets the same message, no longer one about `mutation.tool.runners`.
+
 ## 0.8.0
 
 ### Added
