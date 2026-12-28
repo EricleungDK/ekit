@@ -213,7 +213,7 @@ The exact rules of each hook: [reference § Hooks](docs/reference.md#hooks-claud
 
 ### The pull request checks (mech-review)
 
-A reusable GitHub workflow. It posts one comment per PR and sets one check, `mech-review report`. No AI model is involved: the same change always gives the same result.
+A reusable GitHub workflow. It posts one comment per PR and sets one check to require, `mech-review / mech-review report` (the first part is the job's name in your workflow file). No AI model is involved: the same change always gives the same result.
 
 | Check | The question it asks |
 |---|---|
@@ -226,7 +226,7 @@ A reusable GitHub workflow. It posts one comment per PR and sets one check, `mec
 
 - **Languages**: Rust, Python and TypeScript/JavaScript are built in. Any other language the adapter format, or a parser command, can describe gets an adapter file that `/ekit:ci-doctor` generates and proves for your repo ([adding a language](docs/adding-a-language.md)). R3 needs a mutation tool: a language without one reads `n/a`.
 - **Agent branches**: R1 runs on branches starting with `agent/`, `claude/`, `codex/`, `copilot/` or `cursor/` (configurable; `*` for all).
-- **Waivers**: a person with write access lets one entry through with a `/mech-waive <id> <reason>` comment; it shows with their name. Agents cannot waive, and nothing in the PR itself can.
+- **Waivers**: a person whose association with the repo is `OWNER`, `MEMBER` or `COLLABORATOR` (never a bot) lets one entry through with a `/mech-waive <id> <reason>` comment; it shows with their name. Agents cannot waive, and nothing in the PR itself can.
 - **Your agent reads the result too**: it is attached as JSON, and each entry carries the fix that is wanted and the shortcut that is not allowed.
 
 Adopt with `/ekit:ci-doctor`, or by hand: [mech-review CI](docs/mech-review-ci.md).
@@ -242,7 +242,7 @@ Adopt with `/ekit:ci-doctor`, or by hand: [mech-review CI](docs/mech-review-ci.m
 | **stack plan** | `.ekit/stack-plan.toml`: the repo's stacks, planned, current or retiring. A manifest no stack covers fails the PR. |
 | **co-change rule** | A rule in `.ekit/co-change.toml`: when these files change, at least one of those must change too (code and its changelog, say). |
 | **entry** | One finding. `fail` blocks, `confirm` asks a reviewer, `waived` was let through by a person. |
-| **waiver** | A `/mech-waive <id> <reason>` PR comment from a person with write access. Agents cannot waive. |
+| **waiver** | A `/mech-waive <id> <reason>` PR comment from a person whose association with the repo is `OWNER`, `MEMBER` or `COLLABORATOR`, never a bot. Agents cannot waive. |
 | **scenario** | A script in `.ekit/scenarios/` that installs your deliverable and uses it like a user would. |
 | **taste** | Running the scenarios through a subagent that has not seen the code. |
 | **verify command** | A command that proves the work: a unit's lint and tests, or the full suite for the whole job. Declared for the branch; a pass counts for the files it ran on. |
