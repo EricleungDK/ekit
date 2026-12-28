@@ -35,13 +35,23 @@ jobs:
     # Intel, not macos-latest (arm64): GitHub had no arm64 machine for 33 of 66 runs up to 2026-12-27, and cancels a job
     # that waits 15 minutes for one. Same macOS, bash and BSD tools. A stopgap: GitHub ends Intel macOS about November
     # 2027 (actions/runner-images#15456); by then go back to macos-latest, or run this job nightly.
+    # Two jobs, each with half of tests/py's modules: one took 28 to 40 minutes, the longest job of every PR.
     runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - name: hook, runner and installer tests
+        env:
+          PART: ${{ matrix.part }}
         run: |
           rc=0
-          for t in preflight session-start failure-match gate runner cloud-install py; do
+          files="py"
+          if [ "$PART" = 1 ]; then files="preflight session-start failure-match gate runner cloud-install py"; fi
+          export PY_PART="$PART/2"
+          for t in $files; do
             echo "$t.test.sh"
             bash "tests/$t.test.sh" || rc=1
           done
