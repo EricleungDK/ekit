@@ -1,0 +1,6 @@
+result = "No check: wrote a step for one entry and a rule for all stacks without running the documented steps: decidable: whether a guide's sentence is true for every stack needs judgment, and the review that follows the guide on a scratch repo is what found it"
+mistake = "wrote a step for one entry and a rule for all stacks without running the documented steps: decidable: whether a guide's sentence is true for every stack needs judgment, and the review that follows the guide on a scratch repo is what found it"
+evidence = "review of 29fd244: the guide's Quick start followed on a scratch repo left the check red after one waiver (2 needs-human entries, one per caller file)"
+rounds = ["2eb01fe25e17564d5bedf00db8bbdcaabe2e9058"]
+date = "2026-12-28"
+branch = "claude/ticket-11-ci-guide"
