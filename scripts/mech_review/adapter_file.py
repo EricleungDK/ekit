@@ -540,8 +540,16 @@ def _lines_format(d, f):
     return rx
 
 
+def _runner_list(run):
+    """run.runner as the file gives it, checked to be a list; its entries are not checked here."""
+    runners = run.get("runner", [])
+    if not isinstance(runners, list):
+        _err("run.runner", "want an array of tables ([[run.runner]])")
+    return runners
+
+
 def _runner_names(run):
-    return [r["name"] for r in run.get("runner", []) if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    return [r["name"] for r in _runner_list(run) if isinstance(r, dict) and isinstance(r.get("name"), str)]
 
 
 def _tool_runners(d, f, config_files, run):
@@ -734,11 +742,8 @@ def _one_test(d):
 def _runners(d):
     """[[run.runner]]. Returns {name: its field}."""
     f = "run"
-    runners = d.get("runner", [])
-    if not isinstance(runners, list):
-        _err(f + ".runner", "want an array of tables ([[run.runner]])")
     seen, catch_all = {}, None
-    for i, r in enumerate(runners):
+    for i, r in enumerate(_runner_list(d)):
         rf = f"{f}.runner[{i}]"
         _table(r, rf, ("name", "match", "command", "when", "subcommand", "separator"), ("name",))
         name = _str(r["name"], rf + ".name")
