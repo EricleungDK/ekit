@@ -1,0 +1,6 @@
+result = "No check: a sentence about all stacks was false for TypeScript: decidable: whether a guide's sentence is true for every stack needs judgment, and the review found it"
+mistake = "a sentence about all stacks was false for TypeScript: decidable: whether a guide's sentence is true for every stack needs judgment, and the review found it"
+evidence = "second review of dd24e3c: the workflow's TypeScript install step exits 2 without a lockfile, so R3 has no n/a note there"
+rounds = ["bb607efb81a2b0f3e1366794cf44546f13c55406"]
+date = "2026-12-28"
+branch = "claude/ticket-11-ci-guide"

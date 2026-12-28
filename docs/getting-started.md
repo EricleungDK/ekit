@@ -50,11 +50,12 @@ Rust, Python and TypeScript/JavaScript are built in. Any other language gets an 
 and proves first: [adding a language](adding-a-language.md).
 
 To adopt by hand instead, copy the caller workflow from [mech-review CI § Caller](mech-review-ci.md#caller) and set its
-inputs ([§ Inputs](mech-review-ci.md#inputs)). In branch protection, require the check `mech-review report`.
+inputs ([§ Inputs](mech-review-ci.md#inputs)). In branch protection, require the check `mech-review / mech-review report`
+(the first part is the job id in your caller).
 
 ## 4. Read a PR's result
 
-Each PR gets one comment and one check, `mech-review report`. The comment has a summary line, a table of entries (id,
+Each PR gets one comment and one check to require, `mech-review / mech-review report`. The comment has a summary line, a table of entries (id,
 severity, file:line, problem, forbidden) and the full JSON, which your agent reads when it next works on the PR.
 
 | Check | What it asks |
@@ -69,7 +70,8 @@ severity, file:line, problem, forbidden) and the full JSON, which your agent rea
 An entry is `fail` (blocks), `confirm` (a reviewer decides) or `waived`. A job with no usable result adds a `CI` entry.
 `n/a` means not run (never a pass). R1 on a non-agent branch, or R3 when no production file changed, reads `skipped`.
 
-**Waivers.** Some `fail` entries are a person's call. A person with write access posts the line the comment offers,
+**Waivers.** Some `fail` entries are a person's call. A person whose association with the repo is `OWNER`, `MEMBER` or `COLLABORATOR` (never a bot)
+posts the line the comment offers,
 with the placeholder replaced by a reason:
 
 ```

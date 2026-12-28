@@ -1,0 +1,6 @@
+result = "Mistake: 2eb01fe25e17564d5bedf00db8bbdcaabe2e9058: wrote a step for one entry and a rule for all stacks without running the documented steps on a repo or checking each stack's code"
+mistake = "wrote a step for one entry and a rule for all stacks without running the documented steps on a repo or checking each stack's code"
+evidence = ""
+rounds = ["2eb01fe25e17564d5bedf00db8bbdcaabe2e9058"]
+date = "2026-12-28"
+branch = "claude/ticket-11-ci-guide"
