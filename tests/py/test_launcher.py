@@ -77,6 +77,19 @@ class Pick(unittest.TestCase):
         self.assertEqual(launcher.version_of([sys.executable]), tuple(sys.version_info[:2]))
         self.assertIsNone(launcher.version_of([os.path.join(tempfile.gettempdir(), "no-such-python")]))
 
+    def test_an_interpreter_that_starts_but_fails_or_prints_no_version_has_none(self):
+        """a fake interpreter: version_of's words start a script in place of the version check"""
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, "fake.py")
+            for body, version in (("print('3 12')", (3, 12)),
+                                  ("print('3 12'); raise SystemExit(1)", None),
+                                  ("print('Python was not found')", None),
+                                  ("", None)):
+                with self.subTest(body=body):
+                    with open(fake, "w") as f:
+                        f.write(body)
+                    self.assertEqual(launcher.version_of([sys.executable, fake]), version)
+
 
 class Printed(unittest.TestCase):
     def test_the_hooks_choice_is_the_one_printed(self):
