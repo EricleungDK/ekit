@@ -39,9 +39,9 @@ A run has eight jobs. GitHub shows each one as `<caller job id> / <job name>`. T
    - `trial`: what happened when doctor ran things. `tests` is the result of your test suite, `command` the command it used, and `mutation_tool` whether R3's tool is on this machine (`absent` is fine: CI installs it). Python also has `trial.sandbox`: the same suite inside [R3's copy of your project](#python-r3-mutmut).
 2. **Add the `mech-review` caller**, `.github/workflows/mech-review.yml`: copy the block for your language from [Caller](#caller).
 3. **Add the `mech-waive` caller**, `.github/workflows/mech-waive.yml`: copy it from [Waiver re-run](#waiver-re-run). It lets a waiver comment refresh the check by itself.
-4. **Open a PR with both files.** Its check goes red with `needs-human`. That is by design: the PR changes `.github/**`, and a person must approve such a change.
+4. **Open a PR with both files.** Its check goes red with `needs-human`. That is by design: the PR changes `.github/**`, and a person must approve such a change. Each changed file there has an entry of its own, so this PR has two.
    1. Read the change.
-   2. Copy the ready-made `/mech-waive` line from the comment, replace the placeholder with your reason, and post it as a PR comment.
+   2. Copy the block under "All fail entries at once" in the comment: one `/mech-waive` line per entry. Replace the placeholder in **every** line with your reason and post the block as one PR comment. An entry without a waiver keeps the check red.
    3. Re-run the failed `report` job by hand in the Actions tab. The `mech-waive` caller cannot do it yet: GitHub runs it only once it is on the default branch.
    4. Merge when the check is green.
 5. **Require the check** `mech-review / mech-review report` in branch protection. The part before the slash is the job id in your caller: with `jobs: review:` the name is `review / mech-review report`.
@@ -95,7 +95,9 @@ jobs:
       setup-command: python3 -m pip install -e caller
 ```
 
-Remove `setup-command` when your tests import the code from the checkout. Remove it too when the package is in a `src/` folder, and set pytest's own `pythonpath` instead. An editable install would make R1 test the PR's code where it must test the old code:
+The workflow installs only the project folder's `requirements*.txt`, not what `pyproject.toml` lists. When your dependencies stand only there, keep the editable install, which brings them; test extras need `-e 'caller[test]'`, with the name of your extra.
+
+Remove `setup-command` when your tests import the code from the checkout and `requirements*.txt` lists what they need. Change it when the package is in a `src/` folder: an editable install would make R1 test the PR's code where it must test the old code. Set pytest's own `pythonpath` instead, and get the dependencies from a `requirements*.txt` or by name (`setup-command: python3 -m pip install requests`):
 
 ```toml
 [tool.pytest.ini_options]
@@ -159,13 +161,13 @@ jobs:
 |---|---|---|
 | `stack` | `auto` | `auto`, `rust` (cargo test, cargo-mutants), `python` (pytest, mutmut) or `ts` (vitest or jest, Stryker). It picks the checks' tools and the toolchain of `red-first`, `baseline` (Rust, Python) and `mutants`. |
 | `test-paths` | `tests/**` | Globs of your test files, one per line. Every other source file of your stack counts as production code. |
-| `protected-paths` | `.github/**` | Globs, one per line. A change under one of them gives a `fail` entry that only a person can let through (`needs-human`). |
+| `protected-paths` | `.github/**` | Globs, one per line. Each changed file under them gives its own `fail` entry, which only a person can let through (`needs-human`). |
 | `agent-branch-prefix` | `agent/`, `claude/`, `codex/`, `copilot/`, `cursor/` | One prefix per line: R1 runs only on PR branches that start with one, and `*` means every branch. Your value replaces the whole default list. |
 | `mutation-budget` | `10` | Minutes R3 may take in each `mutants` job, and in `baseline`. When the time runs out, R3 is [`partial`](#partial), or `fail` if a problem was already found. |
 | `max-mutants` | `40` | The most mutants (small deliberate breaks) R3 tests per PR, riskiest first. The rest stay untested and R3 is [`partial`](#partial). |
 | `extra-apt-packages` | empty | Packages to install with apt, separated by spaces, before the tests in `red-first`, `baseline` (Rust, Python) and `mutants`. Linux only: skipped on macOS and Windows. |
 | `project-dir` | `.` | The folder of your project under the repo root; R1, R3 and R4 run there. The globs of `test-paths` and `protected-paths` still start at the repo root. |
-| `setup-command` | empty | A bash command run before the tests in `red-first`, `baseline` (Rust, Python) and `mutants`, after `extra-apt-packages`. If it fails, the job stops and the comment gets a `CI` entry. |
+| `setup-command` | empty | A bash command run before the tests in `red-first`, `baseline` (Rust, Python) and `mutants`, after `extra-apt-packages`. If it fails, the job stops, and the comment gets a `CI` entry for each job that stopped. |
 | `mutant-timeout` | empty | Seconds R3 gives the tests for one mutant: Rust derives it from your test time, TypeScript uses 120. Python ignores it, because mutmut sets its own limit. |
 | `rust-toolchain` | `stable` | Rust version for `red-first`, `baseline` and `mutants`. Set for example `1.96.0` to pin it. |
 
@@ -245,7 +247,7 @@ The `report` job writes one comment on the PR and sets the check. The comment ha
 
 **What to expect.**
 
-- A missing project file (such as `Cargo.toml`) gives R3 `n/a`, but R1 and R4 `fail`, because the test cannot run. The hint says `set project-dir`.
+- A missing project file gives R3 `n/a`, and the note says `set project-dir`. For Rust, R1 and R4 `fail` too, because no test can run without a `Cargo.toml`; Python tests can run without a project file.
 - On a PR from a fork or from Dependabot, GitHub gives a read-only token and answers 403 to the comment. The job then warns and puts the result in the job summary. The check still passes or fails on the result, and waiver comments are still read.
 - When you push again during a run, the older run leaves the comment alone. The newest push owns it.
 - `confirm`, `waived` and other rows are folded under their count (`44 confirm entries`, `1 waived entry`, `N other entries`), and so are the `Waived:` lines (`23 waived: who and why`). `fail` rows, `Waiver ignored:` and the ready-made waiver lines stay open. The JSON is folded at the end (`JSON (full result)`).
@@ -272,7 +274,8 @@ What to read for your language: Rust [Timing](#timing), [Python](#python-timing)
 ### What the rules count
 
 - **R1** puts the PR's test files (those in `test-paths`) on top of the base branch's code and runs the new and changed tests there. At least one must fail.
-  - A test that does not build there counts as failing. Every other file comes from the base, so a test that needs a new dependency fails there too.
+  - A test that does not build there counts as failing. Every other file comes from the base.
+  - A new dependency is missing on the base for Rust only, whose `Cargo.toml` is the base's, so the test fails there. Python and TypeScript run with the packages installed for the PR's code, so a new dependency alone does not make a test fail.
   - A test in a file outside `test-paths` is not run on the base. The note counts it (`N in files outside test-paths: not run there`), and R4 still runs it. At least one failing test must be in `test-paths`.
   - R1 needs the PR's branch name, which the workflow passes. Without it R1 is skipped and says so.
 - **R2** reads a renamed test as a rename, not as a removal:
@@ -361,11 +364,11 @@ rounds.py --repo <checkout> --base <base> [--head <head>] [--source review|taste
 
 | You see | Likely cause | What to do |
 |---|---|---|
-| The first PR is red with `needs-human` | It adds the callers under `.github/**`, a protected path. This is by design. | Waive the entry with a reason, re-run `report` by hand, merge: [Quick start](#quick-start), step 4. |
+| The first PR is red with `needs-human` | It adds the two callers under `.github/**`, a protected path, and each file gives an entry. This is by design. | Waive every entry with a reason (the block "All fail entries at once"), re-run `report` by hand, merge: [Quick start](#quick-start), step 4. |
 | A `CI` entry, or `no result` | A job crashed or stopped before its checks: a failed `setup-command`, requirements that do not install, no lockfile. Or no single stack was found. | Open the job the entry names and read its log. If the comment asks for them, set `stack` and `project-dir`: [Inputs](#inputs). |
 | `n/a (env)` or a `Did not run:` line | A tool or a test dependency is missing on the runner, or the project file is not in `project-dir`. | Read the note. Set `setup-command`, `extra-apt-packages` or `project-dir`, or fix the requirements or lockfile: [Rust](#rust), [Python](#python), [TypeScript](#typescript). |
-| Python: R3 `n/a (env)`, "the repo already configures mutmut" | `pyproject.toml` has a `[tool.mutmut]` table. | R3 cannot run beside it: [Python R3](#python-r3-mutmut). |
-| `baseline tests fail at head: mutants not run` | Your test suite is red without any mutant. | Fix the tests that the entry or the job log names, then push. |
+| Python: R3 `n/a (env)`, "the repo already configures mutmut" | `pyproject.toml` has a `[tool.mutmut]` table. | Remove the `[tool.mutmut]` table, best in a PR of its own: the removal is a `needs-human` entry too. Why: [Python R3](#python-r3-mutmut). |
+| `baseline tests fail at head: mutants not run` | Your test suite is red without any mutant. | Fix the failing tests, then push. Python names them in the entry, Rust in the job log; for TypeScript, run your suite yourself. |
 | The same, but R1 and R4 pass (Python) | A test reads a file that is not in R3's copy of the project, or fails only now and then. | Run doctor and read `trial.sandbox` and its hint. For a flaky test use "Re-run failed jobs": [Python R3](#python-r3-mutmut). |
 | R3 `n/a`: the baseline timed out | Rust: the tests did not finish once within `mutation-budget`. | Raise `mutation-budget`; `mutant-timeout` does not help here. |
 | R3 [`partial`](#partial) | The cap or the time budget left changed code untested. | Follow the table under [Partial](#partial). |
@@ -373,7 +376,7 @@ rounds.py --repo <checkout> --base <base> [--head <head>] [--source review|taste
 | `R1` is skipped | The branch has no agent prefix, or no production file changed. | Nothing, if that is what you want. Set `agent-branch-prefix` to `*` to check every branch: [Inputs](#inputs). |
 | R4: ``test `<name>` did not run at head`` | The test runner did not collect the test, a filter or marker left it out, or its name changed. Rust: a unit test in a file such as `src/foo.rs`. | Follow the entry's hint. For Rust see [Rust](#rust), Limits. |
 | `Waiver ignored:`, or a waiver is ignored without a word | The comment was edited, or still has the placeholder. Without a word: it has no reason, comes from a bot or from someone who may not waive, or names an id that no longer fails. | Post a new comment with the line of the current entry and a reason: [Waivers](#waivers). |
-| The check is unchanged after a waiver | The `mech-waive` caller is not on the default branch, or `report` was already running and read the comments too early. | Re-run the `report` job by hand: [Waiver re-run](#waiver-re-run). |
+| The check is unchanged after a waiver | Another `fail` entry has no waiver yet, the `mech-waive` caller is not on the default branch, or `report` was already running and read the comments too early. | Post a line for every `fail` entry the comment still lists. Then re-run the `report` job by hand: [Waiver re-run](#waiver-re-run). |
 
 ## Waivers
 
@@ -383,7 +386,7 @@ Some `fail` entries are a person's call: a change to a protected path in a PR me
 /mech-waive R3-1a2b3c4d: equivalent mutant, the branch is unreachable
 ```
 
-- **Ready-made lines.** Under each `fail` entry the comment shows the line to post (`/mech-waive <id> <why this is OK>`), and one block with all of them when there are several. Replace `<why this is OK>` with your reason and post it.
+- **Ready-made lines.** Under each `fail` entry the comment shows the line to post (`/mech-waive <id> <why this is OK>`), and one block with all of them ("All fail entries at once") when there are several. Replace `<why this is OK>` with your reason in every line you post. The check stays red until each `fail` entry is waived or fixed.
 - **Form.** One line per entry id, at the start of a line, with a reason. One comment may hold several lines.
 - **Who.** Authors whose association with the repo is `OWNER`, `MEMBER` or `COLLABORATOR`, never a bot.
   - These are GitHub's author associations, not permission levels: `COLLABORATOR` includes an outside collaborator with read or triage access, and `MEMBER` any member of the organisation that owns the repo.
@@ -393,7 +396,7 @@ Some `fail` entries are a person's call: a change to a protected path in a PR me
 - **Edited comments do not waive.** mech-review's comment says so (`updated_at` differs from `created_at`). To change a waiver, post a new comment. GitHub's times have one-second steps, so an edit within the second of posting is not seen.
 - **When.** `report` reads the PR's comments on each run. With the [waiver re-run caller](#waiver-re-run), posting, editing or deleting a `/mech-waive` comment re-runs it. Without that caller, re-run the failed `report` job or push. `report` is the only job that is red because of entries, with one exception: a shard whose tests fail without a mutant is red too.
 - **Effect.** The entry's severity becomes `waived` and it gains `waiver: {by, reason, url}`. A check whose `fail` entries are all waived reads `waived` and no longer blocks. The summary counts it (`0 fail, 0 confirm, 1 waived`) and the comment says who waived what and why. `all pass` is never printed over a waiver.
-- **Scope.** One entry id in one PR. The id is made of the rule, the file and the test name, so a waiver holds across pushes while that same thing stays broken, and falls away with the id. To withdraw it, delete the comment and re-run.
+- **Scope.** One entry id in one PR. With several stacks, a rule broken in two of them is two entries, each with its own id. The id is made of the rule, the file and the test name, so a waiver holds across pushes while that same thing stays broken, and falls away with the id. To withdraw it, delete the comment and re-run.
 - **Ids.** `R0-…` to `R4-…`, and `D-…` for the [drift check](#stack-plan). A `D` id holds the list of uncovered project files, so its waiver falls away when that list changes. Once such a PR merges, every later PR fails `D` until the plan covers the file.
 - **Not waivable:** `CI` entries. A job left no result: fix the run.
 - **Agents do not waive.** ekit's skills hand a `needs-human` entry to you as a "Needs you" block, and you post the line if the answer is yes. What an agent with your token can do: [Security and trust](#security-and-trust).
@@ -480,7 +483,7 @@ jobs:
 
 ### Limits
 
-- **Unit tests in a module file**, not in a crate root such as `src/lib.rs` or `src/main.rs`. ekit runs a new or changed test in `src/foo.rs` as `tests::x`, but cargo knows it as `foo::tests::x`. Nothing runs, and R4 gives a `fail`: ``test `tests::x` did not run at head``. Until ekit handles this, put the new test in a file under `tests/`, or have the entry [waived](#waivers).
+- **Unit tests in a module file**, not in a crate root such as `src/lib.rs` or `src/main.rs`. ekit runs a new or changed test in `src/foo.rs` as `tests::x`, but cargo knows it as `foo::tests::x`. Nothing runs, and R4 gives a `fail`: ``test `tests::x` did not run at head``. Until ekit handles this, put the new test in a file under `tests/`, or have its entry [waived](#waivers); each such test has one.
 - A shard is never empty, and there are at most 4 ([R3 cap, risk order and shards](#r3-cap-risk-order-and-shards)).
 - String literals and arguments are not mutated: [What each stack mutates](#what-each-stack-mutates).
 
@@ -504,7 +507,7 @@ The Python toolchain step of `red-first`, `baseline` and `mutants` does this:
 - **Tools.** The venv holds `pytest` 9.2.0, and in `baseline` and `mutants` also `mutmut` 3.8.1. It is in `$RUNNER_TEMP/py-venv`, so pip's block on system-wide installs (PEP 668) does not apply.
 - **Requirements.** Every `requirements*.txt` in the project folder is installed. One that fails stops the job, so a missing dependency is never a silent pass.
 - **Your project itself** is not installed unless you ask. Use `setup-command`, which runs after this step with the venv on `PATH`: `python3 -m pip install -e caller`. Your repo is in `caller/` under the workspace root, so with `project-dir: pkg` it is `caller/pkg`.
-- **Flat or `src/` layout.** An editable install imports the code of the checkout. With a flat layout that is safe: the tests start in R1's own copy, whose package comes first. With a `src/` layout it is not, because R1 would import the PR's code instead of the old code. Set pytest's `pythonpath` and no `setup-command`, as in [Caller](#caller).
+- **Flat or `src/` layout.** An editable install imports the code of the checkout. With a flat layout that is safe: the tests start in R1's own copy, whose package comes first. With a `src/` layout it is not, because R1 would import the PR's code instead of the old code. Set pytest's `pythonpath` and install only the dependencies, as in [Caller](#caller).
 - **Project file.** The project folder needs a `pyproject.toml`, `setup.py` or `setup.cfg`. Without one, R3 is `n/a` and names `project-dir`, and so does the hint of a test that cannot run.
 
 ### R1 and R4 runner
@@ -733,7 +736,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 **What to do when TypeScript's R3 is [`partial`](#partial) on a budget hit**, in this order:
 
 1. Make the PR smaller: fewer changed lines, fewer mutants. The total in the note says how many there are.
-2. Make the suite faster. With vitest it runs once per mutant, so its time times the number of mutants must fit `mutation-budget`.
+2. Make the suite faster. With vitest it runs once per mutant, so its time multiplied by the number of mutants in a shard must fit `mutation-budget`.
 3. Raise `mutation-budget` last, or lower `max-mutants`, so that the riskiest mutants finish and give a result.
 
 ### Limits
