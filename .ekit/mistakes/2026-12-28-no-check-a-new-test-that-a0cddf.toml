@@ -1,0 +1,6 @@
+result = "No check: a new test that left out one side of the input (a tag as the head) and a guard no case reached: a class: only the review's one-line breaks showed it, and the two added cases guard it"
+mistake = "a new test that left out one side of the input (a tag as the head) and a guard no case reached: a class: only the review's one-line breaks showed it, and the two added cases guard it"
+evidence = "review of PR #276 at 8476cd58"
+rounds = ["142608acf140215878dc528fc1925fe11efa41f0"]
+date = "2026-12-28"
+branch = "claude/loop-275-one-merge-base-call"

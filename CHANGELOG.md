@@ -6,6 +6,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 ### Changed
 
+- **The merge base is looked up in one git call** (#275): base, head and their merge base come from one `git rev-parse`, no longer from three git processes. Same commits, same errors.
 - **Python R3 retries a surviving mutant without starting mutmut** (#265): the mutant goes into the source file from the copies mutmut 3.8.1 keeps under `mutants/`, no longer through a `mutmut apply`, about half a second each time and up to twice for each survivor. The sweep's retries and R0's R3 control gain the same. Same findings. Whatever those files do not say plainly is still asked of mutmut.
 - **Python R3 is faster on a large changed file** (#258): mutmut writes a whole copy of a function for each of its mutants, so a file of 147 KB became one of 32 MB, which Python 3.12 and 3.14 take minutes to read, twice in the baseline and once in each shard. For a changed file of 40,000 bytes or more that copy now holds the mutants of the functions the pull request touches alone, the only ones R3 runs. Same findings and counts.
 - **R0's R3 control takes less time** (#252): the control of the mutation tool, R3 on a weak and on a strong fixture, runs both at once for python and ts, no longer one after the other: about 3 seconds less on a pull request whose R0 cache holds no pass. Same findings. Rust's and an adapter file's declared tool's still run one after the other, since both may write one place, such as a shared cargo target dir.
