@@ -127,8 +127,7 @@ class WithHead(unittest.TestCase):
         self.assertEqual(check["status"], "fail")
         self.assertEqual([e["problem"] for e in entries],
                          ["the PR takes the `ad` adapter from proven to unproven: n-unproven"])
-        self.assertEqual(entries[0]["id"], r0.entry("R0", "a.toml", 0, "stopped:load", "adapter-fix", "fail",
-                                                    "", "", "")["id"])
+        self.assertEqual(entries[0]["_key"], "stopped:load")  # what the entry's id, and so its waiver, is made from
 
     def test_else_the_base_result_rules(self):
         for b, h in (("pass", "n/a"), ("pass", "pass"), ("fail", "fail"), ("fail", "unproven"), ("n/a", "fail")):
