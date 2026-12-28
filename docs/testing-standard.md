@@ -140,6 +140,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Adapter file with a number for `run.runner` (#274): done: exit 2 and the field's name, no traceback; `tests/py/test_adapter_wrong_types.py` puts each wrong type in place of each value of ekit's own adapter files; [CI doc](mech-review-ci.md#run-side-r1-and-r4).
 
+- R3 ts version (#285): done: Stryker's version is read from the 10.0.0 install `--mutants-cmd` names, so a run that gives a listing and a report starts no `stryker --version`; every other run, and any other command, still asks; [CI doc](mech-review-ci.md#typescript-r3-stryker).
+
 ## Contents
 
 1. [Good test](#1-good-test)

@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, red
+from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, red, stryker_version
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -2270,7 +2270,6 @@ STRYKER_INSTRUMENTED = re.compile(r"Instrumented \d+ source file\(s\) with (\d+)
 STRYKER_BASELINE = "There were failed tests in the initial test run"
 STRYKER_CONFIG_NAMES = tuple(f"{p}stryker{s}.{e}" for p in ("", ".") for s in (".conf", ".config")
                              for e in ("json", "js", "mjs", "cjs"))  # Stryker's own discovery order
-STRYKER_VERSION = re.compile(r"^\d+\.\d+\.\d+$", re.M)
 # vitest without a repo config: Stryker's command runner runs the suite per mutant (no per-test coverage). The vitest
 # plugin of @stryker-mutator 10.0.0 completes no test for a test nested in describe on vitest 5 (verified), so it is not used.
 VITEST_STRYKER_CONFIG = {"testRunner": "command", "commandRunner": {"command": "npx --no-install vitest run"},
@@ -2540,6 +2539,19 @@ def ts_pick(listed, changed, max_mutants):
     return picked, made, len(cand) - len(made)
 
 
+def _mutate_ranges(files, changed, pick, project_dir):
+    """(Stryker's --mutate ranges of the files' picked lines, or of every changed one with no pick, None); ([], the
+    file) for one whose name holds a comma, which --mutate takes for the end of a range."""
+    ranges = []
+    for f in files:
+        crate_f = _crate_path(project_dir, f)
+        if "," in crate_f:
+            return [], f
+        lines = [ln for ln, _ in changed.get(f, [])] if pick is None else pick.get(f, ())
+        ranges += [f"{crate_f}:{r}" for r in line_ranges(lines)]
+    return ranges, None
+
+
 class Stryker:
     """R3 for ts: Stryker 10.0.0 on the changed production lines. `--mutate file:start-end` per changed run: Stryker
     mutates the mutants fully inside a range, so the MISSED list is the changed lines and needs no filter. The repo's
@@ -2573,13 +2585,16 @@ class Stryker:
             if not files:
                 return _check("pass", "0 mutants in the diff (no changed production file in this shard)", 0, 0), []
             adapter.worktree_setup(repo, wt, project_dir)
-            rc, text = runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT)
-            if rc != 0 or not STRYKER_VERSION.search(text or ""):
-                return _check("n/a", f"stryker not installed (env): `{cmd}` not runnable; install @stryker-mutator/core "
-                                     "10.0.0 and its test runner plugin (ts toolchain step) or set mutants-cmd"), []
+            version = stryker_version.Version(
+                cmd, lambda: runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT))
+            gone = _check("n/a", f"stryker not installed (env): `{cmd}` not runnable; install @stryker-mutator/core "
+                                 "10.0.0 and its test runner plugin (ts toolchain step) or set mutants-cmd"), []
             runner_name = ts_runner(crate)
             bin_path = os.path.join("node_modules", ".bin", runner_name)
-            if not os.path.isfile(os.path.join(crate, bin_path)):
+            installed = os.path.isfile(os.path.join(crate, bin_path))
+            if version.missing(sure=not installed):
+                return gone
+            if not installed:
                 return _check("n/a", f"{runner_name} not installed (env): `{bin_path}` not runnable; install the repo's "
                                      "dependencies (ts toolchain step) or set setup-command"), []
             config = stryker_config(crate)
@@ -2602,13 +2617,11 @@ class Stryker:
                 # the most any run can make on this shard's picked lines (the n/a guard below)
                 most = None if pick is None else sum(1 for m in upper if m[0] in files and all(
                     n in pick.get(m[0], ()) for n in range(m[3], m[4] + 1)))
-            ranges = []
-            for f in files:
-                crate_f = _crate_path(project_dir, f)
-                if "," in crate_f:
-                    return _check("n/a", f"{f}: a comma in a file name cannot be passed to stryker --mutate (env)"), []
-                lines = [ln for ln, _ in changed.get(f, [])] if pick is None else pick.get(f, ())
-                ranges += [f"{crate_f}:{r}" for r in line_ranges(lines)]
+            ranges, odd = _mutate_ranges(files, changed, pick, project_dir)
+            if version.missing(sure=listed is None or not ranges):  # nothing Stryker did, or nothing it will do
+                return gone
+            if odd is not None:
+                return _check("n/a", f"{odd}: a comma in a file name cannot be passed to stryker --mutate (env)"), []
             if not ranges:
                 if pick is not None:
                     shown = f"0/{extra} tested: " if extra else ""
@@ -2631,10 +2644,10 @@ class Stryker:
             wall = time.monotonic() - t0
             total = stryker_total(text)
             doc = _load(report)
-            if not isinstance(doc, dict):
-                doc = None
             timing = {"wall_s": round(wall, 2)}
-            if doc is None:
+            if not isinstance(doc, dict):
+                if version.missing(sure=True):
+                    return gone
                 if rc == "timeout":
                     total = total if own is None else len(own) + extra
                     note = (f"budget hit before Stryker wrote its report (it writes at the end of a run): "

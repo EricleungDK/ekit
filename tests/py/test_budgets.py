@@ -44,7 +44,7 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/gitio.py added_lines": 16,
             "scripts/mech_review/mutants.py CargoMutants.check": 33,
             "scripts/mech_review/mutants.py Mutmut._check": 84,
-            "scripts/mech_review/mutants.py Stryker.check": 82,
+            "scripts/mech_review/mutants.py Stryker.check": 78,
             "scripts/mech_review/mutants.py py_risk": 31,
             "scripts/mech_review/mutants.py retry_survivors": 41,
             "scripts/mech_review/mutants.py verdict": 27,
