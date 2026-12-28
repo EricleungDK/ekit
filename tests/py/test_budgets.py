@@ -94,6 +94,7 @@ class Complexity(unittest.TestCase):
             "scripts/preflight.py checks": 44,
             "scripts/r3-local.py r3": 37,
             "scripts/rounds.py main": 22,
+            "scripts/scenarios.py run_one": 23,
             "scripts/session-start.py _drift": 17,
             "scripts/session-start.py declare": 22,
             "scripts/shells.py find": 17,

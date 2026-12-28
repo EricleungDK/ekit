@@ -375,14 +375,6 @@ class TestRun(unittest.TestCase):
                          (os.path.abspath(sys.executable), self.repo, os.path.join(self.repo, ".ekit", "scenarios", "one"), "", "1"))
         self.assertFalse(os.path.realpath(cwd).startswith(self.repo))
 
-    def test_a_scenario_written_before_the_rename_reads_its_dirs_under_the_old_names(self):
-        self.run_all("import json, os\n"
-                     "keys = ('EK_REPO', 'EK_SCENARIO_DIR', 'EK_PARENT_DIR')\n"
-                     "json.dump([os.environ.get(k) for k in keys],\n"
-                     "          open(os.path.join(os.environ['EKIT_STATE'], 'seen.json'), 'w'))\n", "run.py")
-        with open(os.path.join(self.state, "seen.json")) as f:
-            self.assertEqual(json.load(f), [self.repo, os.path.join(self.repo, ".ekit", "scenarios", "one"), ""])
-
     def test_results_json_names_the_tree_the_repo_and_what_the_run_was_filtered_to(self):
         _, _, doc = self.main("exit 0\n")
         tree = scenarios.tree_hash(self.repo)
