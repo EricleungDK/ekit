@@ -1,0 +1,6 @@
+result = "No check: a new test compared the ids of two entries, and both are empty until report.finalize sets them, so it could never fail: decidable: whether both sides of an assert are always equal depends on what the code under test returns, which no diff or file shows"
+mistake = "a new test compared the ids of two entries, and both are empty until report.finalize sets them, so it could never fail: decidable: whether both sides of an assert are always equal depends on what the code under test returns, which no diff or file shows"
+evidence = "review of PR #290 at 701ecbcc: 'stopped:load' changed in r0.py, no test red"
+rounds = ["6705c94d6a0bf5ce581e0c0e8b3948fbcd2f639e"]
+date = "2026-12-28"
+branch = "claude/loop-289-split-r0"

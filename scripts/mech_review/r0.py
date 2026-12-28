@@ -162,6 +162,12 @@ def made(adapter, seed):
     tail = _decl_name(f.name, lines[f.line - 1])
     if not opener or tail is None:
         return {}, "the seed's first line is no line comment" if not opener else f"`{f.name}` is not on its own line"
+    return _core_cases(lines, opener, f, own, tail)
+
+
+def _core_cases(lines, opener, f, own, tail):
+    """made's cases, each one edit of the seed's lines. f: the target test, own: its asserts' lines, tail: its name as
+    its line holds it."""
     first, last = _block(lines, f.line)
     out = {}
     out["delete"] = "".join(lines[:first] + lines[last + 1:])
@@ -573,6 +579,11 @@ def loosened(head_check, on_base, head_fixtures, base_fixtures, where):
         moved = {n for n in set(head_fixtures.cases) | set(base_fixtures.cases)
                  if head_fixtures.cases.get(n) != base_fixtures.cases.get(n)}
         moved |= {"empty-diff"} if moved else set()
+    return _easier(head_check, on_base, moved, where)
+
+
+def _easier(head_check, on_base, moved, where):
+    """loosened's entry for the moved cases that pass in head_check and fail in on_base."""
     base = {r["case"]: r for r in on_base["cases"]}
     hit = [(r["case"], base[r["case"]]["got"]) for r in head_check["cases"]
            if r["case"] in moved and r["status"] == "pass" and base.get(r["case"], {}).get("status") == "fail"]
@@ -603,6 +614,11 @@ def with_head(base, head, sole, where):
     if sole and hc["status"] == "pass":
         return dict(trimmed, note=f"the PR's copy proved: {hc['note']}; the base branch's copy: {bc['note']}",
                     base=bc, head=dict(trimmed)), list(he)
+    return _on_base(bc, be, hc, trimmed, where)
+
+
+def _on_base(bc, be, hc, trimmed, where):
+    """with_head's last two cases: the base's result rules, with an entry when the PR's copy stopped proving."""
     if bc["status"] == "pass" and hc["status"] in ("fail", "unproven"):  # n/a (no toolchain) proves nothing
         proved = {r["case"] for r in bc.get("cases", []) if r["status"] == "pass"}
         lost = [r for r in hc.get("cases", []) if r["status"] != "pass" and r["case"] in proved]
@@ -773,8 +789,23 @@ def caller_limits(text):
         start = next(i for i, ln in enumerate(lines) if ln.rstrip() == "jobs:")
     except StopIteration:
         return None
+    jobs = _job_bodies(lines[start + 1:])
+    if jobs is None:
+        return None
+    out = {}
+    for job, body in jobs.items():
+        if not any(re.match(r"\s*uses:.*mech-review\.ya?ml", ln) for ln in body):
+            continue
+        out[job] = _with_limits(body)
+        if out[job] is None:
+            return None
+    return out
+
+
+def _job_bodies(lines):
+    """{job: its lines} of the lines under `jobs:`, or None when a job is not a key with a block under it."""
     jobs, cur, job_ind = {}, None, None
-    for ln in lines[start + 1:]:
+    for ln in lines:
         m = KEY_LINE.match(ln)
         ind = len(ln) - len(ln.lstrip())
         if ind == 0:
@@ -788,28 +819,29 @@ def caller_limits(text):
             jobs[cur] = []
         elif cur is not None:
             jobs[cur].append(ln)
-    out = {}
-    for job, body in jobs.items():
-        if not any(re.match(r"\s*uses:.*mech-review\.ya?ml", ln) for ln in body):
-            continue
-        out[job], with_ind = {}, None
-        for k, ln in enumerate(body):
-            m = KEY_LINE.match(ln)
-            ind = len(ln) - len(ln.lstrip())
-            if with_ind is not None and ind <= with_ind:
-                with_ind = None
-            if m and (m.group(4) or "") == "with" and with_ind is None:
-                if m.group(5):  # flow style, an anchor or alias: not read
-                    return None
-                with_ind = ind
-                continue
-            if with_ind is None or not m:
-                continue
-            key = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else m.group(4)
-            if key == "<<":
+    return jobs
+
+
+def _with_limits(body):
+    """{limit: int or UNSURE} of a caller job's `with:`, or None when it cannot be read with certainty."""
+    out, with_ind = {}, None
+    for ln in body:
+        m = KEY_LINE.match(ln)
+        ind = len(ln) - len(ln.lstrip())
+        if with_ind is not None and ind <= with_ind:
+            with_ind = None
+        if m and m.group(4) == "with" and with_ind is None:
+            if m.group(5):  # flow style, an anchor or alias: not read
                 return None
-            if key in WF_LIMITS:
-                out[job][key] = _value(m.group(5) or "")  # no value on the line: a block scalar or a map
+            with_ind = ind
+            continue
+        if with_ind is None or not m:
+            continue
+        key = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else m.group(4)
+        if key == "<<":
+            return None
+        if key in WF_LIMITS:
+            out[key] = _value(m.group(5)) if m.group(5) else UNSURE  # none on the line: a block scalar or a map
     return out
 
 
@@ -1023,6 +1055,11 @@ def combine(parts):
         return next((p for p in parts if isinstance(p, dict)), {"status": "skipped", "note": "not run"})
     if len(got) == 1:
         return got[0]
+    return _worst(got)
+
+
+def _worst(got):
+    """the R0 check combine makes of two parts or more."""
     status = min((p.get("status") for p in got), key=lambda s: ORDER.index(s) if s in ORDER else 0)
     out = {"status": status, "note": "; ".join(p.get("note", "") for p in got), "parts": got}
     failed = [p for p in got if p.get("status") == "fail" and p.get("blocks")]

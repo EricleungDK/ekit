@@ -1,0 +1,6 @@
+result = "No check: a split was pushed with 237 mutants, over the cap of 160: worth its upkeep: the r3 step of ci-local already fails on it before review, and the fix is to run it earlier"
+mistake = "a split was pushed with 237 mutants, over the cap of 160: worth its upkeep: the r3 step of ci-local already fails on it before review, and the fix is to run it earlier"
+evidence = "ci-local's r3 step on 72afe037: partial, 155 of 237 tested"
+rounds = ["f2b20ac143f2db43829f147d2818a4c87f26ac5e"]
+date = "2026-12-28"
+branch = "claude/loop-289-split-r0"
