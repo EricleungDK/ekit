@@ -1,0 +1,6 @@
+result = "Not a mistake: 2701e25b55a43d77ace3b2ddf22dbf7a5e5d8fee: a bug of the task: the landing check compared only what lies outside the mutant's own function"
+mistake = "a bug of the task: the landing check compared only what lies outside the mutant's own function"
+evidence = ""
+rounds = ["2701e25b55a43d77ace3b2ddf22dbf7a5e5d8fee"]
+date = "2026-12-28"
+branch = "claude/ticket-273-shared-method-names"

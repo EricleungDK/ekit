@@ -644,7 +644,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 - The mutant's text comes from mutmut's own files: its copy of the function in `mutants/<file>`, found by `<file>.spans`.
 - `mutmut apply` writes it instead when those files do not say it plainly: another version than 3.8.1; a file missing or of another shape; a function whose text is not in the source as mutmut copied it; a name the source defines twice; or a file mutmut would write with other text (a CR, a BOM, a form feed, a function not indented as the file's first block is).
-- `mutmut apply` writes into the first function of that name, whatever its class, so ekit checks where it wrote. A write outside the mutant's own function is taken back, and ekit writes the mutant into its own function from mutmut's files.
+- `mutmut apply` writes into the first function of that name, whatever its class, so ekit checks where it wrote. A write that changes code outside the mutant's own function, or no code in it, is taken back, and ekit writes the mutant into its own function from mutmut's files.
 - When the place is not certain, the mutant is not tried: R3 reports it MISSED and the [sweep](#scheduled-sweep) unconfirmed, never caught. That is so for a class or method defined twice, two files that name the mutant, a source this Python cannot parse, or no copy that matches the source.
 
 **Retries: targeted tests first.** Set by set: `python3 -B -m pytest -x -q -p no:cacheprovider --ignore=mutants <files>`, one clean run per set, which the mutants share, then one run per mutant. A failing run has caught the mutant, and it needs no whole-suite run (`N more caught by the targeted tests`).

@@ -154,6 +154,16 @@ class R3(Cli):
                 self.assertEqual((status, missed), ("pass", []))
                 self.assertIn("2 more caught only by the whole suite", note)
 
+    def test_a_mutant_that_reads_as_another_classs_method_is_caught(self):
+        """mutmut writes it over that method: the file's text changes there, and what python runs does not"""
+        cart = CART.replace("a * b", MINUS + "  # as the mutant")
+        for end in ("\n", "\r\n"):
+            with self.subTest(end=end):
+                status, missed, note = self.pull("\n\n".join((cart, INVOICE)).replace("\n", end), EDITS[:1],
+                                                 total("Invoice", 17))
+                self.assertEqual((status, missed), ("pass", []))
+                self.assertIn("1 more caught only by the whole suite", note)
+
     def test_an_init_two_classes_have(self):
         head = "class {}:\n    def __init__(self, a, b):\n        self.v = {}\n"
         source = "\n\n".join((head.format("Cart", "a * b"), head.format("Invoice", OLD)))
