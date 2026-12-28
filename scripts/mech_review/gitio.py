@@ -28,8 +28,22 @@ def resolve(repo, ref):
         raise Die(f"unknown ref: {ref}")
 
 
+# a ref that means the same beside a second one: no option, no range
+PLAIN = re.compile(r"(?!.*\.\.)\w[\w./~^-]*")
+SHA = r"[0-9a-f]{40}|[0-9a-f]{64}"
+SYMMETRIC = re.compile(rf"({SHA})\n({SHA})\n\^({SHA})\n(?:\^.*\n)*")  # `rev-parse A...B`: B, A, each merge base
+
+
 def merge_base(repo, base_ref, head_ref):
-    """(base sha, head sha, merge base sha) of two refs."""
+    """(base sha, head sha, merge base sha) of two refs: in one git call when it answers plainly, else ref by ref, which
+    names the ref that is wrong."""
+    if PLAIN.fullmatch(base_ref) and PLAIN.fullmatch(head_ref):
+        try:
+            found = SYMMETRIC.fullmatch(git(repo, "rev-parse", f"{base_ref}^{{commit}}...{head_ref}^{{commit}}"))
+            if found:
+                return found[2], found[1], found[3]
+        except Die:
+            pass  # asked again below, ref by ref
     base = resolve(repo, base_ref)
     head = resolve(repo, head_ref)
     try:
