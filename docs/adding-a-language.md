@@ -21,7 +21,8 @@ opens a setup PR you merge. Example: a Java repo (Maven, JUnit 5). Details: [CI 
    report ([when setup stops](#when-setup-stops)).
 3. Read the proof report; check [before you merge](#before-you-merge). The PR's own check runs none of your stack yet
    ([why](#the-setup-prs-own-check)).
-4. Merge. Every later PR is checked (empty repo: from the first manifest's PR); make `mech-review report` required.
+4. Merge. Every later PR is checked (empty repo: from the first manifest's PR); make the check
+   `mech-review / mech-review report` required.
 
 ## Before you start
 
@@ -135,7 +136,7 @@ R2 (this PR adds the mech-review caller (the base branch has none), so no stack 
 Stackless rules still run: the added caller under `.github/**`, an adapter `[mutation.tool]` (PIT) or a non-linux
 target OS each give a `needs-human` entry; waive each with its `/mech-waive` line (none → green). An explicit
 `stack: java` reads `stack java: want auto, python, rust or ts` here. Merge on the proof report, then require
-`mech-review report` in branch protection.
+`mech-review / mech-review report` in branch protection (the first part is the job id in your caller).
 
 ## The commands each adapter names
 
