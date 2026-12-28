@@ -1,0 +1,6 @@
+result = "Not a mistake: bf7b88e7b4164c5fee96b2ea2a0d4b5756a49a65: R3 unconfirmed survivor was an equivalent mutant (a placeholder None read as a truth value alone); the fix has no placeholder"
+mistake = "R3 unconfirmed survivor was an equivalent mutant (a placeholder None read as a truth value alone); the fix has no placeholder"
+evidence = "PR #276, mech-review on 142608ac: R3-62821e92"
+rounds = ["bf7b88e7b4164c5fee96b2ea2a0d4b5756a49a65"]
+date = "2026-12-28"
+branch = "claude/loop-275-one-merge-base-call"
