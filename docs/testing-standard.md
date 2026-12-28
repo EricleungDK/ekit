@@ -136,6 +136,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - R3 mutant writes (#265): done: a survivor's retry, in R3 and in the sweep, puts the mutant in the source from mutmut's own files and starts no `mutmut apply`; whatever they do not say plainly is asked of mutmut, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
 
+- R3 shared method names (#273): done: a survivor's retry, in R3 and in the sweep, puts the mutant in the method of its own class, whichever class of the file that is; one whose place is not certain is reported, never counted as caught; [CI doc](mech-review-ci.md#python-r3-mutmut).
+
 - Adapter file with a number for `run.runner` (#274): done: exit 2 and the field's name, no traceback; `tests/py/test_adapter_wrong_types.py` puts each wrong type in place of each value of ekit's own adapter files; [CI doc](mech-review-ci.md#run-side-r1-and-r4).
 
 ## Contents
