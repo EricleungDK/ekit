@@ -10,16 +10,19 @@ from pathlib import Path
 from . import mutmut_results
 
 PYTHON = re.compile(rb"#!(/\S*)/python[\d.]*\n")  # the first line of a program pip wrote into a venv: the venv's python
+ALONE = re.compile(rb"^include-system-site-packages = false$", re.M)  # python finds no package outside the venv
 CLI = b"\nfrom mutmut.__main__ import cli\n"  # what mutmut's has below it
 NUMBER = mutmut_results.VERSION.rpartition(" ")[2]  # the one version known to print what its METADATA says
 
 
 def installed(cmd):
-    """what `<cmd> --version` prints, when cmd is one word, the program pip wrote for mutmut 3.8.1 into a venv; else None"""
+    """what `<cmd> --version` prints, when cmd is one word, the program `mutmut` (it prints its own name) that pip wrote
+    for mutmut 3.8.1 into a venv whose python is there and sees no other packages; else None"""
     words = shlex.split(cmd)
     program = shutil.which(words[0]) if len(words) == 1 else None
-    # with either of these set python may import another mutmut than the venv's
-    if not program or not os.path.isabs(program) or {"PYTHONPATH", "PYTHONHOME"} & set(os.environ):
+    if not program or not program.startswith("/") or os.path.basename(program) != "mutmut":
+        return None
+    if {"PYTHONPATH", "PYTHONHOME"} & set(os.environ):  # python may import another mutmut than the venv's
         return None
     try:
         text = Path(program).read_bytes()
@@ -27,11 +30,16 @@ def installed(cmd):
         if not python or CLI not in text:
             return None
         venv = Path(os.fsdecode(python[1])).parent
+        # a program whose python is gone does not start: the next one on PATH does
+        if not os.access(text[2:python.end() - 1], os.X_OK):
+            return None
+        if not ALONE.search(venv.joinpath("pyvenv.cfg").read_bytes()):
+            return None
         [package] = venv.glob("lib/python3*/site-packages/mutmut-*.dist-info")
         said = f"\nVersion: {NUMBER}\n".encode() in package.joinpath("METADATA").read_bytes()
     except (OSError, ValueError):  # ValueError: no such folder, or one for each of two pythons
         return None
-    return mutmut_results.VERSION + "\n" if said and venv.joinpath("pyvenv.cfg").is_file() else None
+    return mutmut_results.VERSION + "\n" if said else None
 
 
 class Version:

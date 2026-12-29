@@ -73,6 +73,7 @@ def venv(top, metadata=METADATA, program=PROGRAM, python="python3"):
     write(cmd, f"#!{top}/bin/{python}\n{program}")
     os.chmod(cmd, 0o755)
     os.symlink(real, os.path.join(top, "bin", python))
+    os.symlink("lib", os.path.join(top, "lib64"))
     return cmd
 
 
@@ -205,6 +206,13 @@ class Runs(Venv, DiffOfSub):
         self.assertFalse(version.missing())
         self.assertEqual((asked, version.text), ([(["a", "b c", "--version"], "crate", mutants.PROBE_TIMEOUT)], VERSION))
 
+    def test_a_listing_shows_that_mutmut_starts_only_by_its_own_exit(self):
+        for text in (mutants.EARLY, mutants.NO_MATCH, "failed to collect stats", "Failed to run clean test"):
+            self.assertTrue(mutants._listed(1, text))
+            for rc in (0, 2, None, "timeout"):
+                self.assertFalse(mutants._listed(rc, text))
+        self.assertFalse(mutants._listed(1, "Traceback"))
+
     def test_a_stand_in_for_the_tool_is_asked(self):
         self.assertTrue(mutants.default_runner().real)
         self.assertEqual(mutants._version("mutmut", mutants.default_runner(), "crate").text, VERSION)
@@ -263,6 +271,24 @@ class Installed(Venv):
         os.chdir(self.top)
         self.asks("bin/mutmut")
 
+    def test_a_program_of_another_name(self):  # `--version` prints the name it was started by
+        os.symlink(self.there, os.path.join(self.top, "bin", "mutmut381"))
+        self.asks("mutmut381")
+
+    def test_a_venv_whose_python_is_gone(self):  # the next mutmut on PATH is the one that runs
+        os.remove(os.path.join(self.top, "bin", "python3"))
+        self.asks()
+
+    def test_a_venv_that_sees_the_packages_outside_it(self):
+        config = os.path.join(self.top, "pyvenv.cfg")
+        for text in ("home = /usr/bin\ninclude-system-site-packages = true\n", "home = /usr/bin\n",
+                     "home = /usr/bin\n# include-system-site-packages = false\n"):
+            with self.subTest(text=text):
+                write(config, text)
+                self.asks()
+        write(config, "include-system-site-packages = false\nhome = /usr/bin\n")
+        self.assertEqual(mutmut_version.installed("mutmut"), VERSION)
+
     def test_a_python_told_to_look_elsewhere(self):
         for name in ("PYTHONPATH", "PYTHONHOME"):
             with self.subTest(name=name), mock.patch.dict(os.environ, {name: "src"}):
@@ -270,7 +296,8 @@ class Installed(Venv):
 
     def test_a_program_pip_did_not_write(self):
         good = f"#!{self.top}/bin/python3\n{PROGRAM}"
-        for text in (good.replace("from mutmut.__main__", "from wrapper"), good.replace("#!", "# "), "#!/bin/sh\n" + good,
+        for text in (good.replace("from mutmut.__main__", "from wrapper"), good.replace("from mutmut", "# from mutmut"),
+                     good.replace("import cli", "import cli as c"), good.replace("#!", "# "), "#!/bin/sh\n" + good,
                      good.replace("bin/python3\n", "bin/python3 -E\n"), good.replace("bin/python3", "bin/pypy3"),
                      good.replace(f"#!{self.top}/bin", "#!bin"), "", b"\xff"):
             with self.subTest(text=text):
@@ -284,6 +311,8 @@ class Installed(Venv):
             with self.subTest(number=number):
                 self.remade(metadata=METADATA.replace("3.8.1", number))
                 self.asks()
+        self.remade(metadata=METADATA.replace("Version: 3.8.1", "Version: 3.9\nSummary: not Version: 3.8.1"))
+        self.asks()
 
     def test_a_folder_that_is_no_whole_venv(self):
         packages = os.path.join(self.top, "lib", "python{}.{}".format(*sys.version_info), "site-packages")
