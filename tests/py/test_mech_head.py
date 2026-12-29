@@ -178,7 +178,7 @@ class Once(unittest.TestCase):
 
 class TheNamedHead(Repo):
     def test_the_worktree_head_gets_its_result_printed_and_verified(self):
-        self.runs.stop()  # this one test starts pytest for each run the engine asks for
+        self.runs.stop()  # this test starts pytest for each run the engine asks for (and stack_auto, the other layout)
         r = self.run_it()
         self.assertEqual(r.returncode, 0, r.stderr)
         result = json.loads(r.stdout)
@@ -317,6 +317,7 @@ class NoCaller(Repo):
         self.assertIn(r1["status"], ("pass", "n/a"), r1)
 
     def test_stack_auto_is_settled_from_the_tracked_manifests(self):
+        self.runs.stop()  # starts pytest for each run the engine asks for: here with tests/ and a manifest
         write(os.path.join(self.wt, "pyproject.toml"), "[project]\nname = 'm'\nversion = '0'\n")
         head = self.change(3, "a manifest")
         git(self.wt, "checkout", "-q", "main")
