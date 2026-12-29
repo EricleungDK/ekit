@@ -192,6 +192,11 @@ def _record_bytes(path, cap):
         return None, None
     except OSError as e:
         return None, "a link, not a regular file" if e.errno == errno.ELOOP else (e.strerror or str(e))
+    return _read_regular(fd, cap)
+
+
+def _read_regular(fd, cap):
+    """_record_bytes' answer for the file open at fd, and fd closed."""
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None, "not a regular file"
@@ -222,17 +227,23 @@ def _valid_record(got, steps):
         return got, None
     if not isinstance(failed, dict):
         return None, "`failed` is neither null nor an object"
+    why = _bad_failure(failed, steps)
+    return (None, why) if why else (got, None)
+
+
+def _bad_failure(failed, steps):
+    """why the record's `failed` is none that `install` writes for these steps; None when it is one."""
     step, status = failed.get("step"), failed.get("status")
     if type(step) is not int or not 1 <= step <= len(steps):
-        return None, f"`failed.step` is no step number of its {len(steps)} steps"
+        return f"`failed.step` is no step number of its {len(steps)} steps"
     if failed.get("argv") != steps[step - 1]:
-        return None, "`failed.argv` is not that step's argv"
+        return "`failed.argv` is not that step's argv"
     if not (type(status) is int and status != 0 and -2 ** 31 <= status < 2 ** 32  # an exit code, on any OS
             or isinstance(status, str) and (status == UNFINISHED or status.startswith(CANNOT_RUN) and len(status) > len(CANNOT_RUN))):
-        return None, "`failed.status` is no failing exit code or reason"
+        return "`failed.status` is no failing exit code or reason"
     if not isinstance(failed.get("output"), str):
-        return None, "`failed.output` is not text"
-    return got, None
+        return "`failed.output` is not text"
+    return None
 
 
 # what oneline writes as an escape (#108 round 4): a backslash and the
@@ -423,6 +434,11 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
         # every `/` in a word starts a path it may name (the program, `--a=b:/x`): none may lead into a root
         if any(_inside(w[i:], roots) for i, ch in enumerate(w) if ch == "/"):
             raise ParserError(f"`{w}` is inside the checkout: the parser runs no code or config from the PR")
+    return check(_printed(argv, path, text, timeout, extra_env), text)
+
+
+def _printed(argv, path, text, timeout, extra_env):
+    """the bytes the command prints on stdout; ParserError when it cannot run, fails, times out or prints too much."""
     with tempfile.TemporaryDirectory(prefix="ekit-parser-") as tmp:
         work = os.path.join(tmp, "cwd")
         os.mkdir(work)
@@ -454,8 +470,7 @@ def run(argv, path, text, timeout, roots=(), extra_env=None):
                                   + (f" (its stderr reached the {WRITE_MAX}-byte limit)" if full else "")
                                   + (f": {tail}" if tail else ""))
             fout.seek(0)
-            out = fout.read()
-    return check(out, text)
+            return fout.read()
 
 
 def _how_it_ended(rc):
@@ -663,6 +678,14 @@ def _facts(doc, n_lines):
         out["parse_error"] = (_line(pe["line"], "parse_error.line", n_lines), _str(pe["message"], "parse_error.message", allowed=MULTILINE))
     else:
         out["parse_error"] = None
+    spans = _tests(doc, n_lines, out)
+    _asserts(doc, n_lines, out, spans)
+    _skips(doc, n_lines, out)
+    return out
+
+
+def _tests(doc, n_lines, out):
+    """the facts' tests, into out; returns spans, for _asserts"""
     spans = {}  # test name: [(line, end_line)], to place each assert in its test
     for i, t in enumerate(_list(doc["tests"], "tests")):
         f = f"tests[{i}]"
@@ -684,6 +707,11 @@ def _facts(doc, n_lines):
         name = _str(t["name"], f + ".name")
         spans.setdefault(name, []).append((line, end))
         out["tests"].append((name, line, end, list(markers), body, calls))
+    return spans
+
+
+def _asserts(doc, n_lines, out, spans):
+    """the facts' asserts, into out"""
     for i, a in enumerate(_list(doc["asserts"], "asserts")):
         f = f"asserts[{i}]"
         _obj(a, f, ("line", "test", "owner", "kind", "left", "right", "text"))
@@ -705,6 +733,10 @@ def _facts(doc, n_lines):
             left, right = (_str(a[k], f"{f}.{k}", allowed=MULTILINE) for k in ("left", "right"))
         out["asserts"].append((line, test, _str(a["owner"], f + ".owner", null=True),
                                kind, left, right, _str(a["text"], f + ".text", allowed=MULTILINE)))
+
+
+def _skips(doc, n_lines, out):
+    """the facts' suppressions and mutation skips, into out"""
     for i, s in enumerate(_list(doc["suppressions"], "suppressions")):
         f = f"suppressions[{i}]"
         _obj(s, f, ("line", "end_line", "kind", "lints", "reason"))
@@ -716,4 +748,3 @@ def _facts(doc, n_lines):
         f = f"mutation_skips[{i}]"
         _obj(s, f, ("line", "end_line", "marker"))
         out["mutation_skips"].append((*_span(s, f, n_lines), _str(s["marker"], f + ".marker")))
-    return out
