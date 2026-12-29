@@ -14,7 +14,7 @@ from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts import scenarios, shells
-from test_eval_scaffold import case_dir, eval_git
+from test_eval_scaffold import case_dir, eval_git, scaffold
 from test_eval_git_dir import call, front
 
 CASE = "taste-setup-guide"
@@ -105,10 +105,7 @@ class TasteSetupGuide(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(case_dir(CASE), "setup.sh")], cwd=self.repo, check=True,
-                       capture_output=True, env=shells.env_for(bash, "bash"))
+        scaffold(case_dir(CASE), self.repo)
         # git through the shim, as evals/run.sh puts it first on PATH: it runs the scaffold's watch after each command
         bin_dir = os.path.join(os.path.realpath(tmp.name), "bin")
         os.mkdir(bin_dir)

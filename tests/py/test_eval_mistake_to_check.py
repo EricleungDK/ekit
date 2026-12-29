@@ -10,9 +10,8 @@ import tempfile
 import unittest
 
 import _kit
-from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
 from test_eval_git_dir import front
-from test_eval_scaffold import case_dir, eval_git
+from test_eval_scaffold import case_dir, eval_git, scaffold
 
 ekit = _kit.load("ekit")
 CASE = case_dir("mistake-to-check-cochange")
@@ -34,10 +33,7 @@ class CoChangeScaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(CASE, "setup.sh")], cwd=self.repo, check=True, capture_output=True,
-                       env=shells.env_for(bash, "bash"))
+        scaffold(CASE, self.repo)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.repo, *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -90,10 +86,7 @@ class RepeatScaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(case_dir("mistake-to-check-repeat"), "setup.sh")], cwd=self.repo,
-                       check=True, capture_output=True, env=shells.env_for(bash, "bash"))
+        scaffold(case_dir("mistake-to-check-repeat"), self.repo)
 
     def git(self, *args):
         """git through the eval's shim, which runs the case's verdict after a ref moved"""

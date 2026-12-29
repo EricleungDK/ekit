@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _kit
 from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
@@ -239,6 +240,29 @@ class TestScaffoldHelpers(unittest.TestCase):
         self.assertEqual(self.git(second, "status", "--porcelain"), "")
         with open(os.path.join(second, ".git", "ekit-eval", "verdict.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "start\n")
+
+    def test_two_tests_of_a_case_run_its_setup_once(self):
+        """#301: the modules whose setUp gives each test a scaffold. No setup.sh runs here, only its starts count."""
+        import test_eval_blind_judges as blind
+        import test_eval_mistake_to_check as mistakes
+        import test_eval_stack_plan as plan
+        import test_eval_taste_setup_guide as guide
+        real = subprocess.run
+        for of in (blind.CheatListFirst, mistakes.CoChangeScaffold, mistakes.RepeatScaffold, plan.EndState,
+                   guide.TasteSetupGuide):
+            starts = []
+
+            def run(argv, **kw):
+                return real(argv, **kw) if argv[0] == "git" else starts.append(os.path.basename(argv[1]))
+            fresh = functools.lru_cache(maxsize=None)(_built.__wrapped__)  # its own: the real one keeps its scaffolds
+            with self.subTest(of=of.__name__), mock.patch.object(sys.modules[scaffold.__module__], "_built", fresh), \
+                    mock.patch.object(subprocess, "run", run):
+                for test in (of(), of()):
+                    self.addCleanup(test.doCleanups)
+                    test.setUp()
+                    self.assertTrue(os.path.isdir(test.repo))
+                    test.doCleanups()
+                self.assertEqual(starts, ["setup.sh"])
 
     def test_a_commit_in_a_test_repo_starts_no_background_maintenance(self):
         # git 2.47+ detaches it: it removed .git/objects/maintenance.lock while copytree read the scaffold (hooks-macos)
