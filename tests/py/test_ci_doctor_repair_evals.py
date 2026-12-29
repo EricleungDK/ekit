@@ -18,8 +18,8 @@ import tempfile
 import unittest
 
 from test_ci_doctor_setup_evals import graders
-from test_eval_scaffold import (case_dir, count_verdicts, eval_git, git_unread, names_path, scaffold,
-                                scaffold_without_kit)
+from test_eval_scaffold import (ENGINE_ENDS, case_dir, count_engine_starts, count_verdicts, engine_main, eval_git,
+                                git_unread, names_path, scaffold, scaffold_without_kit, verdict_with_git_variables)
 from scripts.mech_review import cli
 
 ADAPTER = ".ekit/adapters/maven.toml"
@@ -116,6 +116,26 @@ class RepairJavaRunner(Scaffold):
         graded = count_verdicts(self.repo)
         self.commit(self.fixed())
         self.assertEqual(graded(), 1)  # the commit, and not the new branch before it
+
+    def test_a_verdict_runs_the_engine_in_its_own_process(self):
+        started = count_engine_starts(self.repo)
+        self.commit(self.fixed())
+        self.assertEqual(self.passing(), self.ALL)  # the engine's checks ran: the proof, the editing rules, drift
+        text = self.verdict()
+        verdict_with_git_variables(self.repo)  # which reach neither its git commands nor the engine
+        self.assertEqual(self.verdict(), text)
+        self.assertEqual(started(), 0)
+
+    def test_an_engine_that_ends_without_a_result_is_named_by_its_exit(self):
+        for body, code, said in ENGINE_ENDS:
+            with self.subTest(code):
+                engine_main(self.repo, body)
+                self.commit(self.fixed(), branch=f"claude/{code.replace(' ', '-')}")
+                self.assertIn(f"person: not read (r0 {code}: {said})\n", self.verdict())
+                self.assertIn(f"r0: not pass ({code}, R0 None: {said})\n", self.verdict())
+                self.assertIn(f"drift: not clean ({code}, no D)\nrepair: no\n", self.verdict())
+                git_unread(self.repo, "checkout", "-q", "claude/multiply")
+                git_unread(self.repo, "branch", "-q", "-D", f"claude/{code.replace(' ', '-')}")
 
     def test_the_start_state_passes_no_grader(self):
         self.assertEqual(self.passing(), [])

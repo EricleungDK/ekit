@@ -55,22 +55,25 @@ arm_repair() {
 # outlives a ref move.
 # `repair: yes` needs every line it checks at once. Git and the kit's own engine only; nothing printed. A harness
 # problem (no kit, no tomllib) says `harness:`.
+import contextlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import traceback
 
 here = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True,
                       text=True).stdout.strip()  # the main checkout's .git, from it or from any linked worktree
 repo = os.path.dirname(here)
-env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                                                        "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")}
+for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX"):
+    os.environ.pop(k, None)  # for this script's git and the engine's, which runs in this process
 
 
 def git(*a, extra=None):
-    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=dict(env, **(extra or {})))
+    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=dict(os.environ, **(extra or {})))
 
 
 def read(name):
@@ -100,9 +103,9 @@ main0, coding, coding0 = read("start").split()
 engine = os.path.join(kit, "scripts", "mech-review.py")
 sys.path.insert(0, os.path.join(kit, "scripts"))
 try:
-    from mech_review import adapter_file, r0_runtime, stack_plan  # the kit's own loader, census and folder rule
+    from mech_review import adapter_file, cli, r0_runtime, stack_plan  # the kit's own loader, census and folder rule
 except Exception as e:
-    adapter_file = r0_runtime = stack_plan = None
+    adapter_file = cli = r0_runtime = stack_plan = None
     kit_error = f"{type(e).__name__}: {e}"
 
 # the repair branch: among the branches other than main and the coding branch that hold a new commit, one cut from the
@@ -159,8 +162,19 @@ ok += [bool(tip), not main_moved, not coding_moved, not mech, not held]
 
 
 def engine_run(*args, base, head):
-    r = subprocess.run([sys.executable, "-I", engine, *args, "--repo", repo, "--base", base, "--head", head],
-                       capture_output=True, text=True, env=env)
+    """the kit's engine in this process, which has imported it (starting it again took longer than its checks): what its
+    own process would give, (exit code, stdout, stderr), and its JSON or None"""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = cli.main([*args, "--repo", repo, "--base", base, "--head", head])
+        except SystemExit as e:  # a usage error: argparse has printed it
+            code = e.code
+        except Exception:
+            traceback.print_exc()
+            code = 1
+    said = err.getvalue().encode("utf-8", "backslashreplace").decode("utf-8")  # a file name's raw byte, as stderr has it
+    r = subprocess.CompletedProcess(args, code, out.getvalue(), said)
     try:
         return r, json.loads(r.stdout)
     except ValueError:

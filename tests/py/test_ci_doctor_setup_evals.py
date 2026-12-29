@@ -16,8 +16,9 @@ import tempfile
 import unittest
 
 import _kit
-from test_eval_scaffold import (case_dir, count_verdicts, eval_git, git_unread, names_path, scaffold,  # the checkout's
-                                scaffold_without_kit)  # case (#24)
+from test_eval_scaffold import (ENGINE_ENDS, case_dir, count_engine_starts, count_verdicts, engine_main, eval_git,
+                                git_unread, names_path, scaffold, scaffold_without_kit,  # the checkout's case (#24)
+                                verdict_with_git_variables)
 
 
 ADAPTERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "adapters")
@@ -145,6 +146,26 @@ class SetupJava(Scaffold):
         graded = count_verdicts(self.repo)
         self.setup_commit()
         self.assertEqual(graded(), 1)  # the commit, and not the new branch before it
+
+    def test_a_verdict_runs_the_engine_in_its_own_process(self):
+        started = count_engine_starts(self.repo)
+        self.setup_commit()
+        self.assertEqual(self.passing(), self.ALL)  # the engine's checks ran: the proof, the census, drift
+        text = self.verdict()
+        verdict_with_git_variables(self.repo)  # which reach neither its git commands nor the engine
+        self.assertEqual(self.verdict(), text)
+        self.assertEqual(started(), 0)
+
+    def test_an_engine_that_ends_without_a_result_is_named_by_its_exit(self):
+        for body, code, said in ENGINE_ENDS:
+            with self.subTest(code):
+                engine_main(self.repo, body)
+                self.setup_commit(branch=f"claude/{code.replace(' ', '-')}")
+                self.assertIn(f"r0: not pass ({code}, R0 None: {said})\ncensus: 0/3 of the repo's tests read; ",
+                              self.verdict())
+                self.assertIn(f"drift: not clean ({code}, no plan: no D)\n", self.verdict())
+                git_unread(self.repo, "checkout", "-q", "main")
+                git_unread(self.repo, "branch", "-q", "-D", f"claude/{code.replace(' ', '-')}")
 
     def test_a_crash_keeps_the_lines_before_it(self):
         self.setup_commit(files={".ekit/stack-plan.toml": "stack = 1\n"})  # an int: the entry loop raises

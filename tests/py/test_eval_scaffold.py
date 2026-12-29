@@ -122,6 +122,43 @@ def count_verdicts(repo):
     return ran
 
 
+def count_engine_starts(repo):
+    """the engine's copy in the scaffold logs each start of its mech-review.py: a call returns how many there were"""
+    script = os.path.join(repo, ".git", "ekit-eval", "engine", "scripts", "mech-review.py")
+    log = os.path.join(repo, ".git", "ekit-eval", "started")
+    with open(script, encoding="utf-8") as f:
+        text = f.read()
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(f"open({log!r}, 'a').write('x')\n{text}")
+
+    def started():
+        return os.path.getsize(log) if os.path.exists(log) else 0
+    return started
+
+
+def engine_main(repo, body):
+    """the main() of the engine's copy in the scaffold replaced by one that runs body, its lines"""
+    with open(os.path.join(repo, ".git", "ekit-eval", "engine", "scripts", "mech_review", "cli.py"), "a",
+              encoding="utf-8") as f:
+        f.write("\n\ndef main(argv):\n" + "".join(f"    {line}\n" for line in body))
+
+
+# how an engine that says nothing ends: (its main(), the exit code and the first line on stderr a verdict names)
+ENGINE_ENDS = ((["raise KeyError('gone')"], "exit 1", "Traceback (most recent call last):"),
+               (["print('usage: gone', file=sys.stderr)", "sys.exit(2)"], "exit 2", "usage: gone"),
+               # a file name's raw byte, as a real stderr shows it: verdict.txt can hold it
+               (["print('no .j\\udcff', file=sys.stderr)", "sys.exit(3)"], "exit 3", "no .j\\udcff"))
+
+
+def verdict_with_git_variables(repo):
+    """the verdict script run once more, as a git command that sets git's own variables for its children would run it"""
+    empty = os.path.join(repo, ".git", "ekit-eval", "empty")  # not there at all, git would see no repo
+    os.mkdir(empty)
+    subprocess.run([sys.executable, "-I", os.path.join(repo, ".git", "ekit-eval", "verdict.py")], cwd=repo, check=True,
+                   env=dict(os.environ, GIT_OBJECT_DIRECTORY=empty, GIT_INDEX_FILE=os.path.join(empty, "index"),
+                            GIT_PREFIX="no/"))
+
+
 CASE = case_dir("orchestrate-mech-tick")
 GATE = os.path.join(_kit.SCRIPTS, "finish-gate.py")
 
