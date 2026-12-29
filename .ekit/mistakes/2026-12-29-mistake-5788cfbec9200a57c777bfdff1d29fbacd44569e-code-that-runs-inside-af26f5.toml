@@ -1,0 +1,6 @@
+result = "Mistake: 5788cfbec9200a57c777bfdff1d29fbacd44569e: code that runs inside a user's tests looked its clock up in a module those tests may patch, and read shared memory twice for one decision"
+mistake = "code that runs inside a user's tests looked its clock up in a module those tests may patch, and read shared memory twice for one decision"
+evidence = "review of bce4af88: a repo whose fixtures mock time.monotonic, 7 missed on main and 1 on the branch; a race of look() with a real child"
+rounds = ["5788cfbec9200a57c777bfdff1d29fbacd44569e"]
+date = "2026-12-29"
+branch = "claude/loop-307-one-test-limit"
