@@ -88,13 +88,7 @@ class DataAdapter(Adapter):
             ident = w.group()
             if ident not in groups and ident not in cases:
                 continue
-            k, mods = w.end(), []
-            while lx.member and m.startswith(lx.member, k):
-                mw = lx.word_re.match(m, k + len(lx.member))
-                if not mw:
-                    break
-                mods.append(mw.group())
-                k = mw.end()
+            mods, k = self._modifiers(m, w.end())
             open_ = lx.open_paren(m, k)
             if open_ is None or self._not_after(m, w.start()):
                 continue
@@ -104,12 +98,27 @@ class DataAdapter(Adapter):
                     continue
             args = lx.args_of(text, m, open_)
             is_group = ident in groups
-            skip = (ident in t.get("skip", []) or any(x in t.get("skip_modifiers", []) for x in mods)
-                    or (not is_group and len(args) < t.get("min_args", 0)))
-            only = ident in t.get("only", []) or any(x in t.get("only_modifiers", []) for x in mods)
+            skip = self._listed("skip", ident, mods) or (not is_group and len(args) < t.get("min_args", 0))
+            only = self._listed("only", ident, mods)
             name = lx.literal_value(args[0]) if args else ""
             out.append(Call("group" if is_group else "test", name, w.start(), lx.close_of(m, open_) + 1, skip, only, args))
         return out
+
+    def _modifiers(self, m, k):
+        """([the words joined on at k: `.each.skip`], where they end)"""
+        lx, mods = self.lexer, []
+        while lx.member and m.startswith(lx.member, k):
+            mw = lx.word_re.match(m, k + len(lx.member))
+            if not mw:
+                break
+            mods.append(mw.group())
+            k = mw.end()
+        return mods, k
+
+    def _listed(self, key, ident, mods):
+        """whether [tests] lists the call's word under key (skip, only), or one of its modifiers under key's own"""
+        t = self.tests
+        return ident in t.get(key, []) or any(x in t.get(key + "_modifiers", []) for x in mods)
 
     def _scoped(self, calls):
         """[(qualified name, Call, markers)]: a test's name joined with its enclosing groups by the separator."""
@@ -118,12 +127,7 @@ class DataAdapter(Adapter):
         out = []
         for t in (c for c in calls if c.kind == "test"):
             encl = sorted((g for g in groups if g.start < t.start and t.end <= g.end), key=lambda g: g.start)
-            markers = []
-            if t.skip or any(g.skip for g in encl):
-                markers.append("ignore")
-            if t.only or any(g.only for g in encl):
-                markers.append("only")
-            out.append((sep.join([g.name for g in encl] + [t.name]), t, markers))
+            out.append((sep.join([g.name for g in encl] + [t.name]), t, _markers([*encl, t])))
         return out
 
     def _source(self, text):
@@ -469,6 +473,11 @@ class DataAdapter(Adapter):
             text = out if any(_first(rx.get(k), out) for k in ("passed", "failed", "skipped")) else None
         if text is None and _first(rx.get("env"), out):  # #22: a test's own output (a summary read) is never env
             return "env"
+        return self._judged(rc, out, text)
+
+    def _judged(self, rc, out, text):
+        """outcome's verdict once the toolchain is known to have run; text: where the counts are, None when none was read"""
+        rx = self._rx
         if text is not None:
             if self._count("failed", text):
                 return "fail"
@@ -496,6 +505,16 @@ def _no_link_on_the_way(crate, rel):
         if os.path.islink(cur):
             raise Die(f"run.links `{rel}`: `{os.path.relpath(cur, crate)}` in the checkout is a link: the engine "
                       "makes no link through it")
+
+
+def _markers(calls):
+    """the markers of a test: calls holds it and the groups around it"""
+    markers = []
+    if any(c.skip for c in calls):
+        markers.append("ignore")
+    if any(c.only for c in calls):
+        markers.append("only")
+    return markers
 
 
 def _matches(rx, text):
