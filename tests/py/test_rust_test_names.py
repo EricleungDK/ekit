@@ -308,6 +308,10 @@ class Command(unittest.TestCase):
             (package + workspace + 'default-members = ["."]\n', True),
             (workspace + 'default-members = ["crates/api"]\n', True),
             (package + workspace + 'default-members = [".", "crates/*"]\n', False),
+            # left out of the workspace on purpose: a package of its own, which cargo test there never runs
+            (package + '[workspace]\nexclude = [\n    "crates/app",\n]\n', True),
+            ('[workspace]\nmembers = ["crates/api"]\nexclude = ["./crates/app/"]\n', True),
+            (package + '[workspace]\n[lints]\nexclude = ["crates/app"]\n', False),  # another table's
             ("", False),
             # it is no member, and cargo refuses it: named in no `members` and by no path dependency
             (package + "[workspace]\n", False),

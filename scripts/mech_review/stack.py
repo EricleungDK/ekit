@@ -98,6 +98,7 @@ AUTO_OFF = re.compile(r"^\s*auto(bin|test|example|bench)e?s\s*=\s*false\b", re.M
 # a project's packages: the one in the project dir, and the folders of the others, its members and path dependencies
 PACKAGE = re.compile(r"^\s*\[\s*package\s*\]", re.M)
 MEMBERS = re.compile(r"""(?:^\s*members|\bpath)\s*=\s*(\[.*?\]|["'][^"'\n]+["'])""", re.M | re.S)
+EXCLUDED = re.compile(r"^\s*\[\s*workspace\s*\]" + IN_TABLE + r"^\s*exclude\s*=\s*(\[.*?\])", re.M | re.S)
 DEFAULT_MEMBERS = re.compile(r"^\s*default-members\s*=\s*(\[.*?\])", re.M | re.S)
 QUOTED = re.compile(r"""["'](?:\./)?([^"'\n]+?)/?["']""")
 NOT_READ = re.compile(r"#[^\n]*\n?|^\s*\[\s*patch\b.*?(?=^\s*\[(?!\s*patch\b)|\Z)", re.M | re.S)
@@ -398,14 +399,15 @@ def _rust_modules(crate, path):
 
 def _left_out(crate, package):
     """whether `cargo test` in the project dir crate leaves out the package in this folder, though it is a member there
-    or a path dependency. It tests the default-members; without any, the package that is there; with neither, all."""
+    or a path dependency. It tests the default-members; without any, the package that is there; with neither, all. It
+    never tests a package that the [workspace] excludes: that one is built on its own."""
     toml = _manifest(crate)
 
     def named(key):
         return any_glob(str(package), [folder for folders in key.findall(toml) for folder in QUOTED.findall(folders)])
 
     left = not named(DEFAULT_MEMBERS) if DEFAULT_MEMBERS.search(toml) else PACKAGE.search(toml)
-    return left and named(MEMBERS)
+    return left and named(MEMBERS) or named(EXCLUDED)
 
 
 class RustAdapter(Adapter):
