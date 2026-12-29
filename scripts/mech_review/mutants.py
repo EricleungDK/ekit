@@ -1419,12 +1419,12 @@ LASTFAILED = ("mutants", ".pytest_cache", "v", "cache", "lastfailed")
 def _mutmut_run(runner, argv, crate, timeout):
     """`mutmut run` with pytest's record of failed tests removed first, so what it holds after the run is that run's
     own: pytest keeps the entries of tests a session did not run, and adds the tests of a file whose collection failed
-    before and passes now."""
+    before and passes now. One test of a mutant has a time limit of its own in it (#307)."""
     try:
         os.remove(os.path.join(crate, *LASTFAILED))
     except OSError:  # none yet (FileNotFoundError), or not a file: then nothing reads as a record
         pass
-    return runner(argv, crate, timeout)
+    return runner(mutmut_version.limited(argv, runner), crate, timeout)
 
 
 def failed_tests(crate, text):

@@ -7,7 +7,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from . import mutmut_results
+from . import mutmut_limit, mutmut_results
 
 PYTHON = re.compile(rb"#!(/\S*)/python[\d.]*\n")  # the first line of a program pip wrote into a venv: the venv's python
 ALONE = re.compile(rb"^include-system-site-packages = false$", re.M)  # python finds no package outside the venv
@@ -40,6 +40,17 @@ def installed(cmd):
     except (OSError, ValueError):  # ValueError: no such folder, or one for each of two pythons
         return None
     return mutmut_results.VERSION + "\n" if said else None
+
+
+def limited(words, runner):
+    """the words of a mutmut command, with a time limit for each test of a mutant (mutmut_limit.py, #307) when the first
+    is a program that installed knows; else as they are: any other mutmut has its own limit alone, and so has what a
+    runner with no true `real` starts"""
+    if not getattr(runner, "real", None) or installed(shlex.quote(words[0])) is None:
+        return words
+    program = shutil.which(words[0])
+    python = PYTHON.match(Path(program).read_bytes())[0]
+    return [os.fsdecode(python[2:-1]), os.path.abspath(mutmut_limit.__file__), program, *words[1:]]
 
 
 class Version:

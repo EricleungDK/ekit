@@ -568,7 +568,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 - mutmut gives no times per build or per mutant. A shard reports `wall_s` and `listing_s`: the seconds from its start to the end of mutmut's listing, the retry of a failed test run included. The `baseline` job adds `baseline_test_s`, your suite's test time.
 - `listing_s` is a fixed cost. The comment shows its sum over the shards after the wall time (`R3 timing: 6/15 mutants, 3.07s wall, 12s in the shards' listing, summed, ...`), when every shard reported it.
-- `mutant-timeout` does not apply: mutmut derives its limit from the test time.
+- `mutant-timeout` does not apply: mutmut derives its limit from the test time. ekit adds a limit for each single test ("Time limit per test", below).
 
 **What to do when Python's R3 is [`partial`](#partial) on a budget hit**, in this order:
 
@@ -593,6 +593,13 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 - Doctor's run of the copy puts the sources and `source/` and `src/` first on the import path and adds `-p no:randomly -p no:random-order`, as mutmut does.
 
 **mutmut's version.** When the command is the program `mutmut` that pip wrote for mutmut 3.8.1 into a venv closed to other packages, as in the workflow and in `r3-local.py`, ekit reads the version from that venv. It starts `mutmut --version` for any other command, when `PYTHONPATH` or `PYTHONHOME` is set, and after a listing that did not end as mutmut ends one or was cut by the budget. So a mutmut that hangs at its start is reported only after the budget. No version there makes R3 `n/a (env)`; the `baseline` job then keeps one shard per changed file.
+
+**Time limit per test.** mutmut 3.8.1 limits a mutant to 15 times the seconds of all tests that reach its function, summed, plus one. A mutant that loops for good would take all of that in its first test.
+
+- No single test of a mutant runs longer than 15 times (the seconds of that mutant's slowest test + 1), and none is stopped before 60 seconds. The seconds are those of mutmut's stats, without a mutant. Only the test's own call counts, not its fixtures.
+- Past it, ekit ends the mutant as mutmut does (`SIGXCPU`): status `timeout`, neither caught nor missed. A mutant that does end, but makes one test take longer than that, reads `timeout` too: neither caught nor MISSED, as when it passes mutmut's own limit.
+- `scripts/mech_review/mutmut_limit.py` does it: mutmut's Python runs that file, which wraps two of mutmut's methods and then runs mutmut's program. The process the tests run in gets no thread, signal handler or variable from it. It only counts its tests' starts and ends in memory it shares with mutmut's process, which keeps the time: a test that replaces a clock changes nothing.
+- It applies when ekit reads the version from mutmut's venv (above). Any other mutmut, and the nightly sweep, has mutmut's own limit alone.
 
 **Two steps, because mutmut has no line filter.** Both share one `mutation-budget`.
 

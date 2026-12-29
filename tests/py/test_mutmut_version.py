@@ -51,6 +51,13 @@ def cli():
 if __name__ == "__main__":
     sys.exit(cli())
 """
+# what a file that mutmut mutated imports: this python runs one of ekit's (mutmut_limit.py), mutated in ekit's own R3
+TRAMPOLINE = """MutantDict = dict
+
+
+def wrap_in_trampoline(mutants):
+    return lambda method: lambda *args, **kwargs: mutants["_mutmut_orig"](*args, **kwargs)
+"""
 STATS = {"tests_by_mangled_function_name": {"calc.x_sub": ["tests/test_calc.py::test_sub"]},
          "duration_by_test": {"tests/test_calc.py::test_sub": 0.5}, "stats_time": 0.5}
 
@@ -68,6 +75,8 @@ def venv(top, metadata=METADATA, program=PROGRAM, python="python3"):
     write(os.path.join(top, "pyvenv.cfg"), f"home = {os.path.dirname(real)}\ninclude-system-site-packages = false\n")
     write(os.path.join(packages, "mutmut", "__init__.py"), "")
     write(os.path.join(packages, "mutmut", "__main__.py"), MUTMUT)
+    write(os.path.join(packages, "mutmut", "mutation", "__init__.py"), "")
+    write(os.path.join(packages, "mutmut", "mutation", "trampoline.py"), TRAMPOLINE)
     write(os.path.join(packages, "mutmut-3.8.1.dist-info", "METADATA"), metadata)
     cmd = os.path.join(top, "bin", "mutmut")
     write(cmd, f"#!{top}/bin/{python}\n{program}")

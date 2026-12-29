@@ -1,0 +1,6 @@
+result = "Mistake: cb8fc107f0d5d22b56f595352271fe80d923d136: a test gave a signalled process 0.3 seconds to end, so it timed the machine, which #267 and #293 took out of other tests"
+mistake = "a test gave a signalled process 0.3 seconds to end, so it timed the machine, which #267 and #293 took out of other tests"
+evidence = "PR #308, CI job hooks-macos (2) on b2c95b1d: test_a_process_that_is_over_is_left_alone"
+rounds = ["cb8fc107f0d5d22b56f595352271fe80d923d136"]
+date = "2026-12-29"
+branch = "claude/loop-307-one-test-limit"

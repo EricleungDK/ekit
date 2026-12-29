@@ -1,0 +1,6 @@
+result = "Not a mistake: 4f4b48f442fb3108454d8934add8f3415b2fa15f: a bug of the task: a forked child shares the count"
+mistake = "a bug of the task: a forked child shares the count"
+evidence = "review of 3f88843c: a test whose forked child calls sys.exit(0), then a 68-second fixture: pass where main has 1 missed"
+rounds = ["4f4b48f442fb3108454d8934add8f3415b2fa15f"]
+date = "2026-12-29"
+branch = "claude/loop-307-one-test-limit"

@@ -1,0 +1,6 @@
+result = "Mistake: 76987f40f76ee56d9bd394d0b78bed4b844ab8b3: fixed two reports of a clock in the user's process one clock at a time; the cause was reading any clock there"
+mistake = "fixed two reports of a clock in the user's process one clock at a time; the cause was reading any clock there"
+evidence = "review of b0774b8a: a repo with time_machine.travel(0), pass where main has 2 missed"
+rounds = ["76987f40f76ee56d9bd394d0b78bed4b844ab8b3"]
+date = "2026-12-29"
+branch = "claude/loop-307-one-test-limit"
