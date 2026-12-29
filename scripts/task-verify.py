@@ -147,14 +147,15 @@ def ran_in(top, run):
 
 def record(top, cmd, rc, shell=None, na=None):
     """Replaces the earlier run of `cmd` on the same tree (one record per tree, whichever worktree ran it); runs on
-    other trees stay, KEEP_TREES per checkout: one's runs never push out another's (a removed worktree's count as this
-    one's). na: why it could not run here (rc None); such a run says nothing about the files, so a failed one on them
-    stays."""
+    other trees stay, KEEP_TREES per checkout: one's runs never push out another's (a removed worktree's count with this
+    one's, and go first). na: why it could not run here (rc None); such a run says nothing about the files, so a failed
+    one on them stays."""
     run = {"cmd": cmd, "top": top, "tree": tree(top), "rc": rc, "shell": shell}
     if na:
         run["na"] = na
     runs = [r for r in runs_of(top) if (r["cmd"], r["tree"]) != (cmd, run["tree"]) or na and r["rc"]]
     mine = [r for r in runs if r["cmd"] == cmd and (ran_in(top, r) or not os.path.isdir(r["top"]))]
+    mine.sort(key=lambda r: ran_in(top, r))  # the removed worktrees' first, each oldest first
     drop = mine[:max(0, len(mine) + 1 - KEEP_TREES)]
     runs = [r for r in runs if not any(r is d for d in drop)] + [run]
     save(os.path.join(store(top), "verify.json"), runs)

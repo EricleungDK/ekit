@@ -661,7 +661,22 @@ class RunsKept(Checkouts):
         git(self.good, "checkout", "-q", "a.txt")
         self.assertEqual(self.check(self.good), self.green("passed on these files"))
 
-    def test_a_removed_worktrees_runs_are_dropped_as_the_checkouts_own(self):
+    def test_removed_worktrees_runs_are_dropped_before_the_checkouts_own(self):
+        """the main checkout's failed run is older than theirs: dropped, it would leave the main checkout to `good`"""
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        for name in ("one", "two"):  # as many as the store keeps
+            removed = self.worktree(name)
+            self.put("ok.txt", repo=removed)
+            self.put(f"{name}.txt", repo=removed)
+            self.assertEqual(self.run_cmd(self.OK, repo=removed), 0)
+            git(self.repo, "worktree", "remove", "--force", removed)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.edit()
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        git(self.repo, "checkout", "-q", "a.txt")  # the files of its first run again
+        self.assertEqual(self.check(), self.red("the run exited 1", self.OK))
+
+    def test_a_removed_worktrees_runs_are_dropped_by_later_ones(self):
         self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
         git(self.repo, "worktree", "remove", "--force", self.good)
         self.run_on_other_files(self.repo)
