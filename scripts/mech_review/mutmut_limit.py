@@ -11,26 +11,12 @@ import functools
 import mmap
 import os
 import runpy
-import shlex
-import shutil
 import signal
 import sys
 import threading
 import time
 
 FLOOR = 60  # seconds: no test is stopped sooner, however short its mutant's tests are without a mutant
-
-
-def argv(cmd, runner):
-    """the words that start mutmut with that limit, when cmd is the program of a venv that says it is mutmut 3.8.1; else
-    cmd's own words: any other mutmut has its own limit alone, and so has what a runner with no true `real` starts"""
-    from . import mutmut_version  # here: this file is also run alone, by mutmut's python
-    if not getattr(runner, "real", None) or mutmut_version.installed(cmd) is None:
-        return shlex.split(cmd)
-    program = shutil.which(*shlex.split(cmd))
-    with open(program, "rb") as f:
-        python = os.fsdecode(f.readline()[2:-1])
-    return [python, os.path.abspath(__file__), program]
 
 
 def look(running, watched, now):

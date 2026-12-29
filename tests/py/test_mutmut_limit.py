@@ -12,7 +12,7 @@ from unittest import mock
 
 from test_mutmut_run import ADD1, SUB1, SUB2, DiffOfSub
 from test_mutmut_version import MUTMUT, STATS, Venv, write
-from scripts.mech_review import mutants, mutmut_limit
+from scripts.mech_review import mutants, mutmut_limit, mutmut_version
 from scripts.mech_review.gitio import Review, merge_base
 from scripts.mech_review.stack import ADAPTERS
 
@@ -72,7 +72,7 @@ class InR3(Venv, DiffOfSub):
 
 class Words(Venv):
     def words(self, cmd, **runner):
-        return mutmut_limit.argv(cmd, types.SimpleNamespace(**runner))
+        return mutmut_version.limited(cmd, types.SimpleNamespace(**runner))
 
     def test_the_program_of_a_venv_is_run_by_this_file_and_its_own_python(self):
         words = [os.path.join(self.top, "bin", "python3"), os.path.abspath(mutmut_limit.__file__), self.there]

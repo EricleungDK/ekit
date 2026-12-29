@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutant_copies, mutated_files, mutmut_apply, mutmut_limit, mutmut_results, mutmut_version, red, stryker_version
+from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -2155,7 +2155,7 @@ class Mutmut:
                     return empty_share(check, counted), []
                 # step 2: only the mutants of the touched functions run (this shard's share, when that is not all)
                 filters = touched if len(own) == len(inside) else [_glob_escape(n) for n in own]
-                limited = mutmut_limit.argv(cmd, runner)  # one test of a mutant has a limit of its own (#307)
+                limited = mutmut_version.limited(cmd, runner)  # one test of a mutant has a limit of its own (#307)
                 now = None if budget is None else time.monotonic()
                 left = None if budget is None else max(1.0, budget - (now - t0))
                 rc, text, stop = _rerun_clean(runner, limited + ["run"] + filters, crate, left, (EARLY,), budget, t0, now,
