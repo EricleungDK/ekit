@@ -486,7 +486,7 @@ jobs:
 ### Limits
 
 - **A module that no plain `mod x;` line declares.** The line has a `#[path = "..."]`, a macro or `include!` stands in for it, or it is missing. Then the file does not say what cargo calls its tests, and R4 gives a new one a `fail`: ``test `tests::x` did not run at head``. Add the missing line, put the test in a file that has one or in a crate root such as `tests/cart.rs`, or have its entry [waived](#waivers).
-- **Two tests with the same full name** in one package, such as `works` in `tests/a.rs` and in `tests/b.rs`, run together, as cargo runs them. When one of them fails, each new or changed one gets an entry.
+- **Two tests with the same full name** share one run, because cargo runs them together: `works` in `tests/a.rs` and in `tests/b.rs`, or `tests::works` in the `src/lib.rs` of two members of a workspace that has no package at its root. When one of them fails, each new or changed one gets an entry. When cargo does not build one of them, for example because of a feature, the other's result counts for it. Give the new test a name of its own, and it has its own result.
 - A shard is never empty, and there are at most 4 ([R3 cap, risk order and shards](#r3-cap-risk-order-and-shards)).
 - String literals and arguments are not mutated: [What each stack mutates](#what-each-stack-mutates).
 
@@ -495,10 +495,10 @@ jobs:
 - R3 runs in a separate git worktree at the PR's head, in the project folder, on the changes of `base...head` only. Your checkout is not touched. The diff is made relative to the project folder, and result paths are mapped back to the repo root.
 - R1 checks out the merge base as a worktree too, with the PR's test files on top.
 - **The full name of a test** is read in the checkout the test runs in:
-  - A crate root is a file that cargo takes for one: `src/lib.rs`, `src/main.rs`, and each `<name>.rs` and `<name>/main.rs` in `src/bin/`, `tests/`, `examples/` and `benches/`. So is a file that a `path` in `Cargo.toml` names. With `autotests = false`, a file in `tests/` that a `mod` line of another one names is a module.
+  - A crate root is a file that cargo takes for one: `src/lib.rs`, `src/main.rs`, and each `<name>.rs` and `<name>/main.rs` in `src/bin/`, `tests/`, `examples/` and `benches/`. So is a file that a `path` in `Cargo.toml` names. With `autotests = false` (or `autobins` and so on), a file in that folder counts only when `Cargo.toml` names it: by its `path`, or by the `name` of a `[[test]]` that has no `path`.
   - From a crate root in a folder above the test's file, ekit follows `mod x;` and `mod x { … }` down to the file.
   - A module of a workspace member runs with `--manifest-path <member>/Cargo.toml`: another member, or the package at the root, can have a test of the same full name.
-  - A test in a member's crate root runs that way too when the project folder's own `Cargo.toml` has a `[package]`, because `cargo test` there leaves the members out. In a workspace without one, or with `default-members`, it runs in the project folder like any other.
+  - A test in a member's crate root runs that way too when `cargo test` in the project folder leaves the member out. With `default-members`, that is a member they do not list. Without them, it is every member as soon as the folder's own `Cargo.toml` has a `[package]`. Otherwise the test runs in the project folder like any other. A member is a package that this `Cargo.toml` names, in `members` or as a path dependency.
   - When no such lines lead to a file, ekit asks cargo for its path, a name no test has. So nothing runs, and no other test can pass in its place.
 - **Baseline alone.** `baseline` lists the mutants (`--list --json`) and then runs one with `--build-timeout 0`. That build is killed at once, so only the baseline is left.
 - **Shards** run with `--baseline skip` and an explicit `--timeout`. Without the timeout, cargo-mutants would use 300 seconds and warn. Within `max-mutants` the shards are cargo-mutants' own (`--sharding round-robin`) over its own list; past it, see [R3 cap, risk order and shards](#r3-cap-risk-order-and-shards).

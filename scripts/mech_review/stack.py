@@ -85,14 +85,22 @@ ASSERT = re.compile(r"\b(\w*assert\w*)!\s*[(\[{]")
 SHOULD_PANIC = re.compile(r"#\[\s*should_panic\b")
 MOD_START = r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+"
 MOD = re.compile(MOD_START + r"(\w+)\s*\{")
-# the crate roots of a package: cargo's own places for one, and in its Cargo.toml the path of a [lib], [[bin]] or [[test]]
-ROOT_PLACE = re.compile(r"src/(?:lib|main)\.rs|(?:src/bin|tests|examples|benches)/[^/]+(?:/main)?\.rs")
-TARGET_PATH = re.compile(r"""^[^#\n]*\bpath\s*=\s*["'](?:\./)?([^"'\n]+\.rs)["']""", re.M)
-AUTOTESTS_OFF = re.compile(r"^\s*autotests\s*=\s*false\b", re.M)
-PATH_ATTR = re.compile(r"\bpath\s*=")
-# a project dir's Cargo.toml where `cargo test` tests one package, the one there, and leaves its members out
-ONE_PACKAGE = re.compile(r"(?!.*^\s*default-members\b).*^\s*\[\s*package\s*\]", re.M | re.S)
+PATH_KEY = re.compile(r"\bpath\s*=")  # of a #[path = "..."] and of a table in Cargo.toml
+# a package's crate roots. ROOT_PLACE: where cargo looks for one, with the target's table in Cargo.toml and its name.
+# TARGET: each table there that has the name alone, no path. AUTO_OFF: the tables whose places cargo does not look through
+ROOT_PLACE = re.compile(r"src/(?:lib|main)\.rs|(?:src/(?=bin/)|(?=(?:tests|examples|benches)/))"
+                        r"(bin|test|example|bench)(?:e?s)?/([^/]+?)(?:/main)?\.rs")
+IN_TABLE = r"(?:(?!^\s*\[).)*?"
+TARGET = re.compile(r"^\s*\[\[\s*(bin|test|example|bench)\s*\]\](?!" + IN_TABLE + r"\bpath\s*=)" + IN_TABLE
+                    + r"""\bname\s*=\s*["']([^"'\n]+)["']""", re.M | re.S)
+TARGET_PATH = re.compile(r"""\bpath\s*=\s*["'](?:\./)?([^"'\n]+\.rs)["']""")
+AUTO_OFF = re.compile(r"^\s*auto(bin|test|example|bench)e?s\s*=\s*false\b", re.M)
+# a project's packages: the one in the project dir, and the folders of the others, its members and path dependencies
+PACKAGE = re.compile(r"^\s*\[\s*package\s*\]", re.M)
+MEMBERS = re.compile(r"""(?:^\s*members|\bpath)\s*=\s*(\[.*?\]|["'][^"'\n]+["'])""", re.M | re.S)
+DEFAULT_MEMBERS = re.compile(r"^\s*default-members\s*=\s*(\[.*?\])", re.M | re.S)
 QUOTED = re.compile(r"""["'](?:\./)?([^"'\n]+?)/?["']""")
+NOT_READ = re.compile(r"#[^\n]*\n?|^\s*\[\s*patch\b.*?(?=^\s*\[(?!\s*patch\b)|\Z)", re.M | re.S)
 MODULE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 TEST_ATTR = re.compile(r"#\[\s*(?:\w+::)*(?:test|rstest|test_case)\b")
 IGNORE_ATTR = re.compile(r"#\[\s*(?:ignore\b|cfg_attr\s*\(.*\bignore\b|cfg\s*\(\s*(?:any\s*\(\s*\)|FALSE|false|not\s*\(\s*test\s*\))\s*\)\s*\])")
@@ -333,31 +341,36 @@ def _contents(file):
     return pathlib.Path(file if os.path.isfile(file) else os.devnull).read_bytes().decode(errors="replace")
 
 
-def _is_crate_root(file, toml):
-    """whether cargo builds a crate from this file of a package: by its place there, or as its Cargo.toml says"""
-    return ROOT_PLACE.fullmatch(file) or file in TARGET_PATH.findall(toml)
+def _manifest(folder):
+    """the Cargo.toml in a folder of a checkout, without its comments and its [patch] tables"""
+    return "\n".join(NOT_READ.split(_contents(f"{folder}/Cargo.toml")))
 
 
-def _declared(files, mod, end):
-    """the module mod as the first of files that has a plain `mod` line for it spells it (`r#type`), or None. end: a
-    regex, `;` for a module in a file of its own, `\\{` for one right there. A #[path] says that its file is another."""
-    for file in files:
-        lines = re.findall(rf"{MOD_START}((?:r#)?{re.escape(mod)})\s*{end}", mask(_contents(file)))
-        if lines and not any(PATH_ATTR.search(attrs) for attrs, _ in lines):
-            return lines[0][1]
+def _is_crate_root(toml, file):
+    """whether cargo builds a crate from this file of a package: Cargo.toml has it as a `path`, or it is where cargo
+    looks for one. With `autotests = false` (autobins, ...) cargo looks there only for the name of a [[test]]."""
+    place = ROOT_PLACE.fullmatch(str(file))
+    found = place and (place[1] not in AUTO_OFF.findall(toml) or place.groups() in TARGET.findall(toml))
+    return found or str(file) in TARGET_PATH.findall(toml)
 
 
 def _follow(roots, folder, mods):
-    """the names of the modules mods, each inside the one before it, when the `mod` lines lead from one of the crate
-    roots in folder to the file of the last one; else None"""
+    """the names of the modules mods, each inside the one before it, as the `mod` lines have them (`r#type`) that lead
+    from one of the crate roots in folder to the file of the last one. None when no plain lines do: a #[path] says that
+    the module's file is another one."""
     files, names = roots, []
     for mod in mods:
         folder = f"{folder}/{mod}"
         own = [f for f in (f"{folder}.rs", f"{folder}/mod.rs") if os.path.isfile(f)]
-        name = _declared(files, mod, ";" if own else r"\{")
-        if not name:
+        end = ";" if own else r"\{"  # the module is in a file of its own, or right there
+        for file in files:
+            text = _contents(file)  # mask is slow: only for a file that has the name
+            lines = mod in text and re.findall(rf"{MOD_START}((?:r#)?{re.escape(mod)})\s*{end}", mask(text))
+            if lines and not any(PATH_KEY.search(attrs) for attrs, _ in lines):
+                names.append(lines[0][1])
+                break
+        else:
             return None
-        names.append(name)
         files = own or files
     return names
 
@@ -365,29 +378,34 @@ def _follow(roots, folder, mods):
 def _rust_modules(crate, path):
     """(package, names) of the file at path in the checkout whose project dir is crate. package: the folder of the
     nearest Cargo.toml above the file, `.` for crate itself. names: of the modules the file is in, from its crate's root
-    down, none for a crate root; None when no plain `mod` lines lead to it (a #[path], a macro that declares it, or
-    nothing that does): then the path does not say what cargo calls it, if cargo builds it at all."""
+    down, none for a crate root. When no plain `mod` lines lead to it (a #[path], a macro that declares it, or nothing
+    that does), its path does not say what cargo calls it, if cargo builds it at all: names is the path, which no test
+    has for a name, and package is crate."""
     file = pathlib.PurePosixPath(path)
     package = next(p for p in file.parents if os.path.isfile(f"{crate}/{p}/Cargo.toml") or not p.name)
     top, file = f"{crate}/{package}", file.relative_to(package)
-    toml = _contents(f"{top}/Cargo.toml")
-    root = _is_crate_root(str(file), toml)
-    if root and not AUTOTESTS_OFF.search(toml):  # off: a file in tests/ can be a module of one that Cargo.toml names
+    is_root = functools.partial(_is_crate_root, _manifest(top))
+    if is_root(file):
         return package, []
     module = file.parent if file.name == "mod.rs" else file.with_suffix("")
     for folder in module.parents:
-        roots = [f for f in pathlib.Path(top, folder).glob("*.rs") if _is_crate_root(str(folder / f.name), toml)]
+        roots = [f for f in pathlib.Path(top, folder).glob("*.rs") if is_root(folder / f.name)]
         names = _follow(roots, f"{top}/{folder}", module.relative_to(folder).parts)
         if names:
             return package, names
-    return package, [] if root else None
+    return pathlib.PurePosixPath(), [path]
 
 
 def _left_out(crate, package):
-    """whether `cargo test` in the project dir crate leaves out the package in this folder, though it is one of the
-    project's: its Cargo.toml has a package itself, and names this one (a member, a path dependency)"""
-    toml = _contents(f"{crate}/Cargo.toml")
-    return ONE_PACKAGE.match(toml) and any_glob(str(package), QUOTED.findall(toml))
+    """whether `cargo test` in the project dir crate leaves out the package in this folder, though it is a member there
+    or a path dependency. It tests the default-members; without any, the package that is there; with neither, all."""
+    toml = _manifest(crate)
+
+    def named(key):
+        return any_glob(str(package), [folder for folders in key.findall(toml) for folder in QUOTED.findall(folders)])
+
+    left = not named(DEFAULT_MEMBERS) if DEFAULT_MEMBERS.search(toml) else PACKAGE.search(toml)
+    return left and named(MEMBERS)
 
 
 class RustAdapter(Adapter):
@@ -504,17 +522,17 @@ class RustAdapter(Adapter):
 
     def test_argv(self, cmd, path, name):
         """one named test: libtest --exact matches the full mod-qualified name, so one test per run. With no checkout to
-        read, that name is a guess from the path. In one, a file whose modules are not known is asked for by its path, a
-        name no test has: nothing runs, and no other file's test answers for it. A member's module is asked for in its
-        own package, as another package can have a module of that name. Its crate root only when cargo leaves the member
-        out (_left_out): else it is built with what the whole workspace asks for, as ever."""
-        full, where = self.listed_name(path, name), []
+        read (in_crate), that name is a guess from the path. A member's module is asked for in its own package, as
+        another package can have a module of that name. Its crate root only when cargo leaves the member out (_left_out):
+        else it is built with what the whole workspace asks for, as ever."""
+        full, argv = self.listed_name(path, name), shlex.split(cmd)
         if self.modules is not None:
             package, mods = self.modules(path)
-            full = "::".join([path, name] if mods is None else [*mods, name])
-            if package.name and (mods or _left_out(self.crate, package)):
-                where = ["--manifest-path", f"{package}/Cargo.toml"]
-        return shlex.split(cmd) + where + ["--", "--exact", full]
+            full = "::".join([*mods, name])
+            if package.name and "--manifest-path" not in cmd and (mods or _left_out(self.crate, package)):
+                own = [*argv, "--"].index("--")  # what a command has behind its own `--` is for the tests, not for cargo
+                argv[own:own] = ["--manifest-path", f"{package}/Cargo.toml"]
+        return argv + ["--", "--exact", full]
 
     def listed_name(self, path, name):
         """the name libtest lists a test of the file at path (crate-relative) by: its module path from the file, then

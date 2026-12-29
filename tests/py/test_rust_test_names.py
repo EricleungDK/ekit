@@ -158,18 +158,38 @@ class OwnResult(Case):
                 said = [e["problem"] for e in self.red(changed, base, cargo)["entries"] if e["check"] == "R4"]
                 self.assertEqual(said, [f"test `tests::is_one` {FAILED}"])
 
-    def test_without_autotests_a_file_in_tests_can_be_a_module(self):
-        """`autotests = false`: tests/ holds the crates that Cargo.toml names (tests/all.rs) and modules of theirs"""
-        base = {"Cargo.toml": toml("shop", '[[test]]\nname = "all"').replace("edition", "autotests = false\nedition"),
-                "src/lib.rs": one(), "tests/all.rs": "mod shop;\n" + rust_test("in_all"), "tests/shop.rs": one()}
-        cargo = Cargo([{"tests::is_one": "src/lib.rs"}, {"in_all": "tests/all.rs", "shop::tests::is_one": "tests/shop.rs"}])
-        self.assertEqual(self.r4({"tests/shop.rs": one("1", "2"), "tests/all.rs": base["tests/all.rs"].replace(
-            "(1, 1)", "(1, 2)")}, base, cargo), {"tests/all.rs": FAILED, "tests/shop.rs": FAILED})
-
     def test_a_module_below_a_project_dir_gets_its_own_result(self):
         base = {"app/Cargo.toml": toml("app"), "app/src/lib.rs": "mod cart;\n" + one(), "app/src/cart.rs": one()}
         cargo = Cargo([{"tests::is_one": "src/lib.rs", "cart::tests::is_one": "src/cart.rs"}])
         self.assertEqual(self.r4({"app/src/cart.rs": one("1", "2")}, base, cargo, "app"), {"app/src/cart.rs": FAILED})
+
+
+class DiscoveryOff(Case):
+    """`autotests = false`, or `autobins = false`: of the files in tests/, or in src/bin/, cargo builds those alone that
+    Cargo.toml names. The new test fails; src/lib.rs has a passing one of its name."""
+
+    def test_a_file_there_is_a_crate_root_only_when_cargo_toml_names_it(self):
+        test, tool = '[[test]]\nname = "all"\n', '[[bin]]\nname = "tool"\n'
+        for what, auto, tables, files, built, file, said in (
+            ("its table has its name", "tests", test, {}, "tests::is_one", "tests/all.rs", FAILED),
+            ("the same for a binary", "bins", tool, {}, "tests::is_one", "src/bin/tool.rs", FAILED),
+            ("a module of that one", "tests", test, {"tests/all.rs": "mod orders;\n"},
+             "orders::tests::is_one", "tests/orders.rs", FAILED),
+            ("a module of a binary", "bins", tool + 'path = "src/bin/tool.rs"\n', {"src/bin/tool.rs": "mod args;\n"},
+             "args::tests::is_one", "src/bin/args.rs", FAILED),
+            ("a #[path] names it", "tests", test, {"tests/all.rs": '#[path = "orders_v2.rs"]\nmod orders;\n'},
+             "orders::tests::is_one", "tests/orders_v2.rs", NOT_RUN),
+            ("no line declares it", "tests", test, {"tests/all.rs": ""}, None, "tests/orders.rs", NOT_RUN),
+            ("the package has its name", "tests", test, {"tests/all.rs": ""}, None, "tests/shop.rs", NOT_RUN),
+            ("a binary has its name", "tests", test + tool, {"tests/all.rs": ""}, None, "tests/tool.rs", NOT_RUN),
+            ("the table of its name has another file", "tests", '[[test]]\nname = "all"\npath = "qa/all.rs"\n',
+             {"qa/all.rs": ""}, None, "tests/all.rs", NOT_RUN),
+        ):
+            with self.subTest(what):
+                base = {"Cargo.toml": toml("shop", tables).replace("edition", f"# ours\nauto{auto} = false\nedition"),
+                        "src/lib.rs": one(), **files}
+                cargo = Cargo([{"tests::is_one": "src/lib.rs"}, {built: file} if built else {}])
+                self.assertEqual(self.r4({file: one("1", "2")}, base, cargo), {file: said})
 
 
 class RealCargo(Case):
@@ -203,7 +223,14 @@ class NoName(Case):
             ("no line declares it", "src/lost.rs", "// mod lost;\n", {"lost::tests::is_one": "src/lib.rs"}, {}),
             ("a #[path] names it", "src/vat.rs", '#[path = "vat.rs"]\nmod tax;\npub mod vat {}\n',
              {"vat::tests::is_one": "src/lib.rs"}, {}),
-            ("a #[path] gave its name to another file", "src/tax.rs", '#[path = "vat.rs"]\nmod tax;\n',
+            ("a line elsewhere, none in the module above it", "src/cart/old.rs", "mod old;\n",
+             {"cart::old::tests::is_one": "src/old.rs"}, {"src/old.rs": one()}),
+            ("a line in a comment of Cargo.toml", "src/tax.rs", "", {},
+             {"Cargo.toml": PROJECT["Cargo.toml"] + '[[bin]]\nname = "tax"\n# path = "src/tax.rs"\n'}),
+            ("a #[path] gave its name to another file", "src/tax.rs", '#[path = "vat.rs"]\npub(crate) mod tax;\n',
+             {"tax::tests::is_one": "src/vat.rs"}, {"src/vat.rs": one()}),
+            ("one of two lines has a #[path]", "src/tax.rs",
+             '#[cfg(unix)]\n#[path = "vat.rs"]\nmod tax;\n#[cfg(not(unix))]\nmod tax;\n',
              {"tax::tests::is_one": "src/vat.rs"}, {"src/vat.rs": one()}),
             ("the same, on some systems only", "src/tax.rs", '#[cfg_attr(unix, path = "vat.rs")]\npub mod tax;\n',
              {"tax::tests::is_one": "src/vat.rs"}, {"src/vat.rs": one()}),
@@ -236,7 +263,7 @@ class Entry(Case):
 class Command(unittest.TestCase):
     """RustAdapter.test_argv, for the test `x` of a file"""
 
-    def argv(self, files, *asked):
+    def argv(self, files, *asked, cmd="cargo test"):
         """the command after `cargo test` for each file asked for, in a checkout of these files"""
         with tempfile.TemporaryDirectory() as crate:
             for file, text in files.items():
@@ -244,7 +271,7 @@ class Command(unittest.TestCase):
                 with open(os.path.join(crate, file), "wb") as f:
                     f.write(text)
             adapter = RustAdapter().in_crate(crate)
-            return [adapter.test_argv("cargo test", file, "x")[2:] for file in asked]
+            return [adapter.test_argv(cmd, file, "x")[2:] for file in asked]
 
     def test_without_a_checkout_the_path_gives_the_name(self):
         self.assertEqual(RustAdapter().test_argv("cargo test --all-features", "src/cart/mod.rs", "tests::x"),
@@ -258,16 +285,36 @@ class Command(unittest.TestCase):
             ["--", "--exact", "src/lost.rs::x"],  # no test has such a name: nothing runs
             ["--manifest-path", APP, "--", "--exact", "cart::x"]])
 
+    def test_a_command_s_own_options_stay_where_they_are(self):
+        """a member's module: the package's option goes before the command's own `--`, and not beside one of the kind"""
+        files = {APP: b"", "crates/app/src/lib.rs": b"mod cart;\n", "crates/app/src/cart.rs": b""}
+        for options, want in (
+            ("--workspace -- --test-threads=1",
+             ["--workspace", "--manifest-path", APP, "--", "--test-threads=1", "--", "--exact", "cart::x"]),
+            (f"--manifest-path {APP}", ["--manifest-path", APP, "--", "--exact", "cart::x"]),
+            (f"--manifest-path={APP} -q", [f"--manifest-path={APP}", "-q", "--", "--exact", "cart::x"]),
+        ):
+            with self.subTest(options):
+                self.assertEqual(self.argv(files, "crates/app/src/cart.rs", cmd="cargo test " + options), [want])
+
     def test_a_member_s_crate_root_runs_in_its_own_package_where_cargo_test_leaves_members_out(self):
         package, workspace = toml("shop"), '[workspace]\nmembers = ["crates/app"]\n'
         for manifest, alone in (
             (package + workspace, True),
             (package + workspace.replace("app", "*"), True),
             (package + "[dependencies]\napp = { path = './crates/app/' }\n", True),
+            (package + '[dev-dependencies.app]\nversion = "1"\npath = "crates/app"\n', True),
             (workspace + '[workspace.package]\nedition = "2021"\n', False),  # no package there: it runs every member
-            (package + workspace + 'default-members = [".", "crates/app"]\n', False),  # nor is that one alone
-            (package + "[workspace]\n", False),  # no member: cargo refuses the package
+            (package + workspace + 'default-members = ["."]\n', True),
+            (workspace + 'default-members = ["crates/api"]\n', True),
+            (package + workspace + 'default-members = [".", "crates/*"]\n', False),
             ("", False),
+            # it is no member, and cargo refuses it: named in no `members` and by no path dependency
+            (package + "[workspace]\n", False),
+            (package + 'exclude = ["crates/app"]\n[workspace]\n', False),
+            (package + '[workspace]\nmembers = [\n    "crates/api",\n    # "crates/app",\n]\n', False),
+            (package + '[workspace]\n[patch.crates-io]\napp = { path = "crates/app" }\n', False),
+            (package + '[workspace]\n[dependencies]\nserde = "*"\n', False),
         ):
             with self.subTest(manifest):
                 files = {"Cargo.toml": manifest.encode(), APP: b"", "crates/app/tests/it.rs": b""}
