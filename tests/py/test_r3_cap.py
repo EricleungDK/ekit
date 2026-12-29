@@ -552,6 +552,7 @@ with open(os.environ["STUB_LOG"] + ".cwd", "a") as f:
 if args[:1] == ["-B"]:  # the whole suite (mutants.SUITE with this stub for python3)
     if os.environ.get("STUB_PYTEST_HANG"):
         import time
+        open(os.environ["STANDS_STILL"], "w").close()
         time.sleep(30)
     # pytest's JUnit XML, as pytest 9.2.0 writes it: the testsuite's time is the session's
     xml = [a.split("=", 1)[1] for a in args if a.startswith("--junit-xml=")]
@@ -582,6 +583,7 @@ if args[:1] == ["results"]:
 if args[:1] == ["run"] and args[1:] == [spec["list_only"]] and os.environ.get("STUB_LISTING", "early") != "early":
     if os.environ["STUB_LISTING"] == "hang":
         import time
+        open(os.environ["STANDS_STILL"], "w").close()
         time.sleep(30)
     print(os.environ["STUB_LISTING"])  # e.g. mutmut's "Stopping early, ..."
     sys.exit(1)
@@ -644,7 +646,7 @@ class PyCli(PyRepo):
     def cli(self, *args, **env):
         from unittest import mock
         e = {"MECH_TEST_STUB": self.stub, "STUB_LOG": self.log, "STUB_SPEC": self.spec_path, **env}
-        with mock.patch.dict(os.environ, e):
+        with mock.patch.dict(os.environ, e), _kit.early_limits():
             r = _kit.run_cli([*args, "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "python",
                               "--test-paths", "tests/**"])
         self.assertIn(r.returncode, (0, 1), r.stderr)
@@ -1002,12 +1004,14 @@ if not os.environ.get("STUB_NO_LOG"):
     print(f"INFO Instrumented {len(files)} source file(s) with {made} mutant(s)")
 if os.environ.get("STUB_HANG") == "before-report":
     sys.stdout.flush()
+    open(os.environ["STANDS_STILL"], "w").close()
     time.sleep(30)
 os.makedirs(os.path.join("reports", "mutation"), exist_ok=True)
 with open(os.path.join("reports", "mutation", "mutation.json"), "w") as f:
     json.dump({"schemaVersion": "2", "files": files}, f)
 if os.environ.get("STUB_HANG") == "after-report":
     sys.stdout.flush()
+    open(os.environ["STANDS_STILL"], "w").close()
     time.sleep(30)
 sys.exit(0)
 """
@@ -1072,7 +1076,7 @@ class TsCli(unittest.TestCase):
         from unittest import mock
         open(self.log, "w").close()
         e = {"MECH_TEST_STUB": self.stub, "STUB_LOG": self.log, "STUB_SPEC": self.spec_path, **env}
-        with mock.patch.dict(os.environ, e):
+        with mock.patch.dict(os.environ, e), _kit.early_limits():
             r = _kit.run_cli(["mutants", *args, "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack",
                               "ts", "--test-paths", "tests/**"])
         self.assertIn(r.returncode, (0, 1), r.stderr)
