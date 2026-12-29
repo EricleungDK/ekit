@@ -116,6 +116,17 @@ def _show(out, err):
         print(err.rstrip(), file=sys.stderr)
 
 
+def _show_run(out, err, tails):
+    """Print the runner's output, each line that has a tail with it below."""
+    if out.strip():
+        for line in out.rstrip().splitlines():
+            print(line)
+            for t in tails.get(line, ()):
+                print(t)
+    if err.strip():
+        print(err.rstrip(), file=sys.stderr)
+
+
 def _inputs(a):
     """the arguments the engine's `all` and r3-local share: the commits, the stack and the test paths"""
     return (["--repo", a.repo, "--base", a.base_sha, "--head", a.head_sha, "--stack", STACK]
@@ -299,17 +310,6 @@ def scenarios(run, a):
             return NOT_RUN, f"no python3 without pytest here: the venv's python3 exit {rc}: {_last(err, 'no output')}"
         verdict, detail, *why = _scenarios(run, a, py, env)
     return (verdict, f"{detail} ({AS_CI})", *why)
-
-
-def _show_run(out, err, tails):
-    """Print the runner's output, each line that has a tail with it below."""
-    if out.strip():
-        for line in out.rstrip().splitlines():
-            print(line)
-            for t in tails.get(line, ()):
-                print(t)
-    if err.strip():
-        print(err.rstrip(), file=sys.stderr)
 
 
 def _scenarios(run, a, py, env):

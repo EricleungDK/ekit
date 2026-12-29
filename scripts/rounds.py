@@ -81,16 +81,6 @@ def source_line(line, found):
     return verdict, f"{line}: {n} round{'' if n == 1 else 's'}{listed}: {verdict}, round {n + 1}"
 
 
-def bad_key(keys):
-    """Why one of these (kind, key) pairs names no trailer line; None when each does."""
-    for kind, key in keys:
-        if not key:
-            return f"--{kind}: an empty key names nothing"
-        if "\n" in key or "\r" in key:
-            return f"--{kind} {key!r}: a key is one line, with no line break"
-    return None
-
-
 def bad_range(a, base, head):
     """Why a.base..a.head, whose commits are base and head, is not the branch judged; None when it is."""
     if not base:
@@ -119,9 +109,11 @@ def main(argv):
     keys = [("mech", k.strip()) for k in a.mech] + [("finding", k.strip()) for k in a.finding]
     if not (a.source or keys):
         p.error("name the round's --source or a key it fixes (--mech, --finding)")
-    bad = bad_key(keys)
-    if bad:
-        p.error(bad)
+    for kind, key in keys:
+        if not key:
+            p.error(f"--{kind}: an empty key names nothing")
+        if "\n" in key or "\r" in key:
+            p.error(f"--{kind} {key!r}: a key is one line, with no line break")
     base, head = commit_of(a.repo, a.base), commit_of(a.repo, a.head)
     bad = bad_range(a, base, head)
     if bad:

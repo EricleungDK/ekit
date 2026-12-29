@@ -212,19 +212,13 @@ def ci_line(run, wt, branch):
     return _counted(states) or "no checks yet"
 
 
-def _ahead(git, branch):
-    """What the branch has that its pushed branch does not: its upstream, else origin/<branch>, else origin/main."""
-    rc, up, _ = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-    if rc != 0:
-        up = f"origin/{branch}"
-        rc, _, _ = git("rev-parse", "--verify", "--quiet", f"refs/remotes/{up}")
-    if rc == 0:
-        _, n, _ = git("rev-list", "--count", f"{up}..HEAD")
-        return f"{n} ahead of {up}" + (" (all pushed)" if n == "0" else "")
-    if git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main")[0] == 0:
-        _, n, _ = git("rev-list", "--count", "origin/main..HEAD")
-        return f"not pushed; {n} ahead of origin/main"
-    return "not pushed (no origin/main)"
+def _dirty(status):
+    """How many files `git status --porcelain` lists, and the first few by name."""
+    files = [x[3:] for x in status.splitlines() if x.strip()]
+    if not files:
+        return "none"
+    more = f" (+{len(files) - DIRTY_MAX} more)" if len(files) > DIRTY_MAX else ""
+    return f"{len(files)} file(s): {', '.join(files[:DIRTY_MAX])}{more}"
 
 
 def report(run, procs, live, wt):
@@ -248,16 +242,22 @@ def report(run, procs, live, wt):
     if detached:
         lines.append("  commits: detached HEAD (no branch to compare)")
     else:
-        lines.append(f"  commits: {_ahead(git, branch)}")
+        rc, up, _ = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+        if rc != 0:
+            up = f"origin/{branch}"
+            rc, _, _ = git("rev-parse", "--verify", "--quiet", f"refs/remotes/{up}")
+        if rc == 0:
+            _, n, _ = git("rev-list", "--count", f"{up}..HEAD")
+            lines.append(f"  commits: {n} ahead of {up}" + (" (all pushed)" if n == "0" else ""))
+        elif git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main")[0] == 0:
+            _, n, _ = git("rev-list", "--count", "origin/main..HEAD")
+            lines.append(f"  commits: not pushed; {n} ahead of origin/main")
+        else:
+            lines.append("  commits: not pushed (no origin/main)")
     _, last, _ = git("log", "-1", "--format=%cr: %s")
     lines.append(f"  last commit: {last}")
     _, dirty, _ = git("status", "--porcelain", "--untracked-files=all")
-    files = [x[3:] for x in dirty.splitlines() if x.strip()]
-    if files:
-        more = f" (+{len(files) - DIRTY_MAX} more)" if len(files) > DIRTY_MAX else ""
-        lines.append(f"  dirty: {len(files)} file(s): {', '.join(files[:DIRTY_MAX])}{more}")
-    else:
-        lines.append("  dirty: none")
+    lines.append(f"  dirty: {_dirty(dirty)}")
     if isinstance(procs, str):
         lines.append(f"  processes: {procs}")
     else:

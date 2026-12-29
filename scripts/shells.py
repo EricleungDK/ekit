@@ -162,11 +162,13 @@ def git_bash():
     return pick_bash(bash_candidates(os.environ, shutil.which))
 
 
-def _powershell():
-    """Windows PowerShell: on PATH, else where Windows keeps it; None when it is in neither."""
-    p = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
-                     "powershell.exe")
-    return shutil.which("powershell") or (p if os.path.isfile(p) else None)
+def _git_shell(name):
+    """Git for Windows' bash; for `sh`, the sh.exe beside it when there is one. None when there is no bash."""
+    bash = git_bash()
+    if bash and name == "sh":
+        sh = os.path.join(os.path.dirname(bash), "sh.exe")
+        return sh if os.path.isfile(sh) else bash
+    return bash
 
 
 def find(shell):
@@ -177,15 +179,13 @@ def find(shell):
     if exe and os.path.isfile(exe):
         return exe
     if WIN and name in ("bash", "sh"):
-        bash = git_bash()
-        if bash and name == "sh":
-            sh = os.path.join(os.path.dirname(bash), "sh.exe")
-            return sh if os.path.isfile(sh) else bash
-        return bash
+        return _git_shell(name)
     if WIN and name == "cmd":
         return os.environ.get("ComSpec") or shutil.which("cmd")
     if WIN and name == "powershell":
-        return _powershell()
+        p = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
+                         "powershell.exe")
+        return shutil.which("powershell") or (p if os.path.isfile(p) else None)
     return shutil.which(name) if name in KNOWN else None
 
 

@@ -91,28 +91,6 @@ def _baseline(d):
     return (b, None) if ok else (None, "no usable result file")
 
 
-def _shard(d, k, head):
-    """(shard k's envelope, None), or (None, why it is no result for this head)."""
-    name = f"mech-review-mutants-{k}"
-    path = os.path.join(d, name, "mech-review-mutants.json")
-    env = merge.load_envelope(path)
-    if not os.path.exists(path):
-        return None, f"no artifact {name}"
-    if env is None:
-        return None, "no usable result file"
-    if env["head"] != head:
-        return None, f"result is for an older head, not {head}"
-    if not isinstance(env["checks"], dict) or "R3" not in env["checks"]:
-        return None, "result has no R3 check"
-    return env, None
-
-
-def _r3_line(c):
-    """What a shard's R3 check says: its status, note and, when it is known, its wall time."""
-    wall = (c.get("timing") or {}).get("wall_s")
-    return f"{c['status']}: {c['note']}" + (f" (wall {wall} s)" if wall is not None else "")
-
-
 def mutants_env(d, jobs, ends):
     """(R3 envelope or None, shard lines, R3 line override or None), as the report job's merge step builds it.
     jobs: {job name suffix: conclusion} from `gh run view`, or None (--dir: unknown). ends: (base, head) of the run."""
@@ -131,12 +109,22 @@ def mutants_env(d, jobs, ends):
     n = b["count"] if b is not None and b["run"] else 0
     shards, reasons, lines = {}, {}, []
     for k in range(n):
-        env, why = _shard(d, k, b["head"])
-        if why:
-            reasons[k] = why
+        name = f"mech-review-mutants-{k}"
+        path = os.path.join(d, name, "mech-review-mutants.json")
+        env = merge.load_envelope(path)
+        if not os.path.exists(path):
+            reasons[k] = f"no artifact {name}"
+        elif env is None:
+            reasons[k] = "no usable result file"
+        elif env["head"] != b["head"]:
+            reasons[k] = f"result is for an older head, not {b['head']}"
+        elif not isinstance(env["checks"], dict) or "R3" not in env["checks"]:
+            reasons[k] = "result has no R3 check"
         else:
             shards[k] = env
-            lines.append(f"  shard {k}/{n}: {_r3_line(env['checks']['R3'])}")
+            c = env["checks"]["R3"]
+            wall = (c.get("timing") or {}).get("wall_s")
+            lines.append(f"  shard {k}/{n}: {c['status']}: {c['note']}" + (f" (wall {wall} s)" if wall is not None else ""))
             continue
         lines.append(f"  shard {k}/{n}: no result ({reasons[k]})")
     if merged is not None:

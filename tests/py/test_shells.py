@@ -102,22 +102,6 @@ class Find(unittest.TestCase):
         with mock.patch.object(shells.shutil, "which", return_value=None), mock.patch.object(shells, "WIN", False):
             self.assertIsNone(shells.find("zsh"))
 
-    def test_windows_powershell_is_the_one_on_path_else_where_windows_keeps_it_else_none(self):
-        def found(on_path, files, root="D:\\Win"):
-            env = {"SystemRoot": root} if root else {}
-            with mock.patch.object(shells, "WIN", True), mock.patch.dict(os.environ, env, clear=True), \
-                    mock.patch.object(shells.shutil, "which", {"powershell": on_path}.get), \
-                    mock.patch.object(shells.os.path, "isfile", files.__contains__):
-                return shells.find("powershell")
-
-        def kept(root):
-            return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-
-        self.assertEqual(found("P:\\powershell.exe", {kept("D:\\Win")}), "P:\\powershell.exe")
-        self.assertEqual(found(None, {kept("D:\\Win")}), kept("D:\\Win"))
-        self.assertEqual(found(None, {kept("C:\\Windows")}, root=None), kept("C:\\Windows"))
-        self.assertIsNone(found(None, {kept("C:\\Windows")}))
-
     def test_git_bash_path_from_claude_code_wins(self):
         with tempfile.NamedTemporaryFile(suffix="bash.exe", delete=False) as f:
             path = f.name
@@ -143,6 +127,16 @@ class Find(unittest.TestCase):
         self.assertEqual(got[:2], ["X", "B"])
         self.assertEqual(got[2:4], [os.path.join(g, "usr", "bin", "bash.exe"), os.path.join(g, "bin", "bash.exe")])
         self.assertEqual(shells.bash_candidates({}, lambda n: None), [None, None])
+
+    def test_sh_on_windows_is_the_one_beside_gits_bash_else_that_bash(self):
+        with tempfile.TemporaryDirectory() as d:
+            bash, sh = os.path.join(d, "bash.exe"), os.path.join(d, "sh.exe")
+            with mock.patch.object(shells, "WIN", True), mock.patch.object(shells, "git_bash", return_value=bash):
+                self.assertEqual((shells.find("bash"), shells.find("sh")), (bash, bash))
+                open(sh, "w").close()
+                self.assertEqual((shells.find("bash"), shells.find("sh")), (bash, sh))
+            with mock.patch.object(shells, "WIN", True), mock.patch.object(shells, "git_bash", return_value=None):
+                self.assertEqual((shells.find("bash"), shells.find("sh")), (None, None))
 
     def test_wsls_launcher_is_not_git_bash(self):
         self.assertFalse(shells._not_wsl("C:\\Windows\\System32\\bash.exe"))

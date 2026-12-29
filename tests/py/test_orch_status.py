@@ -145,6 +145,11 @@ class Dirty(Repos):
         write(self.wt, "new.py")
         self.assertIn("  dirty: 2 file(s): a.py, new.py", self.status().stdout.splitlines())
 
+    def test_five_dirty_files_are_all_named_with_none_more(self):
+        for i in range(5):
+            open(os.path.join(self.wt, f"f{i}.txt"), "w").close()
+        self.assertIn("  dirty: 5 file(s): f0.txt, f1.txt, f2.txt, f3.txt, f4.txt", self.status().stdout.splitlines())
+
     def test_many_dirty_files_are_cut_at_five(self):
         for i in range(7):
             write(self.wt, f"f{i}.py")

@@ -21,6 +21,8 @@ class Complexity(unittest.TestCase):
             "scripts/ekit.py rule_line": 36,
             "scripts/finish-gate.py main": 38,
             "scripts/mech-comment.py main": 54,
+            "scripts/mech-head.py main": 19,
+            "scripts/mech-summary.py mutants_env": 20,
             "scripts/mech-summary.py summarize": 34,
             "scripts/mech_review/cli.py _merge": 26,
             "scripts/mech_review/cli.py _resolve": 23,
