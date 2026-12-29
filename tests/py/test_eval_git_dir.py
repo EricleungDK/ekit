@@ -273,7 +273,6 @@ class Patterns(unittest.TestCase):
 class Timing(unittest.TestCase):
     """how the two speed tests above time a search (#293)"""
 
-    @unittest.skipIf(_kit.WIN, "Windows counts CPU time in steps of 16 ms")
     def test_the_time_a_search_waits_is_not_its_own(self):
         waits = {"python": "time.sleep(0.5) or p.search(t)",
                  "node": "(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500), p.test(t))"}
