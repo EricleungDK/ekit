@@ -58,6 +58,7 @@ class Markers(unittest.TestCase):
         text = 'suite("S", { test("a") test("b", {}) }) test()'
         self.assertEqual(self.marks(text, min_args=2), [("S > a", ["ignore"]), ("S > b", []), ("", ["ignore"])])
         self.assertEqual(self.marks(text), [("S > a", []), ("S > b", []), ("", [])])
+        self.assertEqual(self.marks('suite({ test("b", {}) })', min_args=2), [('{ test("b", {}) } > b', [])])
 
     def test_a_table_modifier_takes_the_call_after_its_table(self):
         self.assertEqual(self.marks('test.each("t")("a", {}) test.each("no call after it")',
