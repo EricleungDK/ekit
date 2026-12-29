@@ -592,6 +592,7 @@ class TestRun(unittest.TestCase):
                                        ': > "$STANDS_STILL"; sleep 30\n')
         self.assertEqual((code, doc["scenarios"][0]["reason"]), (1, "timeout after 1s"))
         self.assertLess(time.time() - t0 + sum(early.cut), 20)
+        self.assertLess(sum(early.cut), 4)  # with a longer limit the child would have left its file
         self.assertEqual(_kit.left_running(mark + ".pid"), [])
         self.assertFalse(os.path.exists(mark))
 
@@ -645,6 +646,7 @@ class TestRun(unittest.TestCase):
         self.assertEqual((code, out, doc["scenarios"][0]["reason"]),
                          (1, "FAIL one: timeout after 1s\nFAIL: 0/1 scenarios\n", "timeout after 1s"))
         self.assertLess(time.time() - t0 + sum(early.cut), 20)
+        self.assertLess(sum(early.cut), 4)  # with a longer limit the child would have left its file
         with open(doc["scenarios"][0]["failed_transcript"], "rb") as f:
             text = f.read()
         self.assertTrue(text.startswith(b"command: python run.py\n"), text)
