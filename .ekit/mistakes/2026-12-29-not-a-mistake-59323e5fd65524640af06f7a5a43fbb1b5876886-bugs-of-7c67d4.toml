@@ -1,0 +1,6 @@
+result = "Not a mistake: 59323e5fd65524640af06f7a5a43fbb1b5876886: bugs of the task in the first version (an n/a run took the place of a failed run on the same files; the main checkout rested on a unit that was red itself); review found them, no step was skipped"
+mistake = "bugs of the task in the first version (an n/a run took the place of a failed run on the same files; the main checkout rested on a unit that was red itself); review found them, no step was skipped"
+evidence = "review of c9084db (#298), each reproduced in real worktrees: 2 wrong before, 0 wrong after"
+rounds = ["59323e5fd65524640af06f7a5a43fbb1b5876886"]
+date = "2026-12-29"
+branch = "claude/ticket-298-own-files"
