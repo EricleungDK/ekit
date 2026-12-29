@@ -5,8 +5,9 @@ a mutant with its slowest test alone. mutmut's limit on them all stays, and the 
 the same status, neither caught nor missed.
 
 mutmut's python runs this file in place of mutmut's program: it wraps two of mutmut's methods, then runs the program. A
-mutant's process writes when its test began into memory it shares with mutmut, and mutmut looks once a second. Nothing a
-test could see is added to its process: no thread, no signal handler, no variable."""
+mutant's process counts the starts and ends of its tests in memory it shares with mutmut, and mutmut looks once a second.
+Nothing a test could see is added to its process: no thread, no signal handler, no variable. Nor is a clock read there: a
+test may have replaced it, or set it to another day."""
 import functools
 import mmap
 import os
@@ -21,14 +22,16 @@ FLOOR = 60  # seconds: no test is stopped sooner, however short its mutant's tes
 
 
 def look(running, watched, now):
-    """ends each mutant whose test began too long ago. running: the processes mutmut waits for; watched: process ->
-    (when its test began, 0 between tests; its limit), without the ones that are over"""
-    for pid, (began, limit) in list(watched.items()):
-        start = began[0]  # read once: the test may end right after
-        if pid in running and not (start and now - start > limit):
-            continue
-        del watched[pid]
-        if pid in running:
+    """ends each mutant that is in one test for too long. running: the processes mutmut waits for; watched: process ->
+    (the count of its tests' starts and ends: odd in a test; its limit; the count at the last look that found another
+    one, and when that was), without the ones that are over"""
+    for pid, (count, limit, seen, since) in list(watched.items()):
+        if pid not in running:
+            del watched[pid]
+        elif count[0] != seen:
+            watched[pid] = count, limit, count[0], now
+        elif seen % 2 and now - since > limit:
+            del watched[pid]
             try:
                 os.kill(pid, signal.SIGXCPU)  # as mutmut ends one
             except ProcessLookupError:  # it ended just now
@@ -48,30 +51,30 @@ def watching(submit, durations, config):
 
     def watched_submit(runner, mutant_name, tests, *args):
         # only the call of a test is timed, as in mutmut's durations: a fixture has mutmut's limit alone
-        began = runner.test_runner.began = memoryview(mmap.mmap(-1, 8)).cast("d")
+        count = runner.test_runner.count = memoryview(mmap.mmap(-1, 8)).cast("Q")
         before = set(runner._running)
         submit(runner, mutant_name, tests, *args)
         alone = [(durations()[test] + config().timeout_constant) * config().timeout_multiplier for test in tests]
         limit = max([FLOOR, *alone])  # mutmut's, for a mutant with the slowest test alone
         if not threads:  # not sooner: mutmut too starts its thread after its first fork
             threads.append(start_new_thread(keep_looking, (runner._running, watched)))
-        watched.update((pid, (began, limit)) for pid in set(runner._running) - before)
+        watched.update((pid, (count, limit, 0, None)) for pid in set(runner._running) - before)
     return watched_submit
 
 
 def timing(run_tests):
-    """mutmut's run_tests that writes when each test of a mutant begins and ends"""
+    """mutmut's run_tests that counts when a test of a mutant starts and when it ends"""
     def timed_run_tests(runner, *, mutant_name, tests):
         if mutant_name is not None:  # its own process: what is set here goes with it
             import pytest
 
-            class Began:
+            class Count:
                 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
                 def pytest_runtest_call(self):
-                    runner.began[0] = monotonic()
+                    runner.count[0] += 1
                     yield
-                    runner.began[0] = 0
-            runner.execute_pytest = functools.partial(runner.execute_pytest, plugins=[Began()])
+                    runner.count[0] += 1
+            runner.execute_pytest = functools.partial(runner.execute_pytest, plugins=[Count()])
         return run_tests(runner, mutant_name=mutant_name, tests=tests)
     return timed_run_tests
 

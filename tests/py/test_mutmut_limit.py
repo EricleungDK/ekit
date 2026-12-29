@@ -126,9 +126,9 @@ class Ended(unittest.TestCase):
         runner._running[proc.pid] = name
 
     def mutant(self, *tests):
-        """(the process of one more mutant with these tests, when its test began)"""
+        """(the process of one more mutant with these tests, the count of their starts and ends)"""
         self.submit(self.runner, "x", list(tests), 30, 10.5)
-        return self.procs[-1], self.runner.test_runner.began
+        return self.procs[-1], self.runner.test_runner.count
 
     def look(self, now):
         [(_, (running, watched))] = self.threads
@@ -141,8 +141,9 @@ class Ended(unittest.TestCase):
         return proc.wait() if proc.pid in [pid for pid, _ in self.sent] else None
 
     def test_a_test_past_the_limit_of_the_slowest_ends_the_mutant(self):
-        proc, began = self.mutant("a", "b", "c")
-        began[0] = 1000.0
+        proc, count = self.mutant("a", "b", "c")
+        count[0] = 1
+        self.look(1000.0)
         self.assertIn(proc.pid, self.look(1150.0))  # 15 times 9 seconds and one
         self.assertIsNone(self.end(proc))
         self.assertEqual(self.look(1150.5), {})
@@ -151,58 +152,68 @@ class Ended(unittest.TestCase):
 
     def test_no_test_is_ended_within_a_minute(self):
         for tests in (("b", "c"), ()):
-            proc, began = self.mutant(*tests)
-            began[0] = 1000.0
-            self.look(1060.0)
+            proc, count = self.mutant(*tests)
+            count[0] = 1
+            for now in (1000.0, 1060.0):
+                self.look(now)
             self.assertIsNone(self.end(proc))
             self.look(1060.5)
             self.assertEqual(self.end(proc), -signal.SIGXCPU)
             del self.runner._running[proc.pid]
 
     def test_between_two_tests_nothing_ends(self):
-        proc, began = self.mutant("b")
-        self.assertEqual(list(began), [0.0])
-        self.assertIn(proc.pid, self.look(1e9))
+        proc, count = self.mutant("b")
+        self.assertEqual(list(count), [0])
+        for tests in (0, 2):
+            count[0] = tests
+            for now in (1000.0, 1e9):
+                self.assertIn(proc.pid, self.look(now))
         self.assertIsNone(self.end(proc))
 
-    def test_each_mutant_has_its_own_time_and_one_thread_looks_at_all(self):
+    def test_each_test_has_the_whole_limit(self):
+        proc, count = self.mutant("b")
+        for test, now in ((1, 1000.0), (3, 1059.0), (3, 1119.0), (5, 1120.0), (5, 1180.0)):  # each within a minute
+            count[0] = test
+            self.assertIn(proc.pid, self.look(now))
+        self.assertIsNone(self.end(proc))
+        self.assertEqual(self.look(1180.5), {})
+        self.assertEqual(self.end(proc), -signal.SIGXCPU)
+
+    def test_each_mutant_has_its_own_count_and_one_thread_looks_at_all(self):
         (first, one), (second, two), (third, three) = self.mutant("a"), self.mutant("b"), self.mutant("b")
-        one[0], two[0], three[0] = 1000.0, 1000.0, 1050.0
+        one[0] = two[0] = 1
+        self.look(1000.0)
+        three[0] = 1
+        self.look(1050.0)
         self.assertEqual(sorted(self.look(1061.0)), sorted([first.pid, third.pid]))
         self.assertEqual([self.end(p) for p in (first, second, third)], [None, -signal.SIGXCPU, None])
         self.assertEqual([function for function, _ in self.threads], [mutmut_limit.keep_looking])
 
-    def test_a_test_that_ends_during_the_look_ends_nothing(self):
-        proc, _ = self.mutant("b")
-        reads = [1000.0, 0.0]  # it began, and ends right after the first read
-        began = type("Began", (), {"__getitem__": lambda self, i: reads.pop(0)})()
-        watched = {proc.pid: (began, 60)}
-        mutmut_limit.look(self.runner._running, watched, 1001.0)
-        self.assertEqual((list(watched), self.sent), ([proc.pid], []))
-
     def test_a_process_that_is_over_is_left_alone(self):
         (first, one), (second, two) = self.mutant("b"), self.mutant("b")
-        one[0] = two[0] = 1000.0
+        one[0] = two[0] = 1
+        self.look(1000.0)
         del self.runner._running[first.pid]  # mutmut has its result: the number may be another process by now
         self.assertEqual(self.look(2000.0), {})
         self.assertEqual([self.end(p) for p in (first, second)], [None, -signal.SIGXCPU])
 
     def test_a_process_that_ends_just_now_stops_no_look(self):
         (first, one), (second, two) = self.mutant("b"), self.mutant("b")
-        one[0] = two[0] = 1000.0
+        one[0] = two[0] = 1
+        self.look(1000.0)
         first.kill()
         first.wait()
         self.assertEqual(self.look(2000.0), {})
         self.assertEqual(self.end(second), -signal.SIGXCPU)
 
-    def test_a_process_shares_the_time_with_the_one_that_looks(self):
-        _, began = self.mutant("b")
+    def test_a_process_shares_its_count_with_the_one_that_looks(self):
+        _, count = self.mutant("b")
         child = os.fork()
         if not child:
-            began[0] = 7.5
+            count[0] = 7
             os._exit(0)
         os.waitpid(child, 0)
-        self.assertEqual(list(began), [7.5])
+        self.assertEqual(list(count), [7])
 
 
 class Looking(unittest.TestCase):
@@ -219,7 +230,6 @@ class Looking(unittest.TestCase):
                 self.assertRaises(KeyboardInterrupt):
             mutmut_limit.keep_looking("running", "watched")
         self.assertEqual(done, [1, ("running", "watched", 5.0), 1, ("running", "watched", 5.0), 1])
-
 
     def test_it_looks_when_a_conftest_replaced_threads_and_sleep(self):  # gevent's patch_all, a sleep that does nothing
         looked = threading.Event()
@@ -249,36 +259,34 @@ class Timed(unittest.TestCase):
         fake = mock.patch.dict(sys.modules, {"pytest": types.SimpleNamespace(hookimpl=hookimpl)})
         fake.start()
         self.addCleanup(fake.stop)
-        self.runner = types.SimpleNamespace(began=[0.0], execute_pytest=lambda *a, **kw: self.runs.append((a, kw)) or 3)
+        self.runner = types.SimpleNamespace(count=[0], execute_pytest=lambda *a, **kw: self.runs.append((a, kw)) or 3)
 
         def run_tests(runner, *, mutant_name, tests):
             return runner.execute_pytest([mutant_name, *tests])
         self.run_tests = mutmut_limit.timing(run_tests)
 
-    def test_a_mutants_tests_are_timed_one_by_one(self):
+    def test_the_starts_and_ends_of_a_mutants_tests_are_counted(self):
         self.assertEqual(self.run_tests(self.runner, mutant_name="m", tests=["a"]), 3)
         [((params,), options)] = self.runs
         [plugin] = options.pop("plugins")
         self.assertEqual((params, options), (["m", "a"], {}))
         self.assertEqual(self.hook, {"hookwrapper": True, "tryfirst": True})
-        for now in (5.0, 9.0):
-            with mock.patch.object(mutmut_limit, "monotonic", lambda now=now: now):
-                call = plugin.pytest_runtest_call()
-                self.assertIsNone(next(call))
-            self.assertEqual(self.runner.began, [now])
+        for test in (1, 3):
+            call = plugin.pytest_runtest_call()
+            self.assertIsNone(next(call))
+            self.assertEqual(self.runner.count, [test])
             self.assertRaises(StopIteration, next, call)
-            self.assertEqual(self.runner.began, [0])
+            self.assertEqual(self.runner.count, [test + 1])
 
-    def test_a_clock_the_test_replaced_is_not_read(self):
+    def test_no_clock_is_read_there(self):  # the test may have replaced it, or set it to 1970
         self.run_tests(self.runner, mutant_name="m", tests=["a"])
-        call = self.runs[0][1]["plugins"][0].pytest_runtest_call()
-        before = time.monotonic()
-        with mock.patch.object(time, "monotonic", side_effect=[10.0]) as clock:
-            next(call)
-        self.assertEqual(clock.call_count, 0)
-        self.assertTrue(before <= self.runner.began[0] <= time.monotonic())
+        clocks = ["monotonic", "perf_counter", "time"]
+        with mock.patch.multiple(time, **{name: mock.DEFAULT for name in clocks}) as patched, \
+                mock.patch.object(mutmut_limit, "monotonic") as own:
+            list(self.runs[0][1]["plugins"][0].pytest_runtest_call())
+        self.assertEqual([clock.call_count for clock in [own, *patched.values()]], [0] * 4)
 
-    def test_the_clean_run_is_not_timed(self):
+    def test_the_clean_run_is_not_counted(self):
         self.assertEqual(self.run_tests(self.runner, mutant_name=None, tests=["a"]), 3)
         self.assertEqual(self.runs, [(([None, "a"],), {})])
 
