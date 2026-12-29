@@ -628,7 +628,8 @@ class OwnFiles(Checkouts):
 
 
 class RunsKept(Checkouts):
-    """The store keeps the latest runs of a command per checkout, here two (KEEP_TREES)."""
+    """The store keeps the latest runs of a command: here two (KEEP_TREES) of each checkout, and two of all removed
+    worktrees together."""
 
     def setUp(self):
         super().setUp()
@@ -661,7 +662,7 @@ class RunsKept(Checkouts):
         git(self.good, "checkout", "-q", "a.txt")
         self.assertEqual(self.check(self.good), self.green("passed on these files"))
 
-    def test_removed_worktrees_runs_are_dropped_before_the_checkouts_own(self):
+    def test_the_runs_of_removed_worktrees_never_push_out_the_checkouts_own(self):
         """the main checkout's failed run is older than theirs: dropped, it would leave the main checkout to `good`"""
         self.assertEqual(self.run_cmd(self.OK), 1)
         for name in ("one", "two"):  # as many as the store keeps
@@ -676,13 +677,41 @@ class RunsKept(Checkouts):
         git(self.repo, "checkout", "-q", "a.txt")  # the files of its first run again
         self.assertEqual(self.check(), self.red("the run exited 1", self.OK))
 
-    def test_a_removed_worktrees_runs_are_dropped_by_later_ones(self):
+    def test_the_checkouts_own_runs_never_push_out_a_removed_worktrees(self):
+        """a merged unit's pass is the only record of the files the main checkout has now"""
         self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
         git(self.repo, "worktree", "remove", "--force", self.good)
         self.run_on_other_files(self.repo)
         git(self.repo, "checkout", "-q", "a.txt")
         self.put("ok.txt")  # the files the removed worktree passed on
+        self.assertEqual(self.check(), self.green("passed on these files"))
+
+    def test_a_failure_a_removed_worktree_repeated_on_the_same_files_stays(self):
+        """its run took the place of the main checkout's: dropped, it would leave the main checkout to `good`"""
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        removed = self.worktree("one")  # the main checkout's files
+        self.assertEqual(self.run_cmd(self.OK, repo=removed), 1)
+        git(self.repo, "worktree", "remove", "--force", removed)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.run_on_other_files(self.repo)
+        git(self.repo, "checkout", "-q", "a.txt")
         self.assertEqual(self.check(), self.red("the run exited 1", self.OK))
+
+    def test_of_all_removed_worktrees_the_latest_runs_are_kept(self):
+        for name in ("one", "two", "three"):  # one more than the store keeps
+            removed = self.worktree(name)
+            self.put("ok.txt", repo=removed)
+            self.put(f"{name}.txt", repo=removed)
+            self.assertEqual(self.run_cmd(self.OK, repo=removed), 0)
+            git(self.repo, "worktree", "remove", "--force", removed)
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        self.put("ok.txt")
+        forgotten = self.red("the files changed since the passing run", self.OK)
+        for name, said in (("two", self.green("passed on these files")), ("one", forgotten)):
+            with self.subTest(name):  # the main checkout with the files of that worktree
+                self.put(f"{name}.txt")
+                self.assertEqual(self.check(), said)
+                os.remove(os.path.join(self.repo, f"{name}.txt"))
 
 
 class NotRunHere(Checkouts):
@@ -727,6 +756,17 @@ class NotRunHere(Checkouts):
         self.install(self.repo, 1)
         self.assertEqual(self.run_cmd(self.TOOL), 1)
         self.assertEqual(self.run_cmd(self.TOOL, repo=self.worktree("new")), 5)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.TOOL))
+
+    def test_a_failed_run_stays_so_when_it_is_the_oldest_the_store_keeps(self):
+        self.install(self.repo, 1)
+        with mock.patch.object(tv, "KEEP_TREES", 2):
+            self.assertEqual(self.run_cmd(self.TOOL), 1)
+            self.edit()
+            self.assertEqual(self.run_cmd(self.TOOL), 1)
+            git(self.repo, "checkout", "-q", "a.txt")
+            os.remove(os.path.join(self.repo, "bin", "tool298"))
+            self.assertEqual(self.run_cmd(self.TOOL), 5)
         self.assertEqual(self.check(), self.red("the run exited 1", self.TOOL))
 
     def test_a_pass_goes_when_a_later_run_on_the_same_files_cannot_run_it(self):

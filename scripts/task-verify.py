@@ -137,7 +137,7 @@ def runs_of(top):
     return load(os.path.join(store(top), "verify.json"), list)
 
 
-KEEP_TREES = 20  # runs of a command kept per checkout, the latest ones
+KEEP_TREES = 20  # the latest runs of a command kept, per checkout; the removed worktrees count as one
 
 
 def ran_in(top, run):
@@ -145,18 +145,25 @@ def ran_in(top, run):
     return os.path.realpath(run["top"]) == os.path.realpath(top)
 
 
+def too_old(runs, new):
+    """Those of `runs`, oldest first, that the store forgets when the run `new` comes in: of its command, the oldest ones
+    in its checkout and in all removed worktrees together, KEEP_TREES each. None on the tree of `new`."""
+    others = [r for r in runs if r["cmd"] == new["cmd"] and r["tree"] != new["tree"]]
+    mine = [r for r in others if ran_in(new["top"], r)]
+    gone = [r for r in others if r not in mine and not os.path.isdir(r["top"])]
+    return mine[:max(0, len(mine) + 1 - KEEP_TREES)] + gone[:-KEEP_TREES]
+
+
 def record(top, cmd, rc, shell=None, na=None):
     """Replaces the earlier run of `cmd` on the same tree (one record per tree, whichever worktree ran it); runs on
-    other trees stay, KEEP_TREES per checkout: one's runs never push out another's (a removed worktree's count with this
-    one's, and go first). na: why it could not run here (rc None); such a run says nothing about the files, so a failed
-    one on them stays."""
+    other trees stay, KEEP_TREES per checkout and as many of all removed worktrees together: one's runs never push out
+    another's. na: why it could not run here (rc None); such a run says nothing about the files, so a failed one on them
+    stays."""
     run = {"cmd": cmd, "top": top, "tree": tree(top), "rc": rc, "shell": shell}
     if na:
         run["na"] = na
     runs = [r for r in runs_of(top) if (r["cmd"], r["tree"]) != (cmd, run["tree"]) or na and r["rc"]]
-    mine = [r for r in runs if r["cmd"] == cmd and (ran_in(top, r) or not os.path.isdir(r["top"]))]
-    mine.sort(key=lambda r: ran_in(top, r))  # the removed worktrees' first, each oldest first
-    drop = mine[:max(0, len(mine) + 1 - KEEP_TREES)]
+    drop = too_old(runs, run)
     runs = [r for r in runs if not any(r is d for d in drop)] + [run]
     save(os.path.join(store(top), "verify.json"), runs)
 

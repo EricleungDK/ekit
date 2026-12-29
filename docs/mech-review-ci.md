@@ -1028,8 +1028,8 @@ ekit's own development (not part of the plugin): `python3 scripts/ci-local.py --
     - pass counts for its tree, whichever checkout ran it;
     - a command whose last run on the files as they are failed is not green, whatever passed on other files; an n/a run takes no failed run's place;
     - with no run on them, the main checkout alone rests on a pass in a linked worktree while that worktree is unchanged and the pass still counts there (`passed in the worktree <path>, unchanged since`); a linked worktree needs a run on its own files;
-    - the store keeps the 20 latest runs of a command per checkout; removed worktrees' runs count with those of the checkout that runs the command next, and are dropped before them;
-    - `task-verify.py covers '<unit command>' -- <full suite>` declares a covering command: its pass counts for the unit's too, unless the unit's own command failed later on the same files; its failed run counts when the unit's own has no pass on them (never inferred: undeclared, both run).
+    - the store keeps the 20 latest runs of a command per checkout, and 20 of all removed worktrees together;
+    - `task-verify.py covers '<unit command>' -- <full suite>` declares a covering command: its pass counts for the unit's too, unless the unit's own command failed later on the same files; its failed run counts when neither the unit's own command nor another covering one passed on them (never inferred: undeclared, both run).
   - The step passes only on exit 0 and a `PASS: n/n scenarios` verdict line (above any `N of M features working` line) with n > 0.
 
 Each step ends `<step>: passed|failed|not run here: <detail>`.
