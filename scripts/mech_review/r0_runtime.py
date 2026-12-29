@@ -200,6 +200,13 @@ def _words(cmd):
         return []
 
 
+def _own_version(tool, part, words):
+    """the version args an adapter file declares for its R3 tool, when words is that tool's command; None for none"""
+    if part == "r3" and tool.get("command") and _words(tool["command"])[:1] == words[:1]:
+        return tool.get("version")
+    return None
+
+
 def probes(adapter, part, cmds):
     """[(argv, from a file: True, or "tool" for an adapter file's R3 tool)] the version probes of a part: a built-in's fixed argv (and for ts's r3, `--version` after
     an absolute --mutants-cmd's program), or for an adapter file `--version` after the program of each command it
@@ -218,8 +225,7 @@ def probes(adapter, part, cmds):
         if not words or words[0] in seen:
             continue
         seen.add(words[0])
-        version = tool.get("version") if part == "r3" and tool.get("command") and \
-            _words(tool["command"])[:1] == words[:1] else None
+        version = _own_version(tool, part, words)
         out.append(([words[0]] + list(version or ["--version"]), "tool" if part == "r3" else True))
     return out
 

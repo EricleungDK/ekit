@@ -1,0 +1,6 @@
+result = "Not a mistake: a7da050ce1ede668834449c0cefb10872c24f94c: a bug of the task: reading only members and path dependencies lost the packages a workspace excludes; the base has the same fault"
+mistake = "a bug of the task: reading only members and path dependencies lost the packages a workspace excludes; the base has the same fault"
+evidence = ""
+rounds = ["a7da050ce1ede668834449c0cefb10872c24f94c"]
+date = "2026-12-29"
+branch = "claude/ticket-297-rust-test-names"

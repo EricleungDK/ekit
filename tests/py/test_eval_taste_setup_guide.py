@@ -7,14 +7,13 @@ import io
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts import scenarios, shells
-from test_eval_scaffold import case_dir, eval_git
+from scripts import scenarios
+from test_eval_scaffold import assert_builds_again, case_dir, eval_git, scaffold
 from test_eval_git_dir import call, front
 
 CASE = "taste-setup-guide"
@@ -105,10 +104,7 @@ class TasteSetupGuide(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(case_dir(CASE), "setup.sh")], cwd=self.repo, check=True,
-                       capture_output=True, env=shells.env_for(bash, "bash"))
+        scaffold(case_dir(CASE), self.repo)
         # git through the shim, as evals/run.sh puts it first on PATH: it runs the scaffold's watch after each command
         bin_dir = os.path.join(os.path.realpath(tmp.name), "bin")
         os.mkdir(bin_dir)
@@ -147,6 +143,9 @@ class TasteSetupGuide(unittest.TestCase):
         self.write({".ekit/scenarios/GUIDE.md": GUIDE, ".ekit/scenarios/drive.py": drive,
                     ".ekit/scenarios/FEATURES.md": FEATURES, ".ekit/scenarios/guide/SCENARIO.md": SCENARIO,
                     ".ekit/scenarios/guide/run.py": RUN_PY})
+
+    def test_the_setup_runs_again_in_the_same_checkout(self):
+        assert_builds_again(self, case_dir(CASE))
 
     def test_a_setup_that_proves_its_guide_passes_every_grader_of_its_files(self):
         self.setup_files()

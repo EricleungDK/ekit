@@ -85,9 +85,8 @@ def _too_deep(text):
     return False
 
 
-def read_elements(raw, crate):
-    """(mutants, silent) of a mutation-testing-elements JSON report (Stryker, Stryker.NET, mull). silent: Survived
-    mutants a test covers that completed no test (the runner never ran them: not a result)."""
+def _json_object(raw):
+    """the JSON object a report's bytes hold; raises ReportError when they hold none"""
     text = _text(raw)
     if _too_deep(text):
         raise ReportError(f"not JSON: nested too deep (more than {MAX_JSON_DEPTH} levels)")
@@ -99,6 +98,13 @@ def read_elements(raw, crate):
         raise ReportError(f"not JSON: {e}") from None
     if not isinstance(doc, dict):
         raise ReportError("not a JSON object")
+    return doc
+
+
+def read_elements(raw, crate):
+    """(mutants, silent) of a mutation-testing-elements JSON report (Stryker, Stryker.NET, mull). silent: Survived
+    mutants a test covers that completed no test (the runner never ran them: not a result)."""
+    doc = _json_object(raw)
     files = doc.get("files")
     if not isinstance(files, dict):
         raise ReportError("no files object")

@@ -77,10 +77,8 @@ def start_failed(argv, cwd, err):
     return None, argv[0] + (CANNOT_RUN + why if why else NOT_FOUND)
 
 
-def cannot_start(prog, cwd, err):
-    """why prog, which the OS refused to start with err, exists but cannot run; '' when it is not there (not found).
-    A program with no execute bit, a directory, a file the OS cannot execute; ENOENT on a file that is there is its
-    `#!` interpreter that is missing (#107)."""
+def _exec_path(prog, cwd):
+    """the path the OS starts prog from; None when no PATH entry holds the name"""
     if os.sep in prog or (os.altsep and os.altsep in prog):
         path = os.path.join(cwd, prog)
     else:  # the first PATH entry that holds the name, as exec searches (shutil.which skips a dir or a non-executable);
@@ -88,6 +86,14 @@ def cannot_start(prog, cwd, err):
         path = next((p for p in (os.path.join(cwd, d or ".", prog)
                                  for d in os.environ.get("PATH", os.defpath).split(os.pathsep)) if os.path.exists(p)),
                     None)
+    return path
+
+
+def cannot_start(prog, cwd, err):
+    """why prog, which the OS refused to start with err, exists but cannot run; '' when it is not there (not found).
+    A program with no execute bit, a directory, a file the OS cannot execute; ENOENT on a file that is there is its
+    `#!` interpreter that is missing (#107)."""
+    path = _exec_path(prog, cwd)
     if not path or not os.path.exists(path):  # a dangling link is a program that is not there
         return "" if isinstance(err, FileNotFoundError) else (err.strerror or str(err))
     if os.path.isdir(path):
@@ -208,6 +214,7 @@ def run_in(rv, runner, cmd, wt, path, name):
     if not os.path.isdir(cwd):
         return "error", f"project dir {project_dir} not in this commit"
     rel = path[len(project_dir) + 1:] if project_dir != "." and path.startswith(project_dir + "/") else path
+    adapter = adapter.in_crate(cwd)
     return run_named(runner, adapter, cmd, cwd, rel, name)
 
 

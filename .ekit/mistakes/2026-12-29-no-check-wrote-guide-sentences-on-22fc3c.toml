@@ -1,0 +1,6 @@
+result = "No check: wrote guide sentences on what cargo does without running each of them on cargo: decidable: whether a guide's sentence is true needs judgment; the review that runs the sentences is what finds it"
+mistake = "wrote guide sentences on what cargo does without running each of them on cargo: decidable: whether a guide's sentence is true needs judgment; the review that runs the sentences is what finds it"
+evidence = "review of 4d4fe95c, rev297.WkWR/findings.py 4a and doc1.py: three guide sentences on cargo's behaviour were not true"
+rounds = ["14bc72abd6eac5a490161ee54cda71814fb3c930"]
+date = "2026-12-29"
+branch = "claude/ticket-297-rust-test-names"
