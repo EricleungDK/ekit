@@ -17,7 +17,6 @@ from scripts.mech_review import mutants, mutmut_limit, mutmut_version
 from scripts.mech_review.gitio import Review, merge_base
 from scripts.mech_review.stack import ADAPTERS
 
-POSIX = hasattr(signal, "SIGXCPU")
 # the files of mutmut 3.8.1 that hold what is wrapped
 FILES = {"configuration": "def config():\n    pass\n", "state": "def state():\n    pass\n", "runners/__init__": "",
          "runners/harness": "class PytestRunner:\n    def run_tests(self):\n        pass\n", "workers/__init__": "",
@@ -92,9 +91,8 @@ class Words(Venv):
         self.assertEqual(self.words("mutmut", "run"), ["mutmut", "run"])
 
 
-@unittest.skipUnless(POSIX, "mutmut and SIGXCPU are POSIX only")
 class Ended(unittest.TestCase):
-    """processes that would run for a minute, each ended by the signal of its limit or not at all"""
+    """processes that would run for ten minutes, each ended by the signal of its limit or not at all"""
 
     def setUp(self):
         self.runner = types.SimpleNamespace(_running={}, test_runner=types.SimpleNamespace())
@@ -118,9 +116,11 @@ class Ended(unittest.TestCase):
     def start(self, runner, name, tests, *rest):
         self.assertEqual(len(self.threads), min(len(self.procs), 1))  # none before the first process is there
         self.given.append((name, tests, rest))
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        self.addCleanup(proc.wait)
+        proc = subprocess.Popen([sys.executable, "-c", "import time; print(flush=True); time.sleep(600)"],
+                                stdout=subprocess.PIPE)
+        self.addCleanup(proc.communicate)
         self.addCleanup(proc.kill)
+        proc.stdout.readline()  # python is up: a signal before that may end it another way
         self.procs.append(proc)
         runner._running[proc.pid] = name
 
@@ -136,17 +136,17 @@ class Ended(unittest.TestCase):
         mutmut_limit.look(running, watched, now)
         return watched
 
-    def ended(self, proc):
-        """by mutmut's signal. It is waited for only when it was sent, and then for as long as the machine needs"""
-        return (proc.pid, signal.SIGXCPU) in self.sent and proc.wait() == -signal.SIGXCPU
+    def end(self, proc):
+        """how it ended, None when it was sent nothing. It is waited for as long as the machine needs"""
+        return proc.wait() if proc.pid in [pid for pid, _ in self.sent] else None
 
     def test_a_test_past_the_limit_of_the_slowest_ends_the_mutant(self):
         proc, began = self.mutant("a", "b", "c")
         began[0] = 1000.0
         self.assertIn(proc.pid, self.look(1150.0))  # 15 times 9 seconds and one
-        self.assertFalse(self.ended(proc))
+        self.assertIsNone(self.end(proc))
         self.assertEqual(self.look(1150.5), {})
-        self.assertTrue(self.ended(proc))
+        self.assertEqual(self.end(proc), -signal.SIGXCPU)
         self.assertEqual(self.given, [("x", ["a", "b", "c"], (30, 10.5))])
 
     def test_no_test_is_ended_within_a_minute(self):
@@ -154,22 +154,22 @@ class Ended(unittest.TestCase):
             proc, began = self.mutant(*tests)
             began[0] = 1000.0
             self.look(1060.0)
-            self.assertFalse(self.ended(proc))
+            self.assertIsNone(self.end(proc))
             self.look(1060.5)
-            self.assertTrue(self.ended(proc))
+            self.assertEqual(self.end(proc), -signal.SIGXCPU)
             del self.runner._running[proc.pid]
 
     def test_between_two_tests_nothing_ends(self):
         proc, began = self.mutant("b")
         self.assertEqual(list(began), [0.0])
         self.assertIn(proc.pid, self.look(1e9))
-        self.assertFalse(self.ended(proc))
+        self.assertIsNone(self.end(proc))
 
     def test_each_mutant_has_its_own_time_and_one_thread_looks_at_all(self):
         (first, one), (second, two), (third, three) = self.mutant("a"), self.mutant("b"), self.mutant("b")
         one[0], two[0], three[0] = 1000.0, 1000.0, 1050.0
         self.assertEqual(sorted(self.look(1061.0)), sorted([first.pid, third.pid]))
-        self.assertEqual([self.ended(p) for p in (first, second, third)], [False, True, False])
+        self.assertEqual([self.end(p) for p in (first, second, third)], [None, -signal.SIGXCPU, None])
         self.assertEqual([(t["target"], t["daemon"], t["started"]) for t in self.threads],
                          [(mutmut_limit.keep_looking, True, True)])
 
@@ -186,7 +186,7 @@ class Ended(unittest.TestCase):
         one[0] = two[0] = 1000.0
         del self.runner._running[first.pid]  # mutmut has its result: the number may be another process by now
         self.assertEqual(self.look(2000.0), {})
-        self.assertEqual([self.ended(p) for p in (first, second)], [False, True])
+        self.assertEqual([self.end(p) for p in (first, second)], [None, -signal.SIGXCPU])
 
     def test_a_process_that_ends_just_now_stops_no_look(self):
         (first, one), (second, two) = self.mutant("b"), self.mutant("b")
@@ -194,7 +194,7 @@ class Ended(unittest.TestCase):
         first.kill()
         first.wait()
         self.assertEqual(self.look(2000.0), {})
-        self.assertTrue(self.ended(second))
+        self.assertEqual(self.end(second), -signal.SIGXCPU)
 
     def test_a_process_shares_the_time_with_the_one_that_looks(self):
         _, began = self.mutant("b")
