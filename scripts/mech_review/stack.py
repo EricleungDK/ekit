@@ -21,6 +21,8 @@ Adapter interface:
       Stryker and its runner plugin), rust the rust-toolchain files; default none
   ignored_text(name) -> R2 problem for a test marked ignored (ts: skipped)
   test_argv(cmd, path, name) -> argv that runs one named test (path: the file the test is in)
+  in_crate(crate) -> the adapter whose test_argv is for tests in the checkout at crate, its project dir (rust reads there
+      how cargo names a test, #297); default: this one
   outcome(rc, output) -> verdict of one run:
       pass | fail | build | none | error | timeout | env (rc None: executable missing, toolchain absent)
   suppressions(text) -> [Suppression(line, end_line, kind, lints, lint_text, reason)]
@@ -55,6 +57,7 @@ import hashlib
 import io
 import json
 import os
+import pathlib
 import re
 import shlex
 import stat
@@ -80,7 +83,13 @@ FN = re.compile(r'((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?
 ATTR_START = re.compile(r"#!?\[")
 ASSERT = re.compile(r"\b(\w*assert\w*)!\s*[(\[{]")
 SHOULD_PANIC = re.compile(r"#\[\s*should_panic\b")
-MOD = re.compile(r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*\{")
+MOD_START = r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+"
+MOD = re.compile(MOD_START + r"(\w+)\s*\{")
+# the crate roots of a package: cargo's own places for one, and in its Cargo.toml the path of a [lib], [[bin]] or [[test]]
+ROOT_PLACE = re.compile(r"src/(?:lib|main)\.rs|(?:src/bin|tests|examples|benches)/[^/]+(?:/main)?\.rs")
+TARGET_PATH = re.compile(r"""^[^#\n]*\bpath\s*=\s*["'](?:\./)?([^"'\n]+\.rs)["']""", re.M)
+AUTOTESTS_OFF = re.compile(r"^\s*autotests\s*=\s*false\b", re.M)
+PATH_ATTR = re.compile(r"\bpath\s*=")
 MODULE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 TEST_ATTR = re.compile(r"#\[\s*(?:\w+::)*(?:test|rstest|test_case)\b")
 IGNORE_ATTR = re.compile(r"#\[\s*(?:ignore\b|cfg_attr\s*\(.*\bignore\b|cfg\s*\(\s*(?:any\s*\(\s*\)|FALSE|false|not\s*\(\s*test\s*\))\s*\)\s*\])")
@@ -246,6 +255,11 @@ class Adapter:
         """the test command for a checkout whose crate dir is `crate` (absolute): --test-cmd overrides it."""
         return self.default_test_cmd
 
+    def in_crate(self, crate):
+        """the adapter for tests that run in that checkout: this one, unless test_argv has to read there how its runner
+        names a test."""
+        return self
+
     name_placeholders = None
     list_separator = "::"
 
@@ -309,6 +323,61 @@ def _compared(kind, base, args):
         return kind, args[0], args[1]
     cmp = top_cmp(args[0]) if base in ("assert", "prop_assert") and args else None
     return cmp or (kind, None, None)
+
+
+def _contents(file):
+    """the text of a file of a checkout; nothing for one that is not there"""
+    return pathlib.Path(file if os.path.isfile(file) else os.devnull).read_bytes().decode(errors="replace")
+
+
+def _is_crate_root(file, toml):
+    """whether cargo builds a crate from this file of a package: by its place there, or as its Cargo.toml says"""
+    return ROOT_PLACE.fullmatch(file) or file in TARGET_PATH.findall(toml)
+
+
+def _declared(files, mod, end):
+    """the module mod as the first of files that has a plain `mod` line for it spells it (`r#type`), or None. end: a
+    regex, `;` for a module in a file of its own, `\\{` for one right there. A #[path] says that its file is another."""
+    for file in files:
+        lines = re.findall(rf"{MOD_START}((?:r#)?{re.escape(mod)})\s*{end}", mask(_contents(file)))
+        if lines and not any(PATH_ATTR.search(attrs) for attrs, _ in lines):
+            return lines[0][1]
+
+
+def _follow(roots, folder, mods):
+    """the names of the modules mods, each inside the one before it, when the `mod` lines lead from one of the crate
+    roots in folder to the file of the last one; else None"""
+    files, names = roots, []
+    for mod in mods:
+        folder = f"{folder}/{mod}"
+        own = [f for f in (f"{folder}.rs", f"{folder}/mod.rs") if os.path.isfile(f)]
+        name = _declared(files, mod, ";" if own else r"\{")
+        if not name:
+            return None
+        names.append(name)
+        files = own or files
+    return names
+
+
+def _rust_modules(crate, path):
+    """(package, names) of the file at path in the checkout whose project dir is crate. package: the folder of the
+    nearest Cargo.toml above the file, `.` for crate itself. names: of the modules the file is in, from its crate's root
+    down, none for a crate root; None when no plain `mod` lines lead to it (a #[path], a macro that declares it, or
+    nothing that does): then the path does not say what cargo calls it, if cargo builds it at all."""
+    file = pathlib.PurePosixPath(path)
+    package = next(p for p in file.parents if os.path.isfile(f"{crate}/{p}/Cargo.toml") or not p.name)
+    top, file = f"{crate}/{package}", file.relative_to(package)
+    toml = _contents(f"{top}/Cargo.toml")
+    root = _is_crate_root(str(file), toml)
+    if root and not AUTOTESTS_OFF.search(toml):  # off: a file in tests/ can be a module of one that Cargo.toml names
+        return package, []
+    module = file.parent if file.name == "mod.rs" else file.with_suffix("")
+    for folder in module.parents:
+        roots = [f for f in pathlib.Path(top, folder).glob("*.rs") if _is_crate_root(str(folder / f.name), toml)]
+        names = _follow(roots, f"{top}/{folder}", module.relative_to(folder).parts)
+        if names:
+            return package, names
+    return package, [] if root else None
 
 
 class RustAdapter(Adapter):
@@ -414,9 +483,26 @@ class RustAdapter(Adapter):
         _, _, items = self._items(text)
         return {it.qname: (it.line, norm(text[it.span[0]:it.span[1]])) for it in items if it.is_test}
 
+    modules = None  # in_crate's: _rust_modules of a path, in the checkout the tests run in
+
+    @functools.cache
+    def in_crate(self, crate):
+        bound = copy.copy(self)
+        bound.modules = functools.cache(functools.partial(_rust_modules, crate))
+        return bound
+
     def test_argv(self, cmd, path, name):
-        """one named test: libtest --exact matches the full mod-qualified name, so one test per run."""
-        return shlex.split(cmd) + ["--", "--exact", name]
+        """one named test: libtest --exact matches the full mod-qualified name, so one test per run. With no checkout to
+        read, that name is a guess from the path. In one, a file whose modules are not known is asked for by its path, a
+        name no test has: nothing runs, and no other file's test answers for it. A member's module is asked for in its
+        own package, as another package can have a module of that name."""
+        full, where = self.listed_name(path, name), []
+        if self.modules is not None:
+            package, mods = self.modules(path)
+            full = "::".join([path, name] if mods is None else [*mods, name])
+            if mods and package.name:
+                where = ["--manifest-path", f"{package}/Cargo.toml"]
+        return shlex.split(cmd) + where + ["--", "--exact", full]
 
     def listed_name(self, path, name):
         """the name libtest lists a test of the file at path (crate-relative) by: its module path from the file, then

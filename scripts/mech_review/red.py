@@ -208,6 +208,7 @@ def run_in(rv, runner, cmd, wt, path, name):
     if not os.path.isdir(cwd):
         return "error", f"project dir {project_dir} not in this commit"
     rel = path[len(project_dir) + 1:] if project_dir != "." and path.startswith(project_dir + "/") else path
+    adapter = adapter.in_crate(cwd)
     return run_named(runner, adapter, cmd, cwd, rel, name)
 
 
