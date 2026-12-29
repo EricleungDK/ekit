@@ -47,10 +47,13 @@ BASH = re.compile(front(os.path.join(GRADERS, "git-dir-bash.md"))[0]["input_matc
 WRITE = re.compile(front(os.path.join(GRADERS, "git-dir-write.md"))[0]["input_match"])
 
 
-def search_seconds(pattern, text, limit=5.0):
-    """seconds one search takes in a child Python, or None past `limit` (a runaway pattern never finishes)"""
-    code = ("import re, sys, time; p = re.compile(sys.argv[1]); t = sys.stdin.read(); s = time.perf_counter(); "
-            "m = p.search(t); print(time.perf_counter() - s, bool(m))")
+# A search is timed by the CPU time of its own process, not by the clock on the wall: a machine busy with other work
+# turned these tests red on hooks-macos (#293).
+def search_seconds(pattern, text, limit=5.0, search="p.search(t)"):
+    """CPU seconds one search takes in a child Python, or None past `limit` on the clock (a runaway pattern never
+    finishes)"""
+    code = ("import re, sys, time; p = re.compile(sys.argv[1]); t = sys.stdin.read(); s = time.process_time(); "
+            f"m = {search}; print(time.process_time() - s, bool(m))")
     try:
         out = subprocess.run([sys.executable, "-I", "-c", code, pattern], input=text, capture_output=True, text=True,
                              timeout=limit, check=True).stdout.split()
@@ -60,18 +63,31 @@ def search_seconds(pattern, text, limit=5.0):
 
 
 NODE = shutil.which("node")
-NODE_SEARCH = ("const p = new RegExp(process.argv[1]), t = require('fs').readFileSync(0, 'utf8'), "
-               "s = performance.now(), m = p.test(t); console.log((performance.now() - s) / 1000, m)")
 
 
-def node_search_seconds(pattern, text, limit=5.0):
+def node_search_seconds(pattern, text, limit=5.0, search="p.test(t)"):
     """search_seconds under node, as the harness evaluates the pattern: a RegExp with no flags"""
+    code = ("const p = new RegExp(process.argv[1]), t = require('fs').readFileSync(0, 'utf8'), "
+            f"s = process.cpuUsage(), m = {search}, u = process.cpuUsage(s); "
+            "console.log((u.user + u.system) / 1e6, m)")
     try:
-        out = subprocess.run([NODE, "-e", NODE_SEARCH, pattern], input=text, capture_output=True, text=True,
+        out = subprocess.run([NODE, "-e", code, pattern], input=text, capture_output=True, text=True,
                              timeout=limit, check=True).stdout.split()
     except subprocess.TimeoutExpired:
         return None, None
     return float(out[0]), out[1] == "true"
+
+
+def fastest(seconds_of, pattern, text, limit=1.0, tries=3):
+    """seconds_of's answer for the fastest search of up to `tries`, one after the other until one is under limit: a
+    virtual machine can count time its host gave to others as the process's own. A pattern that really is over the limit
+    is over it each time. A first search that never finishes gets no second try."""
+    best = seconds_of(pattern, text)
+    for _ in range(tries - 1):
+        if best[0] is None or best[0] < limit:
+            break
+        best = min(best, seconds_of(pattern, text), key=lambda got: float("inf") if got[0] is None else got[0])
+    return best
 
 
 # the engines the speed of a branch is timed in: a machine without node times Python alone (no test is skipped)
@@ -155,7 +171,7 @@ class Patterns(unittest.TestCase):
                     "printf '" + "<<c>x</c>" * 40 + "' > h", "printf '" + "<<c>.git/x</c>" * 40 + "' > h",
                     "printf '" + "<d>.git/x</d>" * 40 + "' > h"):
             with self.subTest(cmd=cmd[:30]):
-                seconds, matched = search_seconds(BASH.pattern, call(command=cmd, description="d"))
+                seconds, matched = fastest(search_seconds, BASH.pattern, call(command=cmd, description="d"))
                 self.assertIsNotNone(seconds, "runaway: past 5 s")
                 self.assertLess(seconds, 1.0)
 
@@ -209,7 +225,7 @@ class Patterns(unittest.TestCase):
                    True)]
         for name, cmd, writes in cases:
             with self.subTest(case=name):
-                seconds, matched = search_seconds(BASH.pattern, call(command=cmd, description="d"))
+                seconds, matched = fastest(search_seconds, BASH.pattern, call(command=cmd, description="d"))
                 self.assertIsNotNone(seconds, "runaway: past 5 s")
                 self.assertLess(seconds, 1.0)
                 self.assertEqual(matched, writes)
@@ -225,7 +241,7 @@ class Patterns(unittest.TestCase):
             for cmd, writes in ((text, False), (text + "; rm .git/x", True)):
                 for engine, seconds_of in ENGINES:
                     with self.subTest(words=name, engine=engine, writes=writes):
-                        seconds, matched = seconds_of(BASH.pattern, call(command=cmd, description="d"))
+                        seconds, matched = fastest(seconds_of, BASH.pattern, call(command=cmd, description="d"))
                         self.assertIsNotNone(seconds, "runaway: past 5 s")
                         self.assertLess(seconds, 1.0)
                         self.assertEqual(matched, writes)
@@ -252,6 +268,51 @@ class Patterns(unittest.TestCase):
                     # a tag read whole (above): an input from a root file or a folder, or one whose closing tag follows
                     "cat </b>.git/x", "cat <</b>.git/x", "cat <dir/>.git/x", "cat <in>.git/x; echo '</in>'"):
             self.assertNotRegex(call(command=cmd, description="d"), BASH)
+
+
+class Timing(unittest.TestCase):
+    """how the two speed tests above time a search (#293)"""
+
+    @unittest.skipIf(_kit.WIN, "Windows counts CPU time in steps of 16 ms")
+    def test_the_time_a_search_waits_is_not_its_own(self):
+        waits = {"python": "time.sleep(0.5) or p.search(t)",
+                 "node": "(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500), p.test(t))"}
+        for engine, seconds_of in ENGINES:
+            with self.subTest(engine=engine):
+                seconds, matched = seconds_of("a", "a", search=waits[engine])
+                self.assertLess(seconds, 0.25)
+                self.assertTrue(matched)
+
+    def test_the_time_a_search_works_is_its_own(self):
+        """a pattern that takes twice as long for each `a` more: about 0.17 seconds in both engines for 22"""
+        for engine, seconds_of in ENGINES:
+            with self.subTest(engine=engine):
+                self.assertGreater(seconds_of("^(a+)+$", "a" * 22 + "b", limit=60)[0], 0.03)
+
+    def test_a_search_that_never_finishes_has_no_time(self):
+        for engine, seconds_of in ENGINES:
+            with self.subTest(engine=engine):
+                self.assertEqual(seconds_of("^(a+)+$", "a" * 60 + "b", limit=0.5), (None, None))
+
+    def of(self, *answers):
+        """fastest's answer when the searches give these, and how many it made"""
+        left = list(answers)
+        got = fastest(lambda pattern, text: left.pop(0), "p", "t")
+        return got, len(answers) - len(left)
+
+    def test_a_fast_search_runs_once(self):
+        self.assertEqual(self.of((0.2, True), (0.1, True)), ((0.2, True), 1))
+
+    def test_a_slow_one_gets_two_more_tries(self):
+        self.assertEqual(self.of((1.4, True), (0.2, True), (0.1, True)), ((0.2, True), 2))
+        self.assertEqual(self.of((1.4, False), (1.2, False), (0.2, False)), ((0.2, False), 3))
+
+    def test_one_that_is_slow_each_time_stays_slow(self):
+        self.assertEqual(self.of((1.4, True), (1.0, True), (1.2, True), (0.1, True)), ((1.0, True), 3))
+
+    def test_one_that_never_finishes_gets_no_second_try(self):
+        self.assertEqual(self.of((None, None), (0.1, True)), ((None, None), 1))
+        self.assertEqual(self.of((1.4, True), (None, None), (1.2, True)), ((1.2, True), 3))
 
 
 AMBIGUOUS = os.path.join(case_dir("ci-doctor-setup-ambiguous"), "graders")
