@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -104,14 +105,14 @@ class Ended(unittest.TestCase):
         def sent(pid, number):
             kill(pid, number)
             self.sent.append((pid, number))
-        for patch in (mock.patch.object(mutmut_limit.threading, "Thread", self.thread),
+        for patch in (mock.patch.object(mutmut_limit, "start_new_thread", self.thread),
                       mock.patch.object(os, "kill", sent)):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def thread(self, **given):
-        self.threads.append(given)
-        return types.SimpleNamespace(start=lambda: given.update(started=True))
+    def thread(self, function, args):
+        self.threads.append((function, args))
+        return 0  # a thread's number: any
 
     def start(self, runner, name, tests, *rest):
         self.assertEqual(len(self.threads), min(len(self.procs), 1))  # none before the first process is there
@@ -130,8 +131,7 @@ class Ended(unittest.TestCase):
         return self.procs[-1], self.runner.test_runner.began
 
     def look(self, now):
-        [given] = self.threads
-        running, watched = given["args"]
+        [(_, (running, watched))] = self.threads
         self.assertIs(running, self.runner._running)
         mutmut_limit.look(running, watched, now)
         return watched
@@ -170,8 +170,7 @@ class Ended(unittest.TestCase):
         one[0], two[0], three[0] = 1000.0, 1000.0, 1050.0
         self.assertEqual(sorted(self.look(1061.0)), sorted([first.pid, third.pid]))
         self.assertEqual([self.end(p) for p in (first, second, third)], [None, -signal.SIGXCPU, None])
-        self.assertEqual([(t["target"], t["daemon"], t["started"]) for t in self.threads],
-                         [(mutmut_limit.keep_looking, True, True)])
+        self.assertEqual([function for function, _ in self.threads], [mutmut_limit.keep_looking])
 
     def test_a_test_that_ends_during_the_look_ends_nothing(self):
         proc, _ = self.mutant("b")
@@ -220,6 +219,22 @@ class Looking(unittest.TestCase):
                 self.assertRaises(KeyboardInterrupt):
             mutmut_limit.keep_looking("running", "watched")
         self.assertEqual(done, [1, ("running", "watched", 5.0), 1, ("running", "watched", 5.0), 1])
+
+
+    def test_it_looks_when_a_conftest_replaced_threads_and_sleep(self):  # gevent's patch_all, a sleep that does nothing
+        looked = threading.Event()
+
+        def look(*given):
+            looked.set()
+            raise SystemExit  # ends that thread alone
+        config = types.SimpleNamespace(timeout_constant=1.0, timeout_multiplier=15.0)
+        runner = types.SimpleNamespace(_running={}, test_runner=types.SimpleNamespace())
+        submit = mutmut_limit.watching(lambda *given: None, lambda: {"a": 1.0}, lambda: config)
+        with mock.patch.object(mutmut_limit, "look", look), mock.patch.object(threading, "Thread") as thread, \
+                mock.patch.object(time, "sleep") as sleep:
+            submit(runner, "m", ["a"])
+            self.assertTrue(looked.wait(60))
+        self.assertEqual((thread.call_count, sleep.call_count), (0, 0))
 
 
 class Timed(unittest.TestCase):

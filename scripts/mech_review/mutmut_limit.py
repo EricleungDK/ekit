@@ -13,8 +13,9 @@ import os
 import runpy
 import signal
 import sys
-import threading
-from time import monotonic, sleep  # by name: a test or a conftest may replace those of `time`
+# by name: a test or a conftest may replace what `time` and `threading` hold (gevent makes a thread no thread)
+from _thread import start_new_thread
+from time import monotonic, sleep
 
 FLOOR = 60  # seconds: no test is stopped sooner, however short its mutant's tests are without a mutant
 
@@ -53,8 +54,7 @@ def watching(submit, durations, config):
         alone = [(durations()[test] + config().timeout_constant) * config().timeout_multiplier for test in tests]
         limit = max([FLOOR, *alone])  # mutmut's, for a mutant with the slowest test alone
         if not threads:  # not sooner: mutmut too starts its thread after its first fork
-            threads.append(threading.Thread(target=keep_looking, args=(runner._running, watched), daemon=True))
-            threads[0].start()
+            threads.append(start_new_thread(keep_looking, (runner._running, watched)))
         watched.update((pid, (began, limit)) for pid in set(runner._running) - before)
     return watched_submit
 
