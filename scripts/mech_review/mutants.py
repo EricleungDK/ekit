@@ -37,7 +37,7 @@ import sys
 import tempfile
 import time
 
-from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, red, stryker_version
+from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -659,6 +659,7 @@ def default_runner():
             out.seek(0)
             return rc, out.read().decode("utf-8", "replace")
 
+    run.real = not stub  # it starts the program argv names (#291)
     return run
 
 
@@ -1405,6 +1406,11 @@ def _clean_failed(rc, text):
     return rc == 1 and ("failed to collect stats" in text or "Failed to run clean test" in text)
 
 
+def _listed(rc, text):
+    """a LIST_ONLY run that shows mutmut starts (#291): it ended as such a run ends, or on its clean run."""
+    return _clean_failed(rc, text) or (rc == 1 and (EARLY in text or NO_MATCH in text))
+
+
 # pytest's record of the tests that failed (its cacheprovider's `lastfailed`, the data of `--lf`), where mutmut's pytest
 # keeps it: mutmut 3.8.1 runs pytest in-process in mutants/ with `--rootdir=.`, and the cache dir is the rootdir's
 LASTFAILED = ("mutants", ".pytest_cache", "v", "cache", "lastfailed")
@@ -1811,11 +1817,14 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     # first the config: mutmut 3.8.1 reads it before any command, --version included
     if not _write_config(crate, paths, lambda sources: also_copy(repo, head, project_dir, sources)):
         return "the repo already configures mutmut ([tool.mutmut])"
-    rc, version = runner(base + ["--version"], crate, PROBE_TIMEOUT)
-    if rc != 0 or not version.startswith("mutmut, version"):
+    ask = mutmut_version.Version(cmd, runner, crate, PROBE_TIMEOUT)
+    if ask.missing():
         return f"mutmut not runnable: `{cmd}`"
+    version = ask.text
     runner = _touched_first(runner, rv, files, cmd, version)
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
+    if ask.missing(sure=not _listed(rc, text)):
+        return f"mutmut not runnable: `{cmd}`"
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
@@ -2091,10 +2100,12 @@ class Mutmut:
                                  lambda sources: also_copy(repo, head, project_dir, sources)):
                 return _check("n/a", f"the repo already configures mutmut ([tool.mutmut]) in {project_dir} (env): "
                                      "R3 cannot set only_mutate; not overridden"), []
-            rc, version = runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT)
-            if rc != 0 or not version.startswith("mutmut, version"):
-                return _check("n/a", f"mutmut not installed (env): `{cmd}` not runnable; install mutmut 3.8.1 "
-                                     "(python toolchain step) or set setup-command"), []
+            ask = mutmut_version.Version(cmd, runner, crate, PROBE_TIMEOUT)
+            gone = _check("n/a", f"mutmut not installed (env): `{cmd}` not runnable; install mutmut 3.8.1 "
+                                 "(python toolchain step) or set setup-command"), []
+            if ask.missing():
+                return gone
+            version = ask.text
             t0 = time.monotonic()
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
@@ -2107,6 +2118,9 @@ class Mutmut:
                                           t0, t0, shard, run, "the listing's")
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
+            if ask.missing(sure=not _listed(rc, text)):
+                run.clear()  # as when it was asked first
+                return gone
             if stop:
                 return stop
             ranks = MutantFiles(crate, paths)  # each mutant's edit: its risk

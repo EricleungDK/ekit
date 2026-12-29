@@ -142,6 +142,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - R3 ts version (#285): done: Stryker's version is read from the 10.0.0 install `--mutants-cmd` names, so a run that gives a listing and a report starts no `stryker --version`; every other run, and any other command, still asks; [CI doc](mech-review-ci.md#typescript-r3-stryker).
 
+- R3 python version (#291): done: mutmut's version is read from the venv the command `mutmut` runs in, so a baseline or a shard whose listing ends as usual starts no `mutmut --version`; every other run, and any other command, still asks, once; [CI doc](mech-review-ci.md#python-r3-mutmut).
+
 ## Contents
 
 1. [Good test](#1-good-test)

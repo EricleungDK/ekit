@@ -592,6 +592,8 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 - The copying is local and happens twice per shard, never per mutant.
 - Doctor's run of the copy puts the sources and `source/` and `src/` first on the import path and adds `-p no:randomly -p no:random-order`, as mutmut does.
 
+**mutmut's version.** When the command is the program `mutmut` that pip wrote for mutmut 3.8.1 into a venv closed to other packages, as in the workflow and in `r3-local.py`, ekit reads the version from that venv. It starts `mutmut --version` for any other command, when `PYTHONPATH` or `PYTHONHOME` is set, and after a listing that did not end as mutmut ends one or was cut by the budget. So a mutmut that hangs at its start is reported only after the budget. No version there makes R3 `n/a (env)`; the `baseline` job then keeps one shard per changed file.
+
 **Two steps, because mutmut has no line filter.** Both share one `mutation-budget`.
 
 1. `mutmut run` with a filter that matches no mutant. It writes mutants for every function of the changed files, records which tests reach each function, and runs no mutant.

@@ -6,6 +6,7 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 ### Changed
 
+- **Python R3 starts mutmut once less** (#291): mutmut's version is read from the venv its command runs in, no longer from a `mutmut --version` started for it, half a second each time: once in the baseline, once in each shard and in each of R0's two control runs. Same findings. mutmut is still asked for any other command or version, with `PYTHONPATH` or `PYTHONHOME` set, and when its listing does not end as usual.
 - **TypeScript R3 starts Stryker once less** (#285): Stryker's version is read from the package.json of the install `--mutants-cmd` names, no longer from a `stryker --version` started for it, half a second and more each time: once in each shard and in each of R0's two control runs. Same findings. Stryker is still asked when its install does not say version 10.0.0, and when a run has no listing, no line to run, no test runner or no report.
 - **The merge base is looked up in one git call** (#275): base, head and their merge base come from one `git rev-parse`, no longer from three git processes. Same commits, same errors.
 - **Python R3 retries a surviving mutant without starting mutmut** (#265): the mutant goes into the source file from the copies mutmut 3.8.1 keeps under `mutants/`, no longer through a `mutmut apply`, about half a second each time and up to twice for each survivor. The sweep's retries and R0's R3 control gain the same. Same findings. Whatever those files do not say plainly is still asked of mutmut.
