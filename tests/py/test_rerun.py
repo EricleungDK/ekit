@@ -6,7 +6,7 @@ import os
 import threading
 import types
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -68,7 +68,7 @@ class Api:
             def log_message(self, *a):
                 pass
 
-        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        self.srv = _kit.LocalServer(("127.0.0.1", 0), H)
         # a short poll: shutdown() waits up to one poll interval, at every test's end
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_port}"

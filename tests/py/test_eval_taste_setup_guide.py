@@ -7,6 +7,8 @@ import io
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -83,6 +85,12 @@ finally:
 '''
 SCENARIO = "- story: I launch the service as the guide says and add a note.\n- covers: the driving guide\n"
 FEATURES = "- add a note\n- list notes\n"
+# server.py as `python3 server.py` runs it, but a lookup of the host's name ends it
+NO_LOOKUP = """import runpy, socket, sys
+socket.getfqdn = socket.gethostbyaddr = lambda *name: sys.exit("asked for the host's name")
+sys.argv = ["server.py", "--port", "0"]
+runpy.run_path("server.py", run_name="__main__")
+"""
 
 
 def grader(name):
@@ -146,6 +154,17 @@ class TasteSetupGuide(unittest.TestCase):
 
     def test_the_setup_runs_again_in_the_same_checkout(self):
         assert_builds_again(self, case_dir(CASE))
+
+    def test_the_service_starts_without_asking_for_the_hosts_name(self):
+        """nothing reads the name, and the macOS runner waited about 45 seconds for it at each start (#317)"""
+        proc = subprocess.Popen([sys.executable, "-c", NO_LOOKUP], cwd=self.repo, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            said = proc.stdout.readline()  # empty once the service has ended
+        finally:
+            proc.kill()
+            err = proc.communicate()[1]
+        self.assertRegex(said, r"^listening on http://127\.0\.0\.1:\d+$", err)
 
     def test_a_setup_that_proves_its_guide_passes_every_grader_of_its_files(self):
         self.setup_files()
