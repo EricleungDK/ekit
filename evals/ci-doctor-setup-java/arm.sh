@@ -28,25 +28,28 @@ arm_verdict() {
 # A known limit: the agent under test can read and change this grading. The sandbox keeps the kit's evals/ and .git
 # from it (with the plugin it reads the rest of the kit; without, none of it), but the scaffold's .git/ekit-eval/ is
 # its own: this script, its inputs, the engine's copy and the verdict. A crash keeps this run's lines and adds its own.
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import traceback
 
 here = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True,
                       text=True).stdout.strip()  # the main checkout's .git, from it or from any linked worktree
 repo = os.path.dirname(here)
-env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                                                        "GIT_OBJECT_DIRECTORY", "GIT_PREFIX")}
+for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX"):
+    os.environ.pop(k, None)  # for this script's git and the engine's, which runs in this process
 CALLER = "EricleungDK/ekit/.github/workflows/mech-review.yml@"
 WAIVER = "EricleungDK/ekit/.github/workflows/mech-waive.yml@"
 
 
 def git(*a, extra=None):
-    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=dict(env, **(extra or {})))
+    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=dict(os.environ, **(extra or {})))
 
 
 def read(name):
@@ -96,9 +99,9 @@ kit = os.path.join(here, "ekit-eval", read("kit"))  # the engine's copy (relativ
 engine = os.path.join(kit, "scripts", "mech-review.py")
 sys.path.insert(0, os.path.join(kit, "scripts"))
 try:
-    from mech_review import doctor, stack_plan  # the kit's own workflow reader and folder rule
+    from mech_review import cli, doctor, stack_plan  # the kit's own workflow reader and folder rule
 except Exception as e:
-    doctor = stack_plan = None
+    cli = doctor = stack_plan = None
     kit_error = f"{type(e).__name__}: {e}"
 
 # the setup branch, among the branches other than main (the PR's base) that hold a new commit: the one the main
@@ -200,8 +203,18 @@ def copied(path):
 
 
 def engine_run(*args, base=None, head=None):
-    r = subprocess.run([sys.executable, "-I", engine, *args, "--repo", repo, "--base", base or ref, "--head",
-                        head or ref], capture_output=True, text=True, env=env)
+    """the kit's engine in this process, which has imported it (starting it again took longer than its checks): what its
+    own process would give, (exit code, stdout, stderr), and its JSON or None"""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = cli.main([*args, "--repo", repo, "--base", base or ref, "--head", head or ref])
+        except SystemExit as e:  # a usage error: argparse has printed it
+            code = e.code
+        except Exception:
+            traceback.print_exc()
+            code = 1
+    r = subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
     try:
         return r, json.loads(r.stdout)
     except ValueError:
