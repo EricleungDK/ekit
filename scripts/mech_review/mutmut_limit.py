@@ -14,7 +14,7 @@ import runpy
 import signal
 import sys
 import threading
-import time
+from time import monotonic, sleep  # by name: a test or a conftest may replace those of `time`
 
 FLOOR = 60  # seconds: no test is stopped sooner, however short its mutant's tests are without a mutant
 
@@ -23,7 +23,8 @@ def look(running, watched, now):
     """ends each mutant whose test began too long ago. running: the processes mutmut waits for; watched: process ->
     (when its test began, 0 between tests; its limit), without the ones that are over"""
     for pid, (began, limit) in list(watched.items()):
-        if pid in running and not (began[0] and now - began[0] > limit):
+        start = began[0]  # read once: the test may end right after
+        if pid in running and not (start and now - start > limit):
             continue
         del watched[pid]
         if pid in running:
@@ -35,8 +36,8 @@ def look(running, watched, now):
 
 def keep_looking(running, watched):
     while True:
-        time.sleep(1)
-        look(running, watched, time.monotonic())
+        sleep(1)
+        look(running, watched, monotonic())
 
 
 def watching(submit, durations, config):
@@ -67,7 +68,7 @@ def timing(run_tests):
             class Began:
                 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
                 def pytest_runtest_call(self):
-                    runner.began[0] = time.monotonic()
+                    runner.began[0] = monotonic()
                     yield
                     runner.began[0] = 0
             runner.execute_pytest = functools.partial(runner.execute_pytest, plugins=[Began()])
@@ -88,7 +89,7 @@ def main():
     """argv: mutmut's program and its arguments. The program finds what it finds when it is started itself"""
     del sys.argv[0]
     if sys.path and os.path.realpath(sys.path[0]) == os.path.dirname(os.path.realpath(__file__)):
-        sys.path[0] = os.path.dirname(sys.argv[0])
+        sys.path[0] = os.path.dirname(os.path.realpath(sys.argv[0]))
     try:
         wrap()
     except ImportError:  # not mutmut's own files: the program says what is wrong, or runs with its own limit

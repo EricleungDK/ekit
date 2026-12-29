@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -105,7 +106,8 @@ class Ended(unittest.TestCase):
         def sent(pid, number):
             kill(pid, number)
             self.sent.append((pid, number))
-        for patch in (mock.patch.object(mutmut_limit.threading, "Thread", self.thread), mock.patch.object(os, "kill", sent)):
+        for patch in (mock.patch.object(mutmut_limit.threading, "Thread", self.thread),
+                      mock.patch.object(os, "kill", sent)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -171,6 +173,14 @@ class Ended(unittest.TestCase):
         self.assertEqual([(t["target"], t["daemon"], t["started"]) for t in self.threads],
                          [(mutmut_limit.keep_looking, True, True)])
 
+    def test_a_test_that_ends_during_the_look_ends_nothing(self):
+        proc, _ = self.mutant("b")
+        reads = [1000.0, 0.0]  # it began, and ends right after the first read
+        began = type("Began", (), {"__getitem__": lambda self, i: reads.pop(0)})()
+        watched = {proc.pid: (began, 60)}
+        mutmut_limit.look(self.runner._running, watched, 1001.0)
+        self.assertEqual((list(watched), self.sent), ([proc.pid], []))
+
     def test_a_process_that_is_over_is_left_alone(self):
         (first, one), (second, two) = self.mutant("b"), self.mutant("b")
         one[0] = two[0] = 1000.0
@@ -205,8 +215,8 @@ class Looking(unittest.TestCase):
             if len(done) == 5:
                 raise KeyboardInterrupt
         with mock.patch.object(mutmut_limit, "look", lambda *given: done.append(given)), \
-                mock.patch.object(mutmut_limit.time, "sleep", sleep), \
-                mock.patch.object(mutmut_limit.time, "monotonic", lambda: 5.0), \
+                mock.patch.object(mutmut_limit, "sleep", sleep), \
+                mock.patch.object(mutmut_limit, "monotonic", lambda: 5.0), \
                 self.assertRaises(KeyboardInterrupt):
             mutmut_limit.keep_looking("running", "watched")
         self.assertEqual(done, [1, ("running", "watched", 5.0), 1, ("running", "watched", 5.0), 1])
@@ -237,12 +247,21 @@ class Timed(unittest.TestCase):
         self.assertEqual((params, options), (["m", "a"], {}))
         self.assertEqual(self.hook, {"hookwrapper": True, "tryfirst": True})
         for now in (5.0, 9.0):
-            with mock.patch.object(mutmut_limit.time, "monotonic", lambda now=now: now):
+            with mock.patch.object(mutmut_limit, "monotonic", lambda now=now: now):
                 call = plugin.pytest_runtest_call()
                 self.assertIsNone(next(call))
             self.assertEqual(self.runner.began, [now])
             self.assertRaises(StopIteration, next, call)
             self.assertEqual(self.runner.began, [0])
+
+    def test_a_clock_the_test_replaced_is_not_read(self):
+        self.run_tests(self.runner, mutant_name="m", tests=["a"])
+        call = self.runs[0][1]["plugins"][0].pytest_runtest_call()
+        before = time.monotonic()
+        with mock.patch.object(time, "monotonic", side_effect=[10.0]) as clock:
+            next(call)
+        self.assertEqual(clock.call_count, 0)
+        self.assertTrue(before <= self.runner.began[0] <= time.monotonic())
 
     def test_the_clean_run_is_not_timed(self):
         self.assertEqual(self.run_tests(self.runner, mutant_name=None, tests=["a"]), 3)
@@ -271,6 +290,7 @@ class Started(unittest.TestCase):
     def program(self, path, wrap):
         """what the program sees when this file runs it with sys.path[0] as given"""
         with tempfile.TemporaryDirectory() as top:
+            top = os.path.realpath(top)  # macOS: a link
             program = os.path.join(top, "mutmut")
             write(program, "import sys\nseen = [__name__, __file__, list(sys.argv), sys.path[0]]\nsys.exit(seen)\n")
             with mock.patch.object(mutmut_limit, "wrap", wrap), \
@@ -285,6 +305,19 @@ class Started(unittest.TestCase):
         seen, program = self.program(here, lambda: wrapped.append(list(sys.path)[0]))
         self.assertEqual(seen, ["__main__", program, [program, "run", "m"], os.path.dirname(program)])
         self.assertEqual(wrapped, [os.path.dirname(program)])  # mutmut's modules are looked for there, not here
+
+    def test_a_link_to_the_program_has_the_programs_own_folder_first(self):  # as python does
+        with tempfile.TemporaryDirectory() as top:
+            top = os.path.realpath(top)
+            os.mkdir(os.path.join(top, "bin"))
+            write(os.path.join(top, "bin", "mutmut"), "import sys\nsys.exit(sys.path[0])\n")
+            os.symlink(os.path.join(top, "bin", "mutmut"), os.path.join(top, "mutmut"))
+            with mock.patch.object(mutmut_limit, "wrap"), \
+                    mock.patch.object(sys, "argv", [mutmut_limit.__file__, os.path.join(top, "mutmut")]), \
+                    mock.patch.object(sys, "path", [os.path.dirname(mutmut_limit.__file__)]), \
+                    self.assertRaises(SystemExit) as end:
+                mutmut_limit.main()
+        self.assertEqual(end.exception.code, os.path.join(top, "bin"))
 
     def test_a_python_that_puts_no_folder_first_keeps_its_path(self):  # PYTHONSAFEPATH
         self.assertEqual(self.program("/lib/python", lambda: None)[0][3], "/lib/python")
