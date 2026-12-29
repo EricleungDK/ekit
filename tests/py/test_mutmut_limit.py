@@ -97,12 +97,17 @@ class Ended(unittest.TestCase):
 
     def setUp(self):
         self.runner = types.SimpleNamespace(_running={}, test_runner=types.SimpleNamespace())
-        self.threads, self.procs, self.given = [], [], []
+        self.threads, self.procs, self.given, self.sent = [], [], [], []
         config = types.SimpleNamespace(timeout_constant=1.0, timeout_multiplier=15.0)
         self.submit = mutmut_limit.watching(self.start, lambda: {"a": 9.0, "b": 0.5, "c": 1.0}, lambda: config)
-        thread = mock.patch.object(mutmut_limit.threading, "Thread", self.thread)
-        thread.start()
-        self.addCleanup(thread.stop)
+        kill = os.kill
+
+        def sent(pid, number):
+            kill(pid, number)
+            self.sent.append((pid, number))
+        for patch in (mock.patch.object(mutmut_limit.threading, "Thread", self.thread), mock.patch.object(os, "kill", sent)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def thread(self, **given):
         self.threads.append(given)
@@ -130,11 +135,8 @@ class Ended(unittest.TestCase):
         return watched
 
     def ended(self, proc):
-        """by mutmut's signal; a process that was not sent it is not"""
-        try:
-            return proc.wait(timeout=0.3) == -signal.SIGXCPU
-        except subprocess.TimeoutExpired:
-            return False
+        """by mutmut's signal. It is waited for only when it was sent, and then for as long as the machine needs"""
+        return (proc.pid, signal.SIGXCPU) in self.sent and proc.wait() == -signal.SIGXCPU
 
     def test_a_test_past_the_limit_of_the_slowest_ends_the_mutant(self):
         proc, began = self.mutant("a", "b", "c")
