@@ -11,7 +11,7 @@ import unittest
 
 import _kit
 from test_eval_git_dir import front
-from test_eval_scaffold import case_dir, eval_git, scaffold
+from test_eval_scaffold import assert_builds_again, case_dir, eval_git, scaffold
 
 ekit = _kit.load("ekit")
 CASE = case_dir("mistake-to-check-cochange")
@@ -52,6 +52,9 @@ class CoChangeScaffold(unittest.TestCase):
                           "--test-paths", "tests/**"])
         self.assertIn(r.returncode, (0, 1), r.stderr)  # 2: usage or git error, no result
         return json.loads(r.stdout)
+
+    def test_the_setup_runs_again_in_the_same_checkout(self):
+        assert_builds_again(self, CASE)
 
     def test_the_history_holds_the_incident_and_a_second_example(self):
         for pr in ("#12", "#15"):
@@ -103,6 +106,9 @@ class RepeatScaffold(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.git("add", "-A")
         self.git("commit", "-qm", "mistakes: the result")
+
+    def test_the_setup_runs_again_in_the_same_checkout(self):
+        assert_builds_again(self, case_dir("mistake-to-check-repeat"))
 
     def test_the_seeded_entry_is_the_one_past_instance_and_15_repeats_it(self):
         r = _kit.run_cli(["rule-line", "--repo", self.repo, "--seen"], main=ekit.main)

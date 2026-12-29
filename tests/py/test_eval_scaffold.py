@@ -64,6 +64,20 @@ def scaffold(case, repo):
     shutil.copytree(os.path.join(_built(case).name, "repo"), repo, symlinks=True)
 
 
+def assert_builds_again(test, case):
+    """setup.sh of the case dir `case`, run once more in this checkout, leaves what the scaffold's copies hold:
+    refs, commits and file names (a file may name a commit, whose id holds its time). #301: scaffold runs it once."""
+    again = _built.__wrapped__(case)
+    test.addCleanup(again.cleanup)
+    copy = os.path.join(os.path.dirname(again.name), os.path.basename(again.name) + "-copy", "repo")
+    test.addCleanup(shutil.rmtree, os.path.dirname(copy), ignore_errors=True)
+    scaffold(case, copy)
+    for args in (("log", "--all", "--format=%D %s"), ("ls-tree", "-r", "--name-only", "HEAD"), ("status", "--porcelain")):
+        new, kept = (subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True).stdout
+                     for repo in (os.path.join(again.name, "repo"), copy))
+        test.assertEqual(new, kept)
+
+
 def git_unread(repo, *args, at=None):
     """`git <args>` in the scaffold repo (at: one of its worktrees) past the shim, for a ref move whose verdict no test
     reads: the next command through eval_git, a move or not, grades the refs as they are by then. A verdict costs a
@@ -205,7 +219,7 @@ class TestOrchestrateMechTickScaffold(unittest.TestCase):
 
 
 class TestScaffoldHelpers(unittest.TestCase):
-    """what the ci-doctor eval tests share: a scaffold built once, and a ref move past the shim"""
+    """what the eval tests share: a scaffold built once, and a ref move past the shim"""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -247,14 +261,19 @@ class TestScaffoldHelpers(unittest.TestCase):
         import test_eval_mistake_to_check as mistakes
         import test_eval_stack_plan as plan
         import test_eval_taste_setup_guide as guide
-        real = subprocess.run
+        real, build = subprocess.run, _built.__wrapped__
+
+        def built(case):
+            tmp = build(case)
+            self.addCleanup(tmp.cleanup)
+            return tmp
         for of in (blind.CheatListFirst, mistakes.CoChangeScaffold, mistakes.RepeatScaffold, plan.EndState,
                    guide.TasteSetupGuide):
             starts = []
 
             def run(argv, **kw):
                 return real(argv, **kw) if argv[0] == "git" else starts.append(os.path.basename(argv[1]))
-            fresh = functools.lru_cache(maxsize=None)(_built.__wrapped__)  # its own: the real one keeps its scaffolds
+            fresh = functools.lru_cache(maxsize=None)(built)  # its own: the real one keeps its scaffolds
             with self.subTest(of=of.__name__), mock.patch.object(sys.modules[scaffold.__module__], "_built", fresh), \
                     mock.patch.object(subprocess, "run", run):
                 for test in (of(), of()):
