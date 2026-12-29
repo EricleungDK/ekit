@@ -1189,8 +1189,9 @@ class HostileSinks(Fixture):
     def test_a_timeout_on_a_hostile_path(self):
         self.home("plain")
         name = "tests/0\n## FORGED @octocat <img src=x> `y`.mini"
-        self.red_on(self.head_with({name: MINI_FRESH}),
-                    parser_toml("--hang", "timeout = 1\n") + MINI_RUN)
+        with _kit.early_limits() as early:  # --record makes the file: the parser hangs next
+            self.red_on(self.head_with({name: MINI_FRESH}),
+                        parser_toml(f"--record {shlex.quote(early.file)} --hang", "timeout = 1\n") + MINI_RUN)
 
     def test_a_program_that_cannot_run_under_a_hostile_home(self):
         home = self.home("c\n## FORGED @octocat <img src=x> `z`` \u202e")

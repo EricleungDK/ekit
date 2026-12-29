@@ -46,6 +46,7 @@ elif src and dst:
 sys.stdout.write(os.environ.get("STUB_OUT", ""))
 sys.stdout.flush()
 if os.environ.get("STUB_HANG"):
+    open(os.environ["STANDS_STILL"], "w").close()
     time.sleep(30)
 sys.exit(int(os.environ.get("STUB_RC", "0")))
 '''
@@ -153,7 +154,7 @@ class Case(unittest.TestCase):
         self.head = self.commit(head or {"src/calc.mini": HEAD_SRC})
 
     def cli(self, check, adapter, *extra, env=None):
-        with mock.patch.dict(os.environ, dict(self.env, **(env or {}))):
+        with mock.patch.dict(os.environ, dict(self.env, **(env or {}))), _kit.early_limits():
             r = _kit.run_cli([check, "--repo", self.repo, "--base", self.base, "--head", self.head, "--stack", "mini",
                               "--test-paths", "tests/**", "--adapter", adapter, *extra])
         return r, (json.loads(r.stdout) if r.stdout else None)

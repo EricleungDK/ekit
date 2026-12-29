@@ -49,6 +49,7 @@ if os.environ.get("MUT_STDOUT"):
     sys.stdout.write(open(os.environ["MUT_STDOUT"]).read())
 sys.stdout.flush()
 if os.environ.get("MUT_HANG"):
+    open(os.environ["STANDS_STILL"], "w").close()
     time.sleep(30)
 sys.exit(int(os.environ.get("MUT_RC", "0")))
 '''
@@ -118,7 +119,7 @@ class Parity(unittest.TestCase):
         out = []
         for adapter in ((), ("--adapter", TS_FILE)):
             open(self.log, "w").close()
-            with mock.patch.dict(os.environ, dict(self.env, **env)):
+            with mock.patch.dict(os.environ, dict(self.env, **env)), _kit.early_limits():
                 r = _kit.run_cli(["mutants", "--repo", repo, "--base", base, "--head", head, "--stack", "ts",
                                   "--test-paths", "tests/**", *adapter, *extra])
             self.assertIn(r.returncode, (0, 1), r.stderr)

@@ -14,7 +14,8 @@ import _kit
 
 pf = _kit.load("preflight")
 WIN = os.name == "nt"
-HUNG = f'"{sys.executable}" -c "import time; time.sleep(30)"'
+HUNG = (f'"{sys.executable}" -c '
+        """"import os, time; open(os.environ['STANDS_STILL'], 'w').close(); time.sleep(30)\"""")
 
 
 class Case(unittest.TestCase):
@@ -146,8 +147,9 @@ class Tools(Case):
         self.assertIn("container tests → verification debt", out)
         self.stub(b, "docker", HUNG, HUNG)
         t0 = time.time()
-        self.assertIn("docker: unusable", self.run_pf(path=b))
-        self.assertLess(time.time() - t0, 20)
+        with _kit.early_limits() as early:
+            self.assertIn("docker: unusable", self.run_pf(path=b))
+        self.assertLess(time.time() - t0 + sum(early.cut), 20)
         self.stub(b, "docker", "exit 0")
         self.assertIn("ok docker", self.run_pf(path=b))
 

@@ -1,0 +1,6 @@
+result = "Mistake: f6b1e4e9: ran only the modules it changed, not those that import them, so CI found the red one; AGENTS.md: run ci-local before the review request."
+mistake = "ran only the modules it changed, not those that import them, so CI found the red one; AGENTS.md: run ci-local before the review request."
+evidence = ""
+rounds = ["f6b1e4e96d602f9610f62002fd7587cd0945f01e"]
+date = "2026-12-29"
+branch = "claude/loop-315-limits-end-early"

@@ -10,8 +10,10 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import types
 
 # The repos these tests build are throwaway: no user or system git config reaches them (signing, hooks, templates).
 os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
@@ -105,6 +107,53 @@ def short_waits(start, asked, most=1):
         proc.wait = wait
         return proc
     return started
+
+
+LONG = 30  # seconds: the shortest sleep of a stub that stands still. A limit as long would let it end by itself
+
+
+@contextlib.contextmanager
+def early_limits():
+    """For a test in which a time limit stops a process that stands still (#315): the process makes the file
+    $STANDS_STILL (early.file) once it does, and the wait for it ends there, as if its limit had run out; early.cut gets
+    that limit. A process that does not say so gets its whole limit. A wait with no limit, or with one of LONG seconds
+    or more, is never cut: code that lost its limit still fails the test."""
+    from unittest import mock
+    with tempfile.TemporaryDirectory() as tmp:
+        early = types.SimpleNamespace(file=os.path.join(tmp, "still"), cut=[])
+
+        def said():
+            """whether a process stands still, told once"""
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(early.file)
+                return True
+
+        start = subprocess.Popen
+
+        def started(*args, **kw):
+            said()  # an earlier process did, too late: not this one
+            proc = start(*args, **kw)
+            real = proc.wait
+
+            def wait(timeout=None):
+                if timeout is None or timeout >= LONG:
+                    return real(timeout=timeout)
+                end = time.monotonic() + timeout
+                while True:
+                    left = end - time.monotonic()
+                    try:
+                        return real(timeout=min(left, 0.02))
+                    except subprocess.TimeoutExpired:
+                        if said():
+                            early.cut.append(timeout)
+                        elif left > 0.02:
+                            continue
+                        raise subprocess.TimeoutExpired(proc.args, timeout) from None
+            proc.wait = wait
+            return proc
+
+        with mock.patch.object(subprocess, "Popen", started), mock.patch.dict(os.environ, STANDS_STILL=early.file):
+            yield early
 
 
 # This thread's CPU time. Windows counts it in steps of 16 ms, longer than what growth times: the wall clock there.

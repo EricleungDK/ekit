@@ -1,0 +1,6 @@
+result = "Mistake: daaf64a7: cut a wait short in two tests without asking what else that wait checked, so a limit 5 times too long passed; the ticket's own criterion 3, breaks against main's tests, finds it."
+mistake = "cut a wait short in two tests without asking what else that wait checked, so a limit 5 times too long passed; the ticket's own criterion 3, breaks against main's tests, finds it."
+evidence = ""
+rounds = ["daaf64a7efa775a7aed0f6762d7e270f6d4a6991"]
+date = "2026-12-29"
+branch = "claude/loop-315-limits-end-early"

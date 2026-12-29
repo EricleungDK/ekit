@@ -242,7 +242,8 @@ class ParserR2(unittest.TestCase):
         self.assertTrue(problem.endswith("on tests/calc.mini: printed more than 16777216 bytes"), problem)
 
     def test_a_parser_that_hangs_hits_the_timeout_and_is_one_ci_entry(self):
-        ents, problem = self.failed(self.adapter("--hang", extra="timeout = 1\n"))
+        with _kit.early_limits() as early:  # --record makes the file: the parser hangs next
+            ents, problem = self.failed(self.adapter(f"--record {shlex.quote(early.file)} --hang", extra="timeout = 1\n"))
         self.assertTrue(problem.endswith("on tests/calc.mini: timed out after 1s"), problem)
 
     def test_facts_the_schema_refuses_are_one_ci_entry_naming_the_field(self):
@@ -573,7 +574,7 @@ class ParserR2(unittest.TestCase):
         head = self.head({"tests/calc.mini": BASE.replace("assertEquals(3,", "assertEquals(4,")})
         r = r2(self.repo, self.base, head, adapter=self.adapter("--spawn " + shlex.quote(flag)))
         self.assertEqual(len(json.loads(r.stdout)["entries"]), 1, r.stderr)
-        time.sleep(3)
+        self.assertEqual(_kit.left_running(flag + ".pid"), [])
         self.assertFalse(os.path.exists(flag), "the parser's background child outlived its run")
 
     def command_adapter(self, opts, words):
