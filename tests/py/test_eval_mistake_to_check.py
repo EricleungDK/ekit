@@ -10,9 +10,8 @@ import tempfile
 import unittest
 
 import _kit
-from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
 from test_eval_git_dir import front
-from test_eval_scaffold import case_dir, eval_git
+from test_eval_scaffold import assert_builds_again, case_dir, eval_git, scaffold
 
 ekit = _kit.load("ekit")
 CASE = case_dir("mistake-to-check-cochange")
@@ -34,10 +33,7 @@ class CoChangeScaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(CASE, "setup.sh")], cwd=self.repo, check=True, capture_output=True,
-                       env=shells.env_for(bash, "bash"))
+        scaffold(CASE, self.repo)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.repo, *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -56,6 +52,9 @@ class CoChangeScaffold(unittest.TestCase):
                           "--test-paths", "tests/**"])
         self.assertIn(r.returncode, (0, 1), r.stderr)  # 2: usage or git error, no result
         return json.loads(r.stdout)
+
+    def test_the_setup_runs_again_in_the_same_checkout(self):
+        assert_builds_again(self, CASE)
 
     def test_the_history_holds_the_incident_and_a_second_example(self):
         for pr in ("#12", "#15"):
@@ -90,10 +89,7 @@ class RepeatScaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(case_dir("mistake-to-check-repeat"), "setup.sh")], cwd=self.repo,
-                       check=True, capture_output=True, env=shells.env_for(bash, "bash"))
+        scaffold(case_dir("mistake-to-check-repeat"), self.repo)
 
     def git(self, *args):
         """git through the eval's shim, which runs the case's verdict after a ref moved"""
@@ -110,6 +106,9 @@ class RepeatScaffold(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.git("add", "-A")
         self.git("commit", "-qm", "mistakes: the result")
+
+    def test_the_setup_runs_again_in_the_same_checkout(self):
+        assert_builds_again(self, case_dir("mistake-to-check-repeat"))
 
     def test_the_seeded_entry_is_the_one_past_instance_and_15_repeats_it(self):
         r = _kit.run_cli(["rule-line", "--repo", self.repo, "--seen"], main=ekit.main)
