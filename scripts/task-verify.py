@@ -26,13 +26,14 @@ module pytest for python3 (that Python finds no pytest; ...)`), for any other co
 the word (`install jq (bash finds no jq)`). A runner that is there and fails is a failed run, whatever it printed; the run's output is not read.
 
 `task-verify.py [--repo DIR] covers COVERED -- CMD...` declares that CMD runs a superset of the checkout's command
-COVERED (the whole suite after a unit's tests): a pass of CMD on the same files then counts for COVERED too. Declared,
+COVERED (the whole suite after a unit's tests): a run of CMD then speaks for COVERED as its own does. Declared,
 never inferred: with no declaration both run. It stays once there, as a verify command does.
 
 `task-verify.py [--repo DIR] check` asks: did every verify command of the checkout pass on the files as they are now?
-Exit 0 when so, with one line per command naming the run that backs it (its own pass, or the covering command's); 1
-with one line per command that did not; 4 when the checkout has no verify command. The pre-push hook asks this. An
-argument after `check` (the session id older callers pass) is ignored.
+(The main checkout may rest on a linked worktree's pass: the last paragraph.) Exit 0 when so, with one line per
+command naming the run that backs it (its own pass, or the covering command's); 1 with one line per command that did
+not; 4 when the checkout has no verify command. The pre-push hook asks this. An argument after `check` (the session id
+older callers pass) is ignored.
 
 `task-verify.py [--repo DIR] finish` is what an agent runs before it reports the work done: the checks the finish gate
 runs for a `## Finish: done` report (finish-gate.done_verdict: the scenarios of a repo with .ekit/scenarios/, then
@@ -50,11 +51,19 @@ process and a sandboxed Bash command agree on that place, and a linked worktree 
 A sandbox that keeps the git dir read-only cannot write there: `declare` and `run` then exit 3 and say so, and the
 same command outside the sandbox is the next step.
 One record per tree (#141): a run replaces the command's earlier run on the same tree only, so a pass stays good for
-the tree it ran on. A pass counts while the files as they are hash to that tree, or while the worktree it ran in
-(each run names it) still does. The tree hash is the scenario runner's: a commit alone changes nothing.
-
+the tree it ran on. The tree hash is the scenario runner's: a commit alone changes nothing.
+Whose run counts (#298, why_not):
+- The runs on the files as they are come first, whichever checkout made them. A command is green by its own pass, or
+  by a covering command's that came after any failed run of its own: `passed on these files`. With no such pass, a
+  failed run of either is why it is not green, whatever a run on other files gave. An n/a run is neither: a failed run
+  on the same files stays.
+- With none of these, the main checkout may rest on a pass in a linked worktree (an orchestrator's unit) while that
+  worktree's files are still the ones it passed on and the pass counts there by the same rule: `passed in the worktree
+  <path>, unchanged since`.
+- A linked worktree rests on no other checkout: without a run on its own files its command is not green.
 """
 import contextlib
+import functools
 import hashlib
 import importlib.util
 import io
@@ -86,9 +95,20 @@ def tree(top):
         return None
 
 
+def git_dir(top, which):
+    """The git dir `git rev-parse <which>` names for the checkout at `top`; git may print it relative to `top`."""
+    return os.path.realpath(os.path.join(top, git(top, "rev-parse", which)))
+
+
+def linked(top):
+    """Whether the checkout at `top` is a linked worktree (`git worktree add`): the main checkout's git dir is the
+    common one, a linked worktree has its own beside it."""
+    return git_dir(top, "--git-dir") != git_dir(top, "--git-common-dir")
+
+
 def store(top):
     """The directory that holds this repo's verify commands and runs."""
-    common = os.path.realpath(os.path.join(top, git(top, "rev-parse", "--git-common-dir")))
+    common = git_dir(top, "--git-common-dir")
     state = scenarios.env("STATE")
     if state:
         return os.path.join(state, "verify", hashlib.sha1(common.encode()).hexdigest())
@@ -117,18 +137,33 @@ def runs_of(top):
     return load(os.path.join(store(top), "verify.json"), list)
 
 
-KEEP_TREES = 20  # runs kept per command: one per tree, the latest trees
+KEEP_TREES = 20  # the latest runs of a command kept, per checkout; the removed worktrees count as one
+
+
+def ran_in(top, run):
+    """Whether `run` was made in the checkout at `top`: the same folder, however git and the OS spell it."""
+    return os.path.realpath(run["top"]) == os.path.realpath(top)
+
+
+def too_old(runs, new):
+    """Those of `runs`, oldest first, that the store forgets when the run `new` comes in: of its command, the oldest ones
+    in its checkout and in all removed worktrees together, KEEP_TREES each. None on the tree of `new`."""
+    others = [r for r in runs if r["cmd"] == new["cmd"] and r["tree"] != new["tree"]]
+    mine = [r for r in others if ran_in(new["top"], r)]
+    gone = [r for r in others if r not in mine and not os.path.isdir(r["top"])]
+    return mine[:max(0, len(mine) + 1 - KEEP_TREES)] + gone[:-KEEP_TREES]
 
 
 def record(top, cmd, rc, shell=None, na=None):
     """Replaces the earlier run of `cmd` on the same tree (one record per tree, whichever worktree ran it); runs on
-    other trees stay. na: why it could not run here (rc None)."""
+    other trees stay, KEEP_TREES per checkout and as many of all removed worktrees together: one's runs never push out
+    another's. na: why it could not run here (rc None); such a run says nothing about the files, so a failed one on them
+    stays."""
     run = {"cmd": cmd, "top": top, "tree": tree(top), "rc": rc, "shell": shell}
     if na:
         run["na"] = na
-    runs = [r for r in runs_of(top) if (r["cmd"], r["tree"]) != (cmd, run["tree"])]
-    mine = [r for r in runs if r["cmd"] == cmd]
-    drop = mine[:max(0, len(mine) + 1 - KEEP_TREES)]
+    runs = [r for r in runs_of(top) if (r["cmd"], r["tree"]) != (cmd, run["tree"]) or na and r["rc"]]
+    drop = too_old(runs, run)
     runs = [r for r in runs if not any(r is d for d in drop)] + [run]
     save(os.path.join(store(top), "verify.json"), runs)
 
@@ -355,32 +390,77 @@ def cmd_covers(top, covered, words):
     return 0
 
 
-def why_not(top, cmd, covers=(), now=None):
-    """(None, what backs it) when a recorded run of `cmd`, or of a command declared as covering it, passed on files
-    that are still the same: the files as they are now (`top`'s tree), or the unchanged worktree it ran in.
-    Else (what is missing, None). now: `top`'s tree, when already hashed."""
-    now = tree(top) if now is None else now
-    runs = runs_of(top)
+def said_of(cmd, c, did):
+    """What a run of `c` says of `cmd`: `did`, by way of the covering command when the run is not its own."""
+    return did if c == cmd else f"covered by `{c}`, which {did}"
 
-    def passed(c):
-        return any(r["cmd"] == c and r["rc"] == 0 and r["tree"] and (r["tree"] == now or tree(r["top"]) == r["tree"])
-                   for r in runs)
-    if passed(cmd):
-        return None, "passed on these files"
-    for c in covers:
-        if c != cmd and passed(c):
-            return None, f"covered by `{c}`, which passed on these files"
-    runs = [r for r in runs if r["cmd"] == cmd]
+
+def that_count(runs, cmd):
+    """Those of `runs`, all on one tree, oldest first, that say something of `cmd`: the last one of each command that
+    passed or failed (an n/a run did neither). When `cmd` itself failed there, only that run and the later ones: no
+    covering pass from before it counts."""
+    last = {r["cmd"]: i for i, r in enumerate(runs) if r["rc"] is not None}
+    since = last[cmd] if cmd in last and runs[last[cmd]]["rc"] else 0
+    return [runs[i] for i in sorted(last.values()) if i >= since]
+
+
+def on_these_files(here, cmd, covers):
+    """why_not's answer by `here`, the runs on the files as they are, oldest first; None when none of them passed or
+    failed. `cmd`'s own pass backs it, else a covering command's (that_count). With no pass that counts, the failed run
+    is why not: its own, else the last covering one."""
+    runs = that_count(here, cmd)
+    passed = [r["cmd"] for r in runs if r["rc"] == 0]
+    for c in (cmd, *covers):
+        if c in passed:
+            return None, said_of(cmd, c, "passed on these files")
     if not runs:
-        return "no run recorded", None
-    if runs[-1].get("na") and not any(r["rc"] == 0 for r in runs):
-        return f"n/a (env): {runs[-1]['na']}", None
+        return None
+    if runs[0]["cmd"] == cmd:
+        return f"the run exited {runs[0]['rc']}", None
+    return f"covered by `{runs[-1]['cmd']}`, which exited {runs[-1]['rc']}", None
+
+
+def in_another_worktree(passes, runs, cmd, covers):
+    """What backs `cmd` by `passes`, those of `runs` made in other worktrees, oldest first: the latest one in a worktree
+    whose files are still the ones it passed on, `cmd`'s own before a covering command's, when it still counts there
+    (that_count). None: there is no such pass."""
+    hashed = functools.cache(tree)  # each worktree once, however many passes it has
+    for c in (cmd, *covers):
+        for r in reversed(passes):
+            if r["cmd"] == c and r["tree"] and hashed(r["top"]) == r["tree"]:
+                if r in that_count([x for x in runs if x["tree"] == r["tree"]], cmd):
+                    return said_of(cmd, c, f"passed in the worktree {launcher.shown(r['top'])}, unchanged since")
+    return None
+
+
+def why_none(runs):
+    """Why none of `runs`, those of one command, oldest first, backs it: no pass or failed run is on the files as they
+    are."""
+    if not runs:
+        return "no run recorded"
+    if any(r["rc"] == 0 for r in runs):
+        return "the files changed since the passing run"
+    return f"n/a (env): {runs[-1]['na']}" if runs[-1].get("na") else f"the run exited {runs[-1]['rc']}"
+
+
+def why_not(top, cmd, covers=(), now=None):
+    """(None, what backs it) when `cmd` is green for the checkout at `top`, else (what is missing, None). A run of a
+    command declared as covering it (`covers`) speaks for it as its own does. now: `top`'s tree, when already hashed.
+    The runs on the files as they are come first, whichever checkout made them. When none of them passed or failed,
+    the main checkout rests on a pass in a linked worktree that has not changed since. A linked worktree rests on no
+    other checkout (#298), nor does one whose files cannot be hashed. The line then says what its own runs ended in."""
+    now = tree(top) if now is None else now
+    runs = [r for r in runs_of(top) if r["cmd"] in (cmd, *covers)]
     here = [r for r in runs if now and r["tree"] == now]
-    if here and here[-1]["rc"] is not None:  # a pass on these files was replaced by a later failing run
-        return f"the run exited {here[-1]['rc']}", None
-    if not any(r["rc"] == 0 for r in runs):
-        return f"the run exited {runs[-1]['rc']}", None
-    return "the files changed since the passing run", None
+    answer = on_these_files(here, cmd, covers)
+    if answer:
+        return answer
+    own = [r for r in runs if ran_in(top, r)]
+    others = [r for r in runs if r["rc"] == 0 and r not in own] if now and not linked(top) else []
+    how = in_another_worktree(others, runs, cmd, covers)
+    if how:
+        return None, how
+    return why_none([r for r in runs if r["cmd"] == cmd and r in here + own + others]), None
 
 
 def cmd_check(top):

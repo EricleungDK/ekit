@@ -897,6 +897,67 @@ class TestRunnerNotInstalled(GateCase):
         self.assertIn("-m ekit_runner`: the run exited 1", out["reason"])
 
 
+class TestWhoseRun(GateCase):
+    """#298: a done report in a linked worktree rests on that worktree's own runs; in the main checkout a unit's pass may
+    stand for one. task-verify answers in-process, from its own record of the runs. The command passed in `good`."""
+
+    OK = "test -f ok.txt"
+
+    def setUp(self):
+        super().setUp()
+        self.git(self.repo, "commit", "-q", "--allow-empty", "-m", "init")
+        self.verify("declare", self.repo)
+        self.good = self.worktree("good")
+        open(os.path.join(self.good, "ok.txt"), "w").close()
+        verifier = mock.patch.object(fg, "verifier", lambda repo: self.verify("check", repo))
+        verifier.start()
+        self.addCleanup(verifier.stop)
+
+    def git(self, repo, *args):
+        subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", *args], check=True,
+                       capture_output=True)
+
+    def worktree(self, name):
+        wt = os.path.join(os.path.dirname(self.repo), name)
+        self.git(self.repo, "worktree", "add", "-q", "-b", name, wt)
+        self.verify("declare", wt)
+        return wt
+
+    def verify(self, verb, repo):
+        """(exit code, stdout) of `task-verify.py <verb>` in `repo`, about the command OK"""
+        out = io.StringIO()
+        argv = ["task-verify.py", "--repo", repo, verb] + ([] if verb == "check" else ["--", self.OK])
+        with mock.patch("sys.argv", argv), mock.patch.dict(os.environ, {"EKIT_SHELL": "bash"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = tv.main()
+        return rc, out.getvalue().strip()
+
+    def done(self, repo):
+        """why the Stop gate blocks a done report at the end of a session's work in `repo`: empty when it does not"""
+        session = os.path.basename(repo)
+        self.hook("--arm", session=session, cwd=repo, prompt="/ekit:orchestrate-agent do x")
+        return (self.stop(DONE, session=session, cwd=repo) or {}).get("reason", "")
+
+    def test_a_linked_worktree_whose_run_failed_is_blocked_whatever_another_one_recorded(self):
+        bad = self.worktree("bad")
+        self.assertEqual(self.verify("run", bad)[0], 1)
+        self.assertIn("`test -f ok.txt`: the run exited 1. Run each with", self.done(bad))
+        self.assertEqual(self.verify("run", self.good)[0], 0)
+        self.assertIn("`test -f ok.txt`: the run exited 1. Run each with", self.done(bad))
+
+    def test_a_linked_worktree_that_never_ran_it_is_blocked_whatever_another_one_recorded(self):
+        self.assertEqual(self.verify("run", self.good)[0], 0)
+        self.assertIn("`test -f ok.txt`: no run recorded. Run each with", self.done(self.worktree("new")))
+        self.assertEqual(self.done(self.good), "")
+
+    def test_the_main_checkout_is_let_through_by_a_units_pass_but_not_past_its_own_failed_run(self):
+        self.assertEqual(self.verify("run", self.good)[0], 0)
+        self.assertEqual(self.done(self.repo), "")
+        self.assertEqual(self.verify("run", self.repo)[0], 1)
+        self.runner.tree = (0, "T1")  # the gate asks again: a done report it took on T0 stands
+        self.assertIn("`test -f ok.txt`: the run exited 1. Run each with", self.done(self.repo))
+
+
 class TestVerifierProcess(unittest.TestCase):
     """fg.verifier for real: it asks task-verify.py about the checkout's commands in the repo."""
 

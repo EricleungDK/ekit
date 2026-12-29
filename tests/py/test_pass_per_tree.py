@@ -259,6 +259,17 @@ class FinishSkillNamesTheBackingRun(unittest.TestCase):
             self.assertIn(f"`{said}`", text)
         self.assertIn("`fresh PASS: ...`", self.read("scenarios.md"))
 
+    def test_it_says_whose_run_counts_and_quotes_the_line_of_a_pass_in_a_linked_worktree(self):
+        """#298: the main checkout may rest on a unit's pass, a linked worktree on its own runs alone"""
+        text = re.sub(r"\s+", " ", self.read("SKILL.md"))
+        for said in ("In the repo's main checkout, a verify command may also rest on a pass in a linked worktree, "
+                     "such as a unit's, while that worktree is unchanged. A failed run on the main checkout's own files "
+                     "comes first",
+                     "In a linked worktree, run each command in that worktree: a pass on other files does not count.",
+                     "One that rests on a linked worktree reads `passed in the worktree <path>, unchanged since`"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
     def test_a_scenario_row_lists_every_artifact_path_in_full(self):
         text = re.sub(r"\s+", " ", self.read("SKILL.md"))
         self.assertIn("List every `artifacts` path from results.json in that row, written out in full. "

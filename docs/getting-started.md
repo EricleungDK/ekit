@@ -35,7 +35,9 @@ agent's context. From then on:
 - `/ekit:orchestrate-agent <task>` (for example `/ekit:orchestrate-agent fix #12`) writes an acceptance checklist,
   delegates to subagents, reviews their work, and ends with the finish report. The agent also loads it by itself for
   an issue or a task with several acceptance criteria (the main agent only, never a subagent). In these sessions the Stop gate holds
-  `## Finish: done` until every verify command of the branch passed on the current files (`task-verify.py finish`).
+  `## Finish: done` until every verify command of the branch passed on the current files (`task-verify.py finish`). The
+  main checkout can also rest on a pass in a subagent's worktree:
+  [which runs count](reference.md#verify-workflow-every-agent).
 - The finish report lists each criterion with fresh evidence. A row without evidence cannot be marked ✅, and one ⚠️
   row turns "done" into "done except". Checks that could not run here are listed as verification debt.
 

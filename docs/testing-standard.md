@@ -145,6 +145,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 - R3 python version (#291): done: mutmut's version is read from the venv the command `mutmut` runs in, so a baseline or a shard whose listing ends as usual starts no `mutmut --version`; every other run, and any other command, still asks, once; [CI doc](mech-review-ci.md#python-r3-mutmut).
 - R3 python looping mutant (#307): done: one test of a mutant gets at most 15 times (its slowest test's seconds + 1), at least 60 seconds, so a mutant that never returns no longer takes the time of all its tests; it still ends as mutmut's `timeout`; [CI doc](mech-review-ci.md#python-r3-mutmut).
 
+- Runs of a report's own files (#298): done: a verify command is green in a linked worktree by a run on its own files alone; in the main checkout also by a pass in an unchanged linked worktree, which its line names, unless the last run on the main checkout's own files failed; a covered command likewise; [CI doc](mech-review-ci.md#developer-machine).
+
 - Rust test names (#297): done: R1 and R4 ask cargo for a test by its full name, which the `mod` lines from the crate root to its file give; when none lead there (`#[path]`, a macro) the test did not run, and no other file's test passes for it; [CI doc](mech-review-ci.md#r1-and-r4-runner).
 
 ## Contents
