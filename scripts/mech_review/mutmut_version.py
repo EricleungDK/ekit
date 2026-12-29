@@ -1,0 +1,51 @@
+"""Does mutmut run here, and which one? `mutmut --version` says so, but takes half a second to start (#291). The venv the
+command runs in says the version too, and a listing that ends as mutmut ends one shows that it starts. ekit then starts
+mutmut for its version only when one of these is missing."""
+import os
+import re
+import shlex
+import shutil
+from pathlib import Path
+
+from . import mutmut_results
+
+PYTHON = re.compile(rb"#!(/\S*)/python[\d.]*\n")  # the first line of a program pip wrote into a venv: the venv's python
+CLI = b"\nfrom mutmut.__main__ import cli\n"  # what mutmut's has below it
+NUMBER = mutmut_results.VERSION.rpartition(" ")[2]  # the one version known to print what its METADATA says
+
+
+def installed(cmd):
+    """what `<cmd> --version` prints, when cmd is one word, the program pip wrote for mutmut 3.8.1 into a venv; else None"""
+    words = shlex.split(cmd)
+    program = shutil.which(words[0]) if len(words) == 1 else None
+    # with either of these set python may import another mutmut than the venv's
+    if not program or not os.path.isabs(program) or {"PYTHONPATH", "PYTHONHOME"} & set(os.environ):
+        return None
+    try:
+        text = Path(program).read_bytes()
+        python = PYTHON.match(text)
+        if not python or CLI not in text:
+            return None
+        venv = Path(os.fsdecode(python[1])).parent
+        [package] = venv.glob("lib/python3*/site-packages/mutmut-*.dist-info")
+        said = f"\nVersion: {NUMBER}\n".encode() in package.joinpath("METADATA").read_bytes()
+    except (OSError, ValueError):  # ValueError: no such folder, or one for each of two pythons
+        return None
+    return mutmut_results.VERSION + "\n" if said and venv.joinpath("pyvenv.cfg").is_file() else None
+
+
+class Version:
+    """one R3 run's question to mutmut, asked at most once. text: what `mutmut --version` prints, None while nothing says
+    it. ask() is `mutmut --version`: (exit code, output). real: the command starts mutmut itself, not a test's stand-in."""
+
+    def __init__(self, cmd, ask, real):
+        self.ask, self.asked, self.text = ask, False, installed(cmd) if real else None
+
+    def missing(self, sure=False):
+        """True when mutmut was asked now and names no version. It is not asked again, nor while its venv says the
+        version, but for sure: the listing did not show that mutmut starts."""
+        if self.asked or (self.text and not sure):
+            return False
+        self.asked = True
+        rc, self.text = self.ask()
+        return rc != 0 or not self.text.startswith("mutmut, version")
