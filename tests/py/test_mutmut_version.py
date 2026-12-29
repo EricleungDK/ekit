@@ -109,7 +109,9 @@ class Runs(Venv, DiffOfSub):
                                           "STUB_STATS": json.dumps(STATS), **env}):
             got = step()
         with open(self.log) as f:
-            return got, [json.loads(line)[0] for line in f]
+            verbs, folders = zip(*map(json.loads, f))
+        self.assertEqual(len(set(folders)), 1)  # the question is asked where mutmut runs: its config is there
+        return got, list(verbs)
 
     def review(self):
         _, head, mb = merge_base(self.repo, "HEAD~1", "HEAD")

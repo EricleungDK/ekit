@@ -31,7 +31,15 @@ def without(module, *names):
 
 class OverBudget(unittest.TestCase):
     def run_it(self):
-        with tempfile.TemporaryDirectory() as cwd:
+        start = subprocess.Popen
+
+        def started(*args, **kw):
+            proc = start(*args, **kw)
+            # mutmut runs this in its own process, and a child it did not start ends it with a KeyError (#291)
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.kill)  # first
+            return proc
+        with tempfile.TemporaryDirectory() as cwd, mock.patch.object(mutants.subprocess, "Popen", started):
             t0 = time.time()
             rc, _ = mutants.default_runner()(SLEEPER, cwd, 1)
             return rc, time.time() - t0

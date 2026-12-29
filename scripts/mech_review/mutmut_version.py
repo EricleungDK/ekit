@@ -46,10 +46,10 @@ class Version:
     """one R3 run's question to mutmut, asked at most once. text: what `mutmut --version` prints, None while nothing says
     it. It is started by runner in crate, for limit seconds at most. A runner with no true `real` starts a test's stand-in,
     not the program the command names."""
+    asked = False
 
     def __init__(self, cmd, runner, crate, limit):
         self.start = runner, shlex.split(cmd) + ["--version"], crate, limit
-        self.asked = False
         self.text = installed(cmd) if getattr(runner, "real", None) else None
 
     def missing(self, sure=False):
