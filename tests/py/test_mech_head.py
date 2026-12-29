@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 import _kit
+from scripts.mech_review import red
 
 mh = _kit.load("mech-head")
 ekit = _kit.load("ekit")
@@ -42,6 +43,44 @@ def write(path, text):
         f.write(text)
 
 
+KEPT = {}  # {(command, files, environment): the answer} of the engine's test runs: once
+
+
+def setUpModule():
+    """KEPT starts empty: mutmut runs the tests on the code as written, then once more in a fork for each mutant, and an
+    answer kept from before the fork would stand in for the mutant's own."""
+    KEPT.clear()
+
+
+def files_in(folder):
+    """{path: bytes} of the files under folder, less git's and what a pytest run leaves behind"""
+    held = {}
+    for at, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", ".pytest_cache")]
+        for name in names:
+            path = os.path.join(at, name)
+            if name != ".git":  # a linked worktree's is a file, and names that worktree
+                with open(path, "rb") as f:
+                    held[os.path.relpath(path, folder)] = f.read()
+    return held
+
+
+def once(runner):
+    """runner(argv, cwd) for the engine's runs of these repos' one-line tests: the same command on the same files, in
+    whatever folder, in the same environment gets the answer it got first (#310). An answer that names its folder is
+    never kept. The engine makes every call it makes with runner: only the program behind it is not started again."""
+    def run(argv, cwd):
+        env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}  # the name of the test that runs now
+        asked = repr((argv, sorted(files_in(cwd).items()), sorted(env.items())))
+        if asked in KEPT:
+            return KEPT[asked]
+        rc, out = runner(argv, cwd)
+        if os.path.normpath(cwd) not in out:
+            KEPT[asked] = rc, out
+        return rc, out
+    return run
+
+
 class Repo(unittest.TestCase):
     """main: m.py and its test under checks/ (not the CLI's own tests/**), a caller naming checks/**; branch claude/x
     changes f and its expected value: R1 runs it red-first, R2 asks to confirm the new value."""
@@ -50,6 +89,9 @@ class Repo(unittest.TestCase):
     test_dir = "checks"
 
     def setUp(self):
+        self.runs = mock.patch.object(red, "default_runner", lambda real=red.default_runner: once(real()))
+        self.runs.start()
+        self.addCleanup(self.runs.stop)
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.tmp = os.path.realpath(t.name)
@@ -79,8 +121,64 @@ class Repo(unittest.TestCase):
         return _kit.run_cli(["--repo", self.wt, "--base", self.base, "--head", head or self.head, *extra], main=mh.main)
 
 
+class Once(unittest.TestCase):
+    """once: what counts as the same run, over a runner that counts its starts"""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.tmp = os.path.realpath(t.name)
+        for folder in ("a", "b"):
+            write(os.path.join(self.tmp, folder, "sub", "m.py"), "x = 1\n")
+        self.starts = []
+        self.says = "1 passed"
+        patch = mock.patch.dict(KEPT, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ask(self, *argv, folder="a"):
+        def runner(argv, cwd):
+            self.starts.append((argv, cwd))
+            return len(self.starts), self.says
+        return once(runner)(list(argv), os.path.join(self.tmp, folder, "."))
+
+    def test_the_same_command_on_the_same_files_starts_once(self):
+        self.assertEqual([self.ask("t"), self.ask("t"), self.ask("t", folder="b")], [(1, "1 passed")] * 3)
+        self.assertEqual(self.starts, [(["t"], os.path.join(self.tmp, "a", "."))])
+
+    def test_what_a_run_leaves_behind_and_gits_own_are_not_its_files(self):
+        self.ask("t")
+        for left in ("__pycache__/m.pyc", "sub/__pycache__/m.pyc", ".pytest_cache/README.md", ".git"):
+            write(os.path.join(self.tmp, "a", left), "left\n")
+        write(os.path.join(self.tmp, "b", ".git", "HEAD"), "ref\n")
+        self.assertEqual([self.ask("t"), self.ask("t", folder="b")], [(1, "1 passed")] * 2)
+
+    def test_another_command_file_or_environment_starts_it_again(self):
+        m = os.path.join(self.tmp, "a", "sub", "m.py")
+        changes = (("the command", lambda: ("t", "-x")),
+                   ("a file's text", lambda: write(m, "x = 2\n") or ("t",)),
+                   ("a new file", lambda: write(os.path.join(self.tmp, "a", "n.py"), "") or ("t",)),
+                   ("a file's name", lambda: os.rename(m, m + "i") or ("t",)),
+                   ("the environment", lambda: os.environ.update(EKIT_TEST_ONCE="1") or ("t",)))
+        self.ask("t")
+        with mock.patch.dict(os.environ):
+            for n, (what, change) in enumerate(changes, 2):
+                with self.subTest(what=what):
+                    self.assertEqual(self.ask(*change()), (n, "1 passed"))
+
+    def test_the_name_of_the_running_test_is_not_its_environment(self):
+        for name in ("one", "two"):
+            with mock.patch.dict(os.environ, PYTEST_CURRENT_TEST=name):
+                self.assertEqual(self.ask("t"), (1, "1 passed"))
+
+    def test_an_answer_that_names_its_folder_is_not_kept(self):
+        self.says = f"{os.path.join(self.tmp, 'a', 'sub', 'm.py')}:1: AssertionError"
+        self.assertEqual([self.ask("t"), self.ask("t")], [(1, self.says), (2, self.says)])
+
+
 class TheNamedHead(Repo):
     def test_the_worktree_head_gets_its_result_printed_and_verified(self):
+        self.runs.stop()  # this one test starts pytest for each run the engine asks for
         r = self.run_it()
         self.assertEqual(r.returncode, 0, r.stderr)
         result = json.loads(r.stdout)
@@ -88,6 +186,24 @@ class TheNamedHead(Repo):
         # checks/** from the caller: R1 finds the test (pass, or n/a on a python3 without pytest, as in CI)
         self.assertIn(result["checks"]["R1"]["status"], ("pass", "n/a"), result["checks"]["R1"])
         self.assertIn(f"verified: {self.head} is the review request's head and the worktree's head", r.stderr)
+
+    def test_a_second_call_starts_no_test_run_and_says_the_same(self):
+        asked, starts = [], []
+
+        def counted(runs, real):
+            return lambda argv, cwd: runs.append(argv) or real(argv, cwd)
+        self.runs.stop()
+        real = red.default_runner
+        said = []
+        for _ in range(2):
+            with mock.patch.object(red, "default_runner", lambda: counted(asked, once(counted(starts, real())))):
+                r = self.run_it()
+            said.append((r.returncode, json.loads(r.stdout)["checks"]["R1"], json.loads(r.stdout)["entries"],
+                         len(asked)))
+            asked.clear()
+        self.assertEqual(said[0], said[1])
+        self.assertGreater(said[0][-1], 0)  # the engine asked as often the second time
+        self.assertLessEqual(len(starts), 2)  # the base's files and the head's, less what an earlier test ran
 
     def test_a_later_worktree_head_is_refused_and_no_result_printed(self):
         later = self.change(3, "a commit after the review request")
