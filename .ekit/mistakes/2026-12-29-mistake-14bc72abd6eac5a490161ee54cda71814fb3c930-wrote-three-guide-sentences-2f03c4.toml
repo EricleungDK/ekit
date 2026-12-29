@@ -1,0 +1,6 @@
+result = "Mistake: 14bc72abd6eac5a490161ee54cda71814fb3c930: wrote three guide sentences on what cargo does (default-members, two tests with one full name, no other test runs) without running each of them on cargo"
+mistake = "wrote three guide sentences on what cargo does (default-members, two tests with one full name, no other test runs) without running each of them on cargo"
+evidence = ""
+rounds = ["14bc72abd6eac5a490161ee54cda71814fb3c930"]
+date = "2026-12-29"
+branch = "claude/ticket-297-rust-test-names"
