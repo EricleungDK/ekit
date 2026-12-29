@@ -56,8 +56,8 @@ PROJECT = {
     "qa/main.rs": "mod flow;\n" + rust_test("in_qa"),
     "qa/flow.rs": one(),
     APP: toml("app"),
-    "crates/app/src/lib.rs": "mod cart;\n",
-    "crates/app/src/cart.rs": one(),  # the root package has a module of this name too
+    "crates/app/src/lib.rs": "mod cart;\n" + one(),  # the root package has tests of both these names
+    "crates/app/src/cart.rs": one(),
 }
 # the tests of PROJECT as `cargo test -- --list` names them, one dict for each crate: {name: the file its code is in}
 COMMON = {"common::tests::is_one": "tests/common/mod.rs", "common::util::tests::is_one": "tests/common/util.rs"}
@@ -78,6 +78,7 @@ LISTED = [
 FILES = {file: name for tests in LISTED for name, file in tests.items()}
 ROOTS = [file for file, name in FILES.items() if "in_" in name]
 MODULES = [file for file in FILES if file not in ROOTS]  # and src/lib.rs
+IN_APP = [{"tests::is_one": "crates/app/src/lib.rs", "cart::tests::is_one": "crates/app/src/cart.rs"}]
 
 
 class Cargo:
@@ -85,9 +86,8 @@ class Cargo:
     after the first crate with a failure. `cargo test` at a root that is a package leaves the members out; with the
     member's --manifest-path it runs those of the member alone."""
 
-    def __init__(self, crates=LISTED):
-        self.crates = {"cargo test": crates,
-                       f"cargo test --manifest-path {APP}": [{"cart::tests::is_one": "crates/app/src/cart.rs"}]}
+    def __init__(self, crates=LISTED, app=IN_APP):
+        self.crates = {"cargo test": crates, f"cargo test --manifest-path {APP}": app}
 
     def __call__(self, argv, cwd):
         *command, dashes, exact, asked = argv
@@ -145,6 +145,19 @@ class OwnResult(Case):
     def test_a_test_in_a_crate_root_gets_its_own_result(self):
         self.check(ROOTS)
 
+    def test_a_test_in_a_member_s_crate_root_gets_its_own_result(self):
+        """in_app passes, and tests::is_one fails, which passes in src/lib.rs"""
+        changed = {"crates/app/src/lib.rs": "mod cart;\n" + rust_test("in_app", "2", "2") + one("1", "2")}
+        app = [{"in_app": "crates/app/src/lib.rs", **IN_APP[0]}]
+        for what, base, cargo in (
+            ("a package in the project dir: `cargo test` there leaves the member out", PROJECT, Cargo(app=app)),
+            ("a workspace alone: it runs every member, and the command has no --manifest-path",
+             {**PROJECT, "Cargo.toml": '[workspace]\nmembers = ["crates/app"]\n'}, Cargo(app, [])),
+        ):
+            with self.subTest(what):
+                said = [e["problem"] for e in self.red(changed, base, cargo)["entries"] if e["check"] == "R4"]
+                self.assertEqual(said, [f"test `tests::is_one` {FAILED}"])
+
     def test_without_autotests_a_file_in_tests_can_be_a_module(self):
         """`autotests = false`: tests/ holds the crates that Cargo.toml names (tests/all.rs) and modules of theirs"""
         base = {"Cargo.toml": toml("shop", '[[test]]\nname = "all"').replace("edition", "autotests = false\nedition"),
@@ -163,7 +176,7 @@ class RealCargo(Case):
     def test_the_real_cargo_gives_each_test_its_own_result(self):
         """OwnResult's pull request on this machine's cargo, each test run once: Cargo and LISTED are like it. A machine
         without cargo has no result, and no entry."""
-        files = [*MODULES, *ROOTS, "crates/app/src/cart.rs"]
+        files = [*MODULES, *ROOTS, "crates/app/src/lib.rs", "crates/app/src/cart.rs"]
         changed = {f: PROJECT[f].replace("(1, 1)", "(1, 2)" if f in files[::2] else "(2, 2)") for f in files}
         with mock.patch.object(red, "TEST_RUNS", 1):
             said = self.r4({**changed, "src/lost.rs": one("1", "2")}, PROJECT, red.default_runner())
@@ -223,25 +236,43 @@ class Entry(Case):
 class Command(unittest.TestCase):
     """RustAdapter.test_argv, for the test `x` of a file"""
 
+    def argv(self, files, *asked):
+        """the command after `cargo test` for each file asked for, in a checkout of these files"""
+        with tempfile.TemporaryDirectory() as crate:
+            for file, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(crate, file)), exist_ok=True)
+                with open(os.path.join(crate, file), "wb") as f:
+                    f.write(text)
+            adapter = RustAdapter().in_crate(crate)
+            return [adapter.test_argv("cargo test", file, "x")[2:] for file in asked]
+
     def test_without_a_checkout_the_path_gives_the_name(self):
         self.assertEqual(RustAdapter().test_argv("cargo test --all-features", "src/cart/mod.rs", "tests::x"),
                          ["cargo", "test", "--all-features", "--", "--exact", "cart::tests::x"])
 
     def test_in_a_checkout_its_mod_lines_give_the_name(self):
-        with tempfile.TemporaryDirectory() as crate:
-            for file, text in {"src/lib.rs": b"// caf\xe9\nmod cart;\n", "src/cart.rs": b"", APP: b"",
-                               "crates/app/src/lib.rs": b"mod cart;\n", "crates/app/src/cart.rs": b""}.items():
-                os.makedirs(os.path.dirname(os.path.join(crate, file)), exist_ok=True)
-                with open(os.path.join(crate, file), "wb") as f:
-                    f.write(text)
-            adapter = RustAdapter().in_crate(crate)
-            got = {file: adapter.test_argv("cargo test", file, "x")[2:] for file in (
-                "src/cart.rs", "src/lost.rs", "crates/app/src/cart.rs", "crates/app/src/lib.rs")}
-        self.assertEqual(got, {
-            "src/cart.rs": ["--", "--exact", "cart::x"],
-            "src/lost.rs": ["--", "--exact", "src/lost.rs::x"],  # no test has such a name: nothing runs
-            "crates/app/src/cart.rs": ["--manifest-path", APP, "--", "--exact", "cart::x"],
-            "crates/app/src/lib.rs": ["--", "--exact", "x"]})  # a crate root's, as ever
+        files = {"src/lib.rs": b"// caf\xe9\nmod cart;\n", "src/cart.rs": b"", APP: b"",
+                 "crates/app/src/lib.rs": b"mod cart;\n", "crates/app/src/cart.rs": b""}
+        self.assertEqual(self.argv(files, "src/cart.rs", "src/lost.rs", "crates/app/src/cart.rs"), [
+            ["--", "--exact", "cart::x"],
+            ["--", "--exact", "src/lost.rs::x"],  # no test has such a name: nothing runs
+            ["--manifest-path", APP, "--", "--exact", "cart::x"]])
+
+    def test_a_member_s_crate_root_runs_in_its_own_package_where_cargo_test_leaves_members_out(self):
+        package, workspace = toml("shop"), '[workspace]\nmembers = ["crates/app"]\n'
+        for manifest, alone in (
+            (package + workspace, True),
+            (package + workspace.replace("app", "*"), True),
+            (package + "[dependencies]\napp = { path = './crates/app/' }\n", True),
+            (workspace + '[workspace.package]\nedition = "2021"\n', False),  # no package there: it runs every member
+            (package + workspace + 'default-members = [".", "crates/app"]\n', False),  # nor is that one alone
+            (package + "[workspace]\n", False),  # no member: cargo refuses the package
+            ("", False),
+        ):
+            with self.subTest(manifest):
+                files = {"Cargo.toml": manifest.encode(), APP: b"", "crates/app/tests/it.rs": b""}
+                self.assertEqual(self.argv(files, "crates/app/tests/it.rs"), [
+                    (["--manifest-path", APP] if alone else []) + ["--", "--exact", "x"]])
 
 
 if __name__ == "__main__":

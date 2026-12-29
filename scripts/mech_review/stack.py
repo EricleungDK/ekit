@@ -90,6 +90,9 @@ ROOT_PLACE = re.compile(r"src/(?:lib|main)\.rs|(?:src/bin|tests|examples|benches
 TARGET_PATH = re.compile(r"""^[^#\n]*\bpath\s*=\s*["'](?:\./)?([^"'\n]+\.rs)["']""", re.M)
 AUTOTESTS_OFF = re.compile(r"^\s*autotests\s*=\s*false\b", re.M)
 PATH_ATTR = re.compile(r"\bpath\s*=")
+# a project dir's Cargo.toml where `cargo test` tests one package, the one there, and leaves its members out
+ONE_PACKAGE = re.compile(r"(?!.*^\s*default-members\b).*^\s*\[\s*package\s*\]", re.M | re.S)
+QUOTED = re.compile(r"""["'](?:\./)?([^"'\n]+?)/?["']""")
 MODULE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 TEST_ATTR = re.compile(r"#\[\s*(?:\w+::)*(?:test|rstest|test_case)\b")
 IGNORE_ATTR = re.compile(r"#\[\s*(?:ignore\b|cfg_attr\s*\(.*\bignore\b|cfg\s*\(\s*(?:any\s*\(\s*\)|FALSE|false|not\s*\(\s*test\s*\))\s*\)\s*\])")
@@ -380,6 +383,13 @@ def _rust_modules(crate, path):
     return package, [] if root else None
 
 
+def _left_out(crate, package):
+    """whether `cargo test` in the project dir crate leaves out the package in this folder, though it is one of the
+    project's: its Cargo.toml has a package itself, and names this one (a member, a path dependency)"""
+    toml = _contents(f"{crate}/Cargo.toml")
+    return ONE_PACKAGE.match(toml) and any_glob(str(package), QUOTED.findall(toml))
+
+
 class RustAdapter(Adapter):
     name = "rust"
     default_test_cmd = "cargo test"
@@ -488,6 +498,7 @@ class RustAdapter(Adapter):
     @functools.cache
     def in_crate(self, crate):
         bound = copy.copy(self)
+        bound.crate = crate
         bound.modules = functools.cache(functools.partial(_rust_modules, crate))
         return bound
 
@@ -495,12 +506,13 @@ class RustAdapter(Adapter):
         """one named test: libtest --exact matches the full mod-qualified name, so one test per run. With no checkout to
         read, that name is a guess from the path. In one, a file whose modules are not known is asked for by its path, a
         name no test has: nothing runs, and no other file's test answers for it. A member's module is asked for in its
-        own package, as another package can have a module of that name."""
+        own package, as another package can have a module of that name. Its crate root only when cargo leaves the member
+        out (_left_out): else it is built with what the whole workspace asks for, as ever."""
         full, where = self.listed_name(path, name), []
         if self.modules is not None:
             package, mods = self.modules(path)
             full = "::".join([path, name] if mods is None else [*mods, name])
-            if mods and package.name:
+            if package.name and (mods or _left_out(self.crate, package)):
                 where = ["--manifest-path", f"{package}/Cargo.toml"]
         return shlex.split(cmd) + where + ["--", "--exact", full]
 

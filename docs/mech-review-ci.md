@@ -498,6 +498,7 @@ jobs:
   - A crate root is a file that cargo takes for one: `src/lib.rs`, `src/main.rs`, and each `<name>.rs` and `<name>/main.rs` in `src/bin/`, `tests/`, `examples/` and `benches/`. So is a file that a `path` in `Cargo.toml` names. With `autotests = false`, a file in `tests/` that a `mod` line of another one names is a module.
   - From a crate root in a folder above the test's file, ekit follows `mod x;` and `mod x { … }` down to the file.
   - A module of a workspace member runs with `--manifest-path <member>/Cargo.toml`: another member, or the package at the root, can have a test of the same full name.
+  - A test in a member's crate root runs that way too when the project folder's own `Cargo.toml` has a `[package]`, because `cargo test` there leaves the members out. In a workspace without one, or with `default-members`, it runs in the project folder like any other.
   - When no such lines lead to a file, ekit asks cargo for its path, a name no test has. So nothing runs, and no other test can pass in its place.
 - **Baseline alone.** `baseline` lists the mutants (`--list --json`) and then runs one with `--build-timeout 0`. That build is killed at once, so only the baseline is left.
 - **Shards** run with `--baseline skip` and an explicit `--timeout`. Without the timeout, cargo-mutants would use 300 seconds and warn. Within `max-mutants` the shards are cargo-mutants' own (`--sharding round-robin`) over its own list; past it, see [R3 cap, risk order and shards](#r3-cap-risk-order-and-shards).
