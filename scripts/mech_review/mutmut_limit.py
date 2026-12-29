@@ -51,7 +51,7 @@ def watching(submit, durations, config):
 
     def watched_submit(runner, mutant_name, tests, *args):
         # only the call of a test is timed, as in mutmut's durations: a fixture has mutmut's limit alone
-        count = runner.test_runner.count = memoryview(mmap.mmap(-1, 8)).cast("Q")
+        count = runner.test_runner.count = memoryview(mmap.mmap(-1, 8)).cast("d")
         before = set(runner._running)
         submit(runner, mutant_name, tests, *args)
         alone = [(durations()[test] + config().timeout_constant) * config().timeout_multiplier for test in tests]
