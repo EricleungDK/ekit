@@ -85,6 +85,16 @@ def unquote(s):
     return b.decode("utf-8", "surrogateescape")
 
 
+def _new_path(line):
+    """the path a diff's `+++ ` line names; None for /dev/null (the file is deleted)"""
+    p = line[4:]
+    if p.endswith("\t"):  # git ends names containing spaces with a tab
+        p = p[:-1]
+    if p.startswith('"') and p.endswith('"'):
+        p = unquote(p[1:-1])
+    return p[2:] if p.startswith("b/") else None
+
+
 def added_lines(repo, mb, head):
     """{new path: [(head line no, text)]} for lines added in mb..head (hunk counts, so '---'/'+++' content is safe)."""
     out, cur, ln, rem_old, rem_new = {}, None, 0, 0, 0
@@ -100,12 +110,7 @@ def added_lines(repo, mb, head):
                 ln, rem_old, rem_new = ln + 1, rem_old - 1, rem_new - 1
             continue
         if line.startswith("+++ "):
-            p = line[4:]
-            if p.endswith("\t"):  # git ends names containing spaces with a tab
-                p = p[:-1]
-            if p.startswith('"') and p.endswith('"'):
-                p = unquote(p[1:-1])
-            cur = p[2:] if p.startswith("b/") else None
+            cur = _new_path(line)
             if cur:
                 out.setdefault(cur, [])
         elif line.startswith("@@"):

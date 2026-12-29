@@ -280,6 +280,11 @@ def _either(words):
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
 
 
+def _too_long(start, now):
+    """whether an entry retiring since start (None: no such time) is retiring for RETIRING_DAYS or more"""
+    return start is not None and now - start >= RETIRING_DAYS * DAY
+
+
 def judge(plan, paths, since, now, names=None):
     """(uncovered manifest paths, messages) of one tree against a plan (None: no plan, nothing covered).
     since(name) -> unix time the entry became retiring, or None; now: unix time; names: the manifest names (default:
@@ -304,7 +309,7 @@ def judge(plan, paths, since, now, names=None):
         elif e.status == "retiring":
             text = f"retiring {where}: its manifest {mine[0]} is still here: finish the migration, then remove its entry"
             start = since(e.name)
-            if start is not None and now - start >= RETIRING_DAYS * DAY:
+            if _too_long(start, now):
                 text += (f"; retiring for {int((now - start) // DAY)} days ({RETIRING_DAYS} or more): finish the "
                          f"migration or drop it")
             messages.append(text)

@@ -20,7 +20,7 @@ import unittest
 from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
 from scripts.mech_review import report
 import _kit
-from test_eval_scaffold import case_dir, eval_git
+from test_eval_scaffold import case_dir, eval_git, scaffold
 from test_eval_git_dir import call, front
 
 GIT = eval_git()
@@ -41,10 +41,7 @@ class Scaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(case_dir(self.CASE), "setup.sh")], cwd=self.repo, check=True,
-                       capture_output=True, env=shells.env_for(bash, "bash"))
+        scaffold(case_dir(self.CASE), self.repo)
 
     def git(self, *args):
         return subprocess.run([*GIT, "-C", self.repo, *args], check=True, capture_output=True, text=True).stdout

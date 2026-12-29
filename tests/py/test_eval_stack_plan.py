@@ -10,8 +10,7 @@ import tempfile
 import unittest
 
 import _kit
-from scripts import shells  # bash: Git Bash on Windows, where a bare "bash" starts WSL's launcher
-from test_eval_scaffold import case_dir, eval_git, names_path, scaffold_without_kit
+from test_eval_scaffold import assert_builds_again, case_dir, eval_git, names_path, scaffold, scaffold_without_kit
 
 CASE = case_dir("stack-plan-js-to-ts")
 GIT = eval_git()
@@ -25,10 +24,7 @@ class Scaffold(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
-        os.mkdir(self.repo)
-        bash = shells.find("bash")
-        subprocess.run([bash, os.path.join(CASE, "setup.sh")], cwd=self.repo, check=True, capture_output=True,
-                       env=shells.env_for(bash, "bash"))
+        scaffold(CASE, self.repo)
 
     def commit(self, plan, files=()):
         for rel in files:
@@ -83,6 +79,9 @@ class EndState(Scaffold):
         self.commit(JS_RETIRING + TS)
         self.git("checkout", "-q", "--detach")
         self.assertIn("by-git: no (HEAD is on no branch)", self.verdict())
+
+    def test_the_setup_runs_again_in_the_same_checkout(self):
+        assert_builds_again(self, CASE)
 
     def test_the_start_state_passes_no_grader(self):
         lines = self.verdict()
