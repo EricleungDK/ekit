@@ -128,27 +128,31 @@ def early_limits():
                 os.remove(early.file)
                 return True
 
-        class Popen(subprocess.Popen):
-            def __init__(self, *args, **kw):
-                said()  # an earlier process did, too late: not this one
-                super().__init__(*args, **kw)
+        start = subprocess.Popen
 
-            def wait(self, timeout=None):
+        def started(*args, **kw):
+            said()  # an earlier process did, too late: not this one
+            proc = start(*args, **kw)
+            real = proc.wait
+
+            def wait(timeout=None):
                 if timeout is None or timeout >= LONG:
-                    return super().wait(timeout)
+                    return real(timeout=timeout)
                 end = time.monotonic() + timeout
                 while True:
                     left = end - time.monotonic()
                     try:
-                        return super().wait(min(left, 0.02))
+                        return real(timeout=min(left, 0.02))
                     except subprocess.TimeoutExpired:
                         if said():
                             early.cut.append(timeout)
                         elif left > 0.02:
                             continue
-                        raise subprocess.TimeoutExpired(self.args, timeout) from None
+                        raise subprocess.TimeoutExpired(proc.args, timeout) from None
+            proc.wait = wait
+            return proc
 
-        with mock.patch.object(subprocess, "Popen", Popen), mock.patch.dict(os.environ, STANDS_STILL=early.file):
+        with mock.patch.object(subprocess, "Popen", started), mock.patch.dict(os.environ, STANDS_STILL=early.file):
             yield early
 
 

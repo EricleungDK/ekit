@@ -129,6 +129,13 @@ class EarlyLimits(unittest.TestCase):
                 self.assertTrue(os.path.exists(early.file))
                 self.assertEqual(early.cut, [])
 
+    def test_a_start_another_patch_replaced_is_the_one_it_uses(self):
+        gone = mock.Mock(side_effect=FileNotFoundError("no such program"))
+        with mock.patch.object(subprocess, "Popen", lambda *args, **kw: gone(*args, **kw)), _kit.early_limits(), \
+                self.assertRaisesRegex(FileNotFoundError, "no such program"):
+            subprocess.Popen(["x"], cwd="y")
+        gone.assert_called_once_with(["x"], cwd="y")
+
     def test_the_real_start_is_back_after_it(self):
         start = subprocess.Popen
         with _kit.early_limits() as early:
