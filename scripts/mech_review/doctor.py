@@ -125,6 +125,12 @@ def read_ci(texts):
     return {"apt": apt, "sysctl": sysctl, "toolchain": toolchain}
 
 
+def _scalar(text):
+    """the value a key's own line gives it: '' for the mark of a block scalar, else the text without its quotes."""
+    text = text.strip()
+    return "" if text in ("|", ">") else text.strip("\"'")
+
+
 def caller_inputs(text, starts=is_caller):
     """{input: value} of the `with:` block under the mech-review `uses:` line (the first line `starts` accepts). A block
     scalar joins its lines with newlines."""
@@ -150,7 +156,7 @@ def caller_inputs(text, starts=is_caller):
             inputs[key] = (inputs[key] + "\n" + line.strip()).strip()
         elif m:
             key = m.group(2)
-            inputs[key] = "" if m.group(3).strip() in ("|", ">") else m.group(3).strip().strip("\"'")
+            inputs[key] = _scalar(m.group(3))
     return inputs
 
 
@@ -299,6 +305,11 @@ def _dangling_files(top):
     return [os.path.join(r, f) for r, _, fs in os.walk(top) for f in fs if not os.path.exists(os.path.join(r, f))]
 
 
+def _py_entries(paths):
+    """the top-level entries that hold a .py file, or are one"""
+    return {p.partition("/")[0] for p in paths if p.endswith(".py")}
+
+
 def sandbox(repo, head, crate, project_dir, root):
     """`<crate>/mutants/` filled the way R3's mutmut run fills it, at best: the entries that may be R3's source_paths,
     then also_copy and mutmut's defaults. Returns (its path, {top-level entry: [links that keep it out of R3's copy]});
@@ -316,7 +327,7 @@ def sandbox(repo, head, crate, project_dir, root):
             mode, obj, path = LS_TREE.fullmatch(rec).groups()
             tracked[path] = (mode, obj)
     skip = set(copied) | mutants.MUTMUT_COPIES | {"mutants"}
-    srcs = sorted({p.partition("/")[0] for p in tracked if p.endswith(".py")} - skip)
+    srcs = sorted(_py_entries(tracked) - skip)
     held = _held_out(repo, tracked, skip | set(srcs))
     bad = [p for n in srcs for p in _dangling_files(os.path.join(crate, n))]
     checkouts = [os.path.realpath(line[len("worktree "):]) for line in
@@ -568,6 +579,15 @@ def _reads_toml():
     return True
 
 
+def _add_planned(plan, mine, own):
+    """the adapter files the plan names, added to _repo_adapters' `mine` and `own`"""
+    for e in plan.entries:
+        if e.adapter_ref not in ADAPTERS:
+            own += [e.adapter_ref] if e.adapter_ref not in own else []
+            if e.adapter is not None:
+                mine.setdefault(e.adapter.name, (e.adapter, e.adapter_ref))
+
+
 def _repo_adapters(repo, head, paths):
     """({name: (adapter, path)}, own, entries, ignore) as resolve reads them at head (#17): each
     .ekit/adapters/<name>.toml (a file named like a built-in replaces it) and each adapter file the stack plan names,
@@ -596,11 +616,8 @@ def _repo_adapters(repo, head, paths):
         entries.append(report.entry("doctor", stack_plan.PATH, 0, "stack-plan", "adapter-fix", "fail",
                                     f"the stack plan does not read: {e}",
                                     "repair it (ci-doctor's repair mode, #24), then rerun doctor", NOT_UNPROVEN))
-    for e in plan.entries if plan else ():
-        if e.adapter_ref not in ADAPTERS:
-            own += [e.adapter_ref] if e.adapter_ref not in own else []
-            if e.adapter is not None:
-                mine.setdefault(e.adapter.name, (e.adapter, e.adapter_ref))
+    if plan:
+        _add_planned(plan, mine, own)
     return mine, sorted(own), entries, tuple(plan.ignore) if plan else ()
 
 

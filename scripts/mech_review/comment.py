@@ -345,24 +345,10 @@ def _body(env, shown, json_text, omit_lines=False):
     entries = env["entries"]
     head_line = _line(headline(env), LINE_MAX).strip() or "(no summary)"  # `****`, `** **`: a rule; ` x`: literal stars
     lines = [MARKER, "## mech-review", "", f"**{_text(head_line, limit=None)}**", ""]
-    stacks = _stack_rows(env)
-    if stacks:
-        lines += stacks + [""]
-    not_run = _each_stack(env, _not_run_lines)
-    if not_run:
-        lines += not_run + [""]
-    r0 = _each_stack(env, _r0_lines)
-    if r0:
-        lines += r0 + [""]
-    waived = _waiver_block(env)
-    if waived:
-        lines += waived + [""]
-    plan = _plan_lines(env)
-    if plan:
-        lines += plan + [""]
-    timing = _each_stack(env, _timing_lines)
-    if timing:
-        lines += timing + [""]
+    for part in (_stack_rows(env), _each_stack(env, _not_run_lines), _each_stack(env, _r0_lines), _waiver_block(env),
+                 _plan_lines(env), _each_stack(env, _timing_lines)):
+        if part:
+            lines += part + [""]
     lines += [f"head {_span(_line(env['head'], LINE_MAX))}", ""]
     if not entries:
         lines.append("No entries.")
