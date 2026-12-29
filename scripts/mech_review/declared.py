@@ -66,13 +66,19 @@ def _marker_at(lx, m, start, prefix):
     return k - len(prefix) if m.startswith(prefix, k - len(prefix)) and k >= len(prefix) else None
 
 
+def _before_space(m, j):
+    """the last position up to j that holds no whitespace; -1 when each one does."""
+    while j >= 0 and m[j].isspace():
+        j -= 1
+    return j
+
+
 def markers(lx, m, start, prefix):
     """the marker words right before position start (a declaration's first word), nearest first."""
     out, k = [], start
     while True:
         j = k - 1
-        while j >= 0 and m[j].isspace():
-            j -= 1
+        j = _before_space(m, j)
         if j >= 0 and m[j] == ">":  # a type-parameter list, `<T extends Comparable<T>>`: a modifier
             k = _angle_open(m, j)
             if k is None:
@@ -84,8 +90,7 @@ def markers(lx, m, start, prefix):
             if j is None:
                 return out
             j -= 1
-            while j >= 0 and m[j].isspace():
-                j -= 1
+            j = _before_space(m, j)
         if j < 0 or not lx.is_ident(m[j]):
             return out
         w = _word_before(lx, m, j)
