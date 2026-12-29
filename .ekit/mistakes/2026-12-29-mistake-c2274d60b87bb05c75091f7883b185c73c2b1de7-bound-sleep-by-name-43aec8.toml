@@ -1,0 +1,6 @@
+result = "Mistake: c2274d60b87bb05c75091f7883b185c73c2b1de7: bound sleep by name but not the thread that calls it, so under gevent the two did not match; the reviewer's repo with patch_all found it"
+mistake = "bound sleep by name but not the thread that calls it, so under gevent the two did not match; the reviewer's repo with patch_all found it"
+evidence = "review of 7dbfc729: a repo whose conftest calls gevent.monkey.patch_all, 0/4 tested where main has 2 missed"
+rounds = ["c2274d60b87bb05c75091f7883b185c73c2b1de7"]
+date = "2026-12-29"
+branch = "claude/loop-307-one-test-limit"
