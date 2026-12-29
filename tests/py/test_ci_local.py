@@ -320,6 +320,11 @@ class Failed(Tmp):
         r = self.main(Fake())
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_only_what_the_run_left_is_named_beside_a_file_there_before(self):
+        open(os.path.join(self.tmp, "uv.lock"), "w").close()
+        r = self.main(Fake(leave=("uv.lock", ".venv")))
+        self.assertEqual(self.verdicts(r)[1], "suite: failed: left .venv in the repo (want uv run --no-project)")
+
     def test_an_r3_fail_or_unconfirmed_survivor_fails_the_step_and_is_printed(self):
         out = (f"fail {HEAD} (1 fail, 1 confirm; ran: R3)\nR3 fail (3/9 tested)\n"
                "fail R3-1 scripts/x.py:4 missed `+`\nunconfirmed R3-2 scripts/x.py:9 survived `<`\nmerged: m\n")

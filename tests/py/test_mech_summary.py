@@ -431,6 +431,15 @@ class Jobs(Run):
         r = self.main("--dir", self.art)
         self.assertIn("  shard 1/2: no result (result has no R3 check)", r.stdout.splitlines())
 
+    def test_the_shards_after_one_with_no_result_are_still_read(self):
+        self.red_run()
+        bad = shard(0, "x")
+        bad["checks"] = ["R3"]
+        self.put("mech-review-mutants-0", "mech-review-mutants.json", bad)
+        out = self.main("--dir", self.art).stdout.splitlines()
+        self.assertIn("  shard 0/2: no result (result has no R3 check)", out)
+        self.assertTrue([x for x in out if x.startswith("  shard 1/2: ") and "no result" not in x], out)
+
     def test_a_job_envelope_with_bad_checks_is_exit_2_not_a_fail(self):
         self.red_run()
         self.put("mech-review-red-json", "mech-review-red.json",

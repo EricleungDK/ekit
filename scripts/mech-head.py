@@ -148,6 +148,27 @@ def verdict(vc, head, a):
             return UNTOLD
 
 
+def path_flags(a, got):
+    """The flags that can be given more than once: the call's own, else the lines of the workflow's input."""
+    flags = []
+    for flag, given, key in (("--test-paths", a.test_paths, "test-paths"),
+                             ("--protected-paths", a.protected_paths, "protected-paths"),
+                             ("--agent-prefix", a.agent_prefix, "agent-branch-prefix")):
+        for g in given if given is not None else lines(got[key]):
+            flags += [flag, g]
+    return flags
+
+
+def mistake_open(repo):
+    """Whether a mistake is open in the repo's log; each one is named on stderr."""
+    tv = ekit.script("task-verify")
+    top = ekit.checkout_of(tv, repo)
+    found = ekit.open_mistakes(tv, top, ekit.entries(top), ekit.entries(top, at_head=True))
+    for sha, text in found:
+        print(f"refused: {ekit.OPEN}{sha}: {text}", file=sys.stderr)
+    return bool(found)
+
+
 def main(argv):
     a, rest = parse(argv)
     vc = verified_commit()
@@ -158,14 +179,8 @@ def main(argv):
     same = verdict(vc, head, a)
     if same:
         return same
-    if a.pre_push or a.pushed:
-        tv = ekit.script("task-verify")
-        top = ekit.checkout_of(tv, a.repo)
-        found = ekit.open_mistakes(tv, top, ekit.entries(top), ekit.entries(top, at_head=True))
-        for sha, text in found:
-            print(f"refused: {ekit.OPEN}{sha}: {text}", file=sys.stderr)
-        if found:
-            return REFUSED
+    if (a.pre_push or a.pushed) and mistake_open(a.repo):
+        return REFUSED
     inputs = caller(a.repo)
     got = {**DEFAULTS, **inputs}
     stack = a.stack or got["stack"]
@@ -175,12 +190,7 @@ def main(argv):
         if why:
             print(f"mech-head: no result: {why}", file=sys.stderr)
             return NO_RESULT
-    flags = ["--stack", stack, "--project-dir", project_dir]
-    for flag, given, key in (("--test-paths", a.test_paths, "test-paths"),
-                             ("--protected-paths", a.protected_paths, "protected-paths"),
-                             ("--agent-prefix", a.agent_prefix, "agent-branch-prefix")):
-        for g in given if given is not None else lines(got[key]):
-            flags += [flag, g]
+    flags = ["--stack", stack, "--project-dir", project_dir, *path_flags(a, got)]
     branch = git(a.repo, "symbolic-ref", "--short", "-q", "HEAD")
     print("mech-head: stack flags: " + " ".join(shlex.quote(f) for f in flags), file=sys.stderr)
     if branch:

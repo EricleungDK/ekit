@@ -163,6 +163,11 @@ def _failed_files(out):
     return files
 
 
+def _present(repo):
+    """the names of LEFT_BEHIND that are in the repo, a dangling link too"""
+    return [n for n in LEFT_BEHIND if os.path.lexists(os.path.join(repo, n))]
+
+
 def suite(run, a):
     rc, out, err = run(UV + ["python", "-I", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], cwd=a.repo)
     if rc == 127:
@@ -171,12 +176,12 @@ def suite(run, a):
         return NOT_RUN, f"uv has no Python {CI_PYTHON} here: {_last(err, f'exit {rc}')}"
     if out.strip() != CI_PYTHON:
         return NOT_RUN, f"uv ran Python {out.strip() or '?'}, not {CI_PYTHON}"
-    before = {n for n in LEFT_BEHIND if os.path.lexists(os.path.join(a.repo, n))}
+    before = _present(a.repo)
     rc, out, err = run(UV + SUITE, cwd=a.repo)
     _show(out, err)
     ran = next((m.group(0).strip() for l in reversed((err + out).splitlines()) for m in [RAN.search(l)] if m),
                "no `Ran` line")
-    left = [n for n in LEFT_BEHIND if n not in before and os.path.lexists(os.path.join(a.repo, n))]
+    left = [n for n in _present(a.repo) if n not in before]
     if left:
         return FAILED, f"left {' and '.join(left)} in the repo (want uv run --no-project)"
     if rc != 0:
@@ -296,12 +301,8 @@ def scenarios(run, a):
     return (verdict, f"{detail} ({AS_CI})", *why)
 
 
-def _scenarios(run, a, py, env):
-    rc, out, err = run([py, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY, "--jobs", str(os.cpu_count() or 1)],
-                       env=env)
-    verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
-    # results.json is written before the verdict line: with no verdict it may be an earlier run's
-    tails = _tails(a.repo) if verdict else {}
+def _show_run(out, err, tails):
+    """Print the runner's output, each line that has a tail with it below."""
     if out.strip():
         for line in out.rstrip().splitlines():
             print(line)
@@ -309,6 +310,14 @@ def _scenarios(run, a, py, env):
                 print(t)
     if err.strip():
         print(err.rstrip(), file=sys.stderr)
+
+
+def _scenarios(run, a, py, env):
+    rc, out, err = run([py, "-I", RUNNER, "--repo", a.repo, "run", "--by", BY, "--jobs", str(os.cpu_count() or 1)],
+                       env=env)
+    verdict = next(filter(None, map(VERDICT.match, reversed(out.splitlines()))), None)
+    # results.json is written before the verdict line: with no verdict it may be an earlier run's
+    _show_run(out, err, _tails(a.repo) if verdict else {})
     if not verdict:  # no scenarios, or the runner stopped before its verdict
         return NOT_RUN, f"scenarios.py run exit {rc}: {_last(err, _last(out, 'no result'))}"
     word, counted, passed, total = verdict.groups()

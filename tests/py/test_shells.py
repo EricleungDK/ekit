@@ -102,6 +102,22 @@ class Find(unittest.TestCase):
         with mock.patch.object(shells.shutil, "which", return_value=None), mock.patch.object(shells, "WIN", False):
             self.assertIsNone(shells.find("zsh"))
 
+    def test_windows_powershell_is_the_one_on_path_else_where_windows_keeps_it_else_none(self):
+        def found(on_path, files, root="D:\\Win"):
+            env = {"SystemRoot": root} if root else {}
+            with mock.patch.object(shells, "WIN", True), mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(shells.shutil, "which", {"powershell": on_path}.get), \
+                    mock.patch.object(shells.os.path, "isfile", files.__contains__):
+                return shells.find("powershell")
+
+        def kept(root):
+            return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+        self.assertEqual(found("P:\\powershell.exe", {kept("D:\\Win")}), "P:\\powershell.exe")
+        self.assertEqual(found(None, {kept("D:\\Win")}), kept("D:\\Win"))
+        self.assertEqual(found(None, {kept("C:\\Windows")}, root=None), kept("C:\\Windows"))
+        self.assertIsNone(found(None, {kept("C:\\Windows")}))
+
     def test_git_bash_path_from_claude_code_wins(self):
         with tempfile.NamedTemporaryFile(suffix="bash.exe", delete=False) as f:
             path = f.name

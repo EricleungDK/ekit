@@ -180,6 +180,15 @@ def gh_pages(run, wt, endpoint, key):
         page += 1
 
 
+def _counted(states):
+    """How many of these conclusions and states are in each bucket, in BUCKETS' order; empty when there is none."""
+    counts = {}
+    for state in states:
+        b = BUCKET_OF.get(state, "pending")
+        counts[b] = counts.get(b, 0) + 1
+    return ", ".join(f"{counts[b]} {b}" for b in BUCKETS if b in counts)
+
+
 def ci_line(run, wt, branch):
     """The CI column from REST (#169: GraphQL, behind `gh pr checks`, is refused in cloud sessions): the branch's PR
     (an open one first), then its head commit's check runs (the latest per name) and commit statuses (the latest per
@@ -200,11 +209,22 @@ def ci_line(run, wt, branch):
         return f"gh unavailable ({err})" if rc == 127 else f"checks unreadable ({err})"
     states = [r["conclusion"] or r["status"] for r in runs]  # conclusion is null until the run completes
     states += [s["state"] for s in statuses]
-    counts = {}
-    for state in states:
-        b = BUCKET_OF.get(state, "pending")
-        counts[b] = counts.get(b, 0) + 1
-    return ", ".join(f"{counts[b]} {b}" for b in BUCKETS if b in counts) or "no checks yet"
+    return _counted(states) or "no checks yet"
+
+
+def _ahead(git, branch):
+    """What the branch has that its pushed branch does not: its upstream, else origin/<branch>, else origin/main."""
+    rc, up, _ = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if rc != 0:
+        up = f"origin/{branch}"
+        rc, _, _ = git("rev-parse", "--verify", "--quiet", f"refs/remotes/{up}")
+    if rc == 0:
+        _, n, _ = git("rev-list", "--count", f"{up}..HEAD")
+        return f"{n} ahead of {up}" + (" (all pushed)" if n == "0" else "")
+    if git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main")[0] == 0:
+        _, n, _ = git("rev-list", "--count", "origin/main..HEAD")
+        return f"not pushed; {n} ahead of origin/main"
+    return "not pushed (no origin/main)"
 
 
 def report(run, procs, live, wt):
@@ -228,18 +248,7 @@ def report(run, procs, live, wt):
     if detached:
         lines.append("  commits: detached HEAD (no branch to compare)")
     else:
-        rc, up, _ = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-        if rc != 0:
-            up = f"origin/{branch}"
-            rc, _, _ = git("rev-parse", "--verify", "--quiet", f"refs/remotes/{up}")
-        if rc == 0:
-            _, n, _ = git("rev-list", "--count", f"{up}..HEAD")
-            lines.append(f"  commits: {n} ahead of {up}" + (" (all pushed)" if n == "0" else ""))
-        elif git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main")[0] == 0:
-            _, n, _ = git("rev-list", "--count", "origin/main..HEAD")
-            lines.append(f"  commits: not pushed; {n} ahead of origin/main")
-        else:
-            lines.append("  commits: not pushed (no origin/main)")
+        lines.append(f"  commits: {_ahead(git, branch)}")
     _, last, _ = git("log", "-1", "--format=%cr: %s")
     lines.append(f"  last commit: {last}")
     _, dirty, _ = git("status", "--porcelain", "--untracked-files=all")

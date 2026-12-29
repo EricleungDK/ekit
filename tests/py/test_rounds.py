@@ -278,6 +278,38 @@ class Refusals(unittest.TestCase):
                 self.assertEqual(r.returncode, 2)
                 self.assertIn("[ekit] Next:", r.stderr.splitlines()[-1])
 
+    def test_each_refusal_says_what_is_wrong_and_what_to_pass(self):
+        repo = Repo(self)
+        tip = repo.git("rev-parse", "HEAD")
+        repo.git("checkout", "-q", "--orphan", "lone")
+        repo.commit("lone")
+        judged = "pass --head <the branch or SHA judged>"
+        cases = (
+            (["--base", "nope", "--head", "nope"],
+             f"rounds: --base nope names no commit in {repo.path}, or {repo.path} is not a git repo"),
+            (["--base", tip, "--head", "nope"],
+             f"rounds: --head nope names no commit in {repo.path} (an unborn branch checked out?): {judged}"),
+            (["--base", tip, "--head", "lone"],
+             f"rounds: {tip} and lone share no history (an orphan or unrelated head): {judged}"),
+            (["--base", tip, "--head", tip],
+             f"rounds: {tip}..{tip} holds no commit of the branch judged (the head is the base or behind it): most "
+             f"often the wrong branch is checked out; {judged}"),
+        )
+        for argv, said in cases:
+            with self.subTest(argv=argv):
+                r = _kit.run_cli(["--repo", repo.path, *argv, "--source", "ci"], main=rounds.main)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", said + "\n"))
+
+    def test_the_first_bad_key_is_named_with_its_flag(self):
+        for argv, said in (
+                (["--finding", " ", "--mech", "a", "--mech", ""], "--mech: an empty key names nothing"),
+                (["--mech", "a", "--finding", "b\nc", "--finding", ""],
+                 "--finding 'b\\nc': a key is one line, with no line break")):
+            with self.subTest(argv=argv):
+                r = _kit.run_cli(["--repo", "nowhere", "--base", "main", *argv], main=rounds.main)
+                self.assertEqual((r.returncode, r.stdout), (2, ""))
+                self.assertEqual(r.stderr.splitlines()[-1], f"rounds.py: error: {said}")
+
     def test_a_failing_git_log_is_refused_not_read_as_no_commits(self):
         """the range checks pass first, so git log fails only on a broken repo: faked at the git boundary (exit 128,
         no output, as git exits on a missing object)"""

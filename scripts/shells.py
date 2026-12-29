@@ -162,6 +162,13 @@ def git_bash():
     return pick_bash(bash_candidates(os.environ, shutil.which))
 
 
+def _powershell():
+    """Windows PowerShell: on PATH, else where Windows keeps it; None when it is in neither."""
+    p = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
+                     "powershell.exe")
+    return shutil.which("powershell") or (p if os.path.isfile(p) else None)
+
+
 def find(shell):
     """The executable for `shell` ({"name", "exe"} or a name) on this machine; None when there is none."""
     if isinstance(shell, str):
@@ -178,9 +185,7 @@ def find(shell):
     if WIN and name == "cmd":
         return os.environ.get("ComSpec") or shutil.which("cmd")
     if WIN and name == "powershell":
-        p = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
-                         "powershell.exe")
-        return shutil.which("powershell") or (p if os.path.isfile(p) else None)
+        return _powershell()
     return shutil.which(name) if name in KNOWN else None
 
 

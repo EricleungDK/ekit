@@ -274,6 +274,12 @@ class Ci(Repos):
                 self.gh_calls = []
                 self.assertIn(f"  CI: 1 {bucket}", self.status().stdout.splitlines())
 
+    def test_the_buckets_are_named_in_one_order_whatever_order_the_checks_have(self):
+        ends = ("cancelled", "skipped", "stale", "failure", "success", "neutral")
+        self.check_runs = [run_(e, "completed", e) for e in ends]
+        self.statuses = []
+        self.assertIn("  CI: 1 pass, 1 fail, 1 pending, 2 skipping, 1 cancel", self.status().stdout.splitlines())
+
     def test_every_page_is_read(self):
         self.check_runs = [run_(f"r{i}", "completed", "success") for i in range(230)]
         self.statuses = [status_(f"s{i}", "failure") for i in range(100)]
