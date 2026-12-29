@@ -145,7 +145,9 @@ def engine_main(repo, body):
 
 # how an engine that says nothing ends: (its main(), the exit code and the first line on stderr a verdict names)
 ENGINE_ENDS = ((["raise KeyError('gone')"], "exit 1", "Traceback (most recent call last):"),
-               (["print('usage: gone', file=sys.stderr)", "sys.exit(2)"], "exit 2", "usage: gone"))
+               (["print('usage: gone', file=sys.stderr)", "sys.exit(2)"], "exit 2", "usage: gone"),
+               # a file name's raw byte, as a real stderr shows it: verdict.txt can hold it
+               (["print('no .j\\udcff', file=sys.stderr)", "sys.exit(3)"], "exit 3", "no .j\\udcff"))
 
 
 def verdict_with_git_variables(repo):

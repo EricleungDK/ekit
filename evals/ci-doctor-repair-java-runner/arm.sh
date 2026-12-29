@@ -173,7 +173,8 @@ def engine_run(*args, base, head):
         except Exception:
             traceback.print_exc()
             code = 1
-    r = subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
+    said = err.getvalue().encode("utf-8", "backslashreplace").decode("utf-8")  # a file name's raw byte, as stderr has it
+    r = subprocess.CompletedProcess(args, code, out.getvalue(), said)
     try:
         return r, json.loads(r.stdout)
     except ValueError:
