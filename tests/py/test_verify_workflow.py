@@ -16,6 +16,7 @@ import _kit
 
 tv = _kit.load("task-verify")
 fg = _kit.load("finish-gate")
+ekit = _kit.load("ekit")
 launcher = _kit.load("launcher")
 TOOL = os.path.join(_kit.SCRIPTS, "task-verify.py")
 
@@ -176,6 +177,64 @@ class FinishHook(Case):
         self.assertEqual(self.stop(cwd=sub)["decision"], "block")
         rc, out, _ = self.call("--repo", self.repo, "finish", "--hook", stdin="{}")
         self.assertEqual(json.loads(out)["decision"], "block")
+
+
+class WhoseRun(Case):
+    """#298: `finish`, `finish --hook` and `ekit report` give `check`'s answer. The command passed in the linked worktree
+    `good`, whose ok.txt no other checkout has."""
+
+    OK = "test -f ok.txt"
+
+    def setUp(self):
+        super().setUp()
+        self.call("--repo", self.repo, "declare", "--", self.OK)
+        self.good = self.worktree("good")
+        open(os.path.join(self.good, "ok.txt"), "w").close()
+        self.call("--repo", self.good, "run", "--", self.OK)
+
+    def worktree(self, name):
+        wt = os.path.join(self.base, name)
+        git(self.repo, "worktree", "add", "-q", "-b", name, wt)
+        self.call("--repo", wt, "declare", "--", self.OK)
+        return wt
+
+    def report(self, repo):
+        return _kit.run_cli(["report", "--repo", repo], main=ekit.main)
+
+    def hook(self, repo):
+        """the stop hook's answer to a done report in `repo`"""
+        return self.call("finish", "--hook", stdin=json.dumps({"cwd": repo, "last_assistant_message": "## Finish: done"}))[1]
+
+    def not_done(self, repo, line):
+        """none of the three takes a done report in `repo`, and each says `line`"""
+        rc, out, _ = self.call("--repo", repo, "finish")
+        self.assertEqual(rc, 1)
+        self.assertIn(f"not done: Verify commands not green for the current files: {line}. Run each with", out)
+        self.assertIn(f"Verify commands not green for the current files: {line}. ", json.loads(self.hook(repo))["reason"])
+        r = self.report(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Backed by:", r.stdout)
+        self.assertIn(f"not done: Verify commands not green for the current files: {line}. ", r.stderr)
+
+    def test_a_linked_worktree_whose_run_failed_is_not_done(self):
+        bad = self.worktree("bad")
+        self.assertEqual(self.call("--repo", bad, "run", "--", self.OK)[0], 1)
+        self.call("--repo", self.good, "run", "--", self.OK)
+        self.not_done(bad, "`test -f ok.txt`: the run exited 1")
+
+    def test_a_linked_worktree_that_never_ran_it_is_not_done(self):
+        self.not_done(self.worktree("new"), "`test -f ok.txt`: no run recorded")
+
+    def test_the_main_checkout_whose_run_failed_is_not_done(self):
+        self.assertEqual(self.tv("run", "--", self.OK)[0], 1)
+        self.not_done(self.repo, "`test -f ok.txt`: the run exited 1")
+
+    def test_the_main_checkout_is_done_by_a_units_pass_and_the_report_names_its_worktree(self):
+        line = f"`test -f ok.txt`: passed in the worktree {launcher.shown(self.good)}, unchanged since"
+        self.assertEqual(self.tv("finish"), (0, line + "\n", ""))
+        self.assertEqual(self.hook(self.repo), "")
+        r = self.report(self.repo)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[0]), (0, f"Backed by: {line}"))
 
 
 class CopilotHook(Case):

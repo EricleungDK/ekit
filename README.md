@@ -245,7 +245,7 @@ Adopt with `/ekit:ci-doctor`, or by hand: [mech-review CI](docs/mech-review-ci.m
 | **waiver** | A `/mech-waive <id> <reason>` PR comment from a person whose association with the repo is `OWNER`, `MEMBER` or `COLLABORATOR`, never a bot. Agents cannot waive. |
 | **scenario** | A script in `.ekit/scenarios/` that installs your deliverable and uses it like a user would. |
 | **taste** | Running the scenarios through a subagent that has not seen the code. |
-| **verify command** | A command that proves the work: a unit's lint and tests, or the full suite for the whole job. Declared for the branch; a pass counts for the files it ran on. |
+| **verify command** | A command that proves the work: a unit's lint and tests, or the full suite for the whole job. Declared for the branch. A pass counts for the files it ran on. The main checkout can also rest on a pass in a linked worktree, such as a subagent's, while that worktree is unchanged; the report then names it. A failed run on your own files comes first. |
 | **finish report** | The end-of-work table: each criterion with fresh evidence. A row without evidence cannot be marked ✅, and one ⚠️ row turns "done" into "done except". |
 | **Needs-you block** | The exact command or decision the agent is waiting on you for. |
 | **verification debt** | Every check that could not run here, with where to run it. |

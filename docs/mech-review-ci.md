@@ -1025,8 +1025,11 @@ ekit's own development (not part of the plugin): `python3 scripts/ci-local.py --
     - Stop gate's `scenarios.py check` takes any recorded full pass for the files as they are (from another worktree of the repo too) as green, no second run, naming it (`fresh PASS: 76 scenarios, a full run by ci-local scenarios step at <time> in <checkout> (tree <hash>)`);
     - filtered run never records one.
   - Verify commands (`task-verify.py`) likewise:
-    - pass counts for its tree;
-    - `task-verify.py covers '<unit command>' -- <full suite>` declares a covering command whose pass on the same files counts for the unit's too (never inferred: undeclared, both run).
+    - pass counts for its tree, whichever checkout ran it;
+    - a failed last run on the files as they are is not green, whatever passed on other files;
+    - with no run on them, the main checkout alone rests on a pass in a linked worktree while that worktree is unchanged (`passed in the worktree <path>, unchanged since`); a linked worktree needs a run on its own files;
+    - the store keeps the 20 latest runs of a command per checkout;
+    - `task-verify.py covers '<unit command>' -- <full suite>` declares a covering command whose runs count for the unit's too, by the same rules (never inferred: undeclared, both run).
   - The step passes only on exit 0 and a `PASS: n/n scenarios` verdict line (above any `N of M features working` line) with n > 0.
 
 Each step ends `<step>: passed|failed|not run here: <detail>`.

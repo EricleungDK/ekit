@@ -8,7 +8,8 @@ Work = the working tree's content differs from session start (runner `tree-hash`
 changes nothing; the baseline is per repo). With work done, the stop is allowed when:
 - the last assistant message carries the finish report (`## Finish: done` or `## Finish: blocked`), and
 - in a repo with .ekit/scenarios/, `check` is a fresh PASS for the current tree (a `blocked` report needs no PASS).
-- for a `done` report, every verify command of the checkout passed on the current tree (`task-verify.py check`):
+- for a `done` report, every verify command of the checkout passed on the current tree (`task-verify.py check`; in the
+  main checkout a pass in a linked worktree that has not changed since may stand for one, task-verify says when):
   the units' commands and the whole job's full suite. A checkout with no such command is not green. A `blocked`
   report needs none.
 The checks a done report must pass are done_verdict's; `task-verify.py finish`, which any agent runs before it reports
@@ -273,7 +274,7 @@ def scenario_verdict(top):
 
 
 def commands_verdict(top, check=None):
-    """None when every verify command of the checkout passed on the files as they are; else (why, debt) as
+    """None when every verify command of the checkout is green, as `task-verify.py check` says; else (why, debt) as
     scenario_verdict's. check: what answers `task-verify.py check` for `top` (default: verifier, a process)."""
     rc, why = (check or verifier)(top)
     tool = f"{launcher.line(VERIFY)} --repo {launcher.shown(top)}"

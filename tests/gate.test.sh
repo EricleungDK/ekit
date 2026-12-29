@@ -206,4 +206,24 @@ eq "$(stop "$V" v1 true Stop "thinking it over")" "" "retry without a report →
 eq "$(stop "$V" v1 true Stop "$BLOCKED")" "" "retry with a blocked report → the way out"
 eq "$(stop "$V" v1 false Stop "$BLOCKED")" "" "a blocked report needs no green command"
 
+# whose run counts (#298): `good` holds ok.txt, so the command passes there and fails in every other checkout
+M="$T/main"; mkdir "$M"; git -C "$M" init -q -b main; git -C "$M" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+for w in good bad new; do git -C "$M" worktree add -q -b $w "$T/$w"; done
+for w in main good bad new; do
+  python3 -I "$TV" --repo "$T/$w" declare -- test -f ok.txt 2>/dev/null
+  start "$T/$w" $w >/dev/null; arm "$T/$w" $w >/dev/null; echo $w > "$T/$w/$w.txt"
+done
+echo ok > "$T/good/ok.txt"
+for w in bad good; do python3 -I "$TV" --repo "$T/$w" run -- test -f ok.txt 2>/dev/null; done
+eq "$(stop "$T/good" good false Stop "$REPORT")" "" "a linked worktree whose own run passed → allow"
+out="$(stop "$T/bad" bad false Stop "$REPORT")"; eq "$(dec "$out")" "block" "a linked worktree whose run failed, another one passed → block"
+has "$(jq -r .reason <<<"$out")" '`test -f ok.txt`: the run exited 1' "reason: the run failed"
+out="$(stop "$T/new" new false Stop "$REPORT")"; eq "$(dec "$out")" "block" "a linked worktree that never ran it, another one passed → block"
+has "$(jq -r .reason <<<"$out")" '`test -f ok.txt`: no run recorded' "reason: no run"
+python3 -I "$TV" --repo "$M" run -- test -f ok.txt 2>/dev/null
+out="$(stop "$M" main false Stop "$REPORT")"; eq "$(dec "$out")" "block" "the main checkout: its own run failed, a unit passed → block"
+has "$(jq -r .reason <<<"$out")" '`test -f ok.txt`: the run exited 1' "reason: its own run failed"
+echo more >> "$M/main.txt"
+eq "$(stop "$M" main false Stop "$REPORT")" "" "the main checkout: changed since that run, a unit passed and is unchanged → allow"
+
 done_tests

@@ -493,6 +493,244 @@ class Worktree(VerifyCase):
         self.assertEqual(self.gate("true")[0], 1)
 
 
+class Checkouts(VerifyCase):
+    """The main checkout and linked worktrees of one repo. `good` holds ok.txt: the command OK passes there and fails in
+    every other checkout."""
+
+    OK = "test -f ok.txt"
+
+    def setUp(self):
+        super().setUp()
+        self.ask(self.repo)
+        self.good = self.worktree("good")
+        self.put("ok.txt", repo=self.good)
+
+    def ask(self, repo):
+        """the command `check` is asked about in `repo`"""
+        self.declare(self.OK, repo=repo)
+
+    def put(self, name, repo=None):
+        open(os.path.join(repo or self.repo, name), "w").close()
+
+    def worktree(self, name, *flags):
+        """a linked worktree on the new branch `name` (or as `flags` say), its files the main checkout's"""
+        wt = os.path.join(os.path.dirname(self.repo), name)
+        git(self.repo, "worktree", "add", "-q", *(flags or ("-b", name)), wt)
+        self.ask(wt)
+        return wt
+
+    def break_index(self, repo):
+        """git can no longer read the index of `repo`, so its files cannot be hashed"""
+        path = subprocess.run(["git", "-C", repo, "rev-parse", "--git-path", "index"], check=True, capture_output=True,
+                              text=True).stdout.strip()
+        with open(os.path.join(repo, path), "w") as f:
+            f.write("no index")
+
+    def green(self, how, cmd=OK):
+        """`check` with `cmd` its only command, green for `how`"""
+        return 0, f"`{cmd}`: {how}\n"
+
+    def in_worktree(self, wt):
+        return f"passed in the worktree {launcher.shown(wt)}, unchanged since"
+
+
+class OwnFiles(Checkouts):
+    """#298: whose runs make a command green. A linked worktree rests on runs on its own files alone. The main checkout
+    may rest on a pass in a linked worktree that has not changed since, and its line names that worktree."""
+
+    def test_a_failed_run_in_a_linked_worktree_is_said_whatever_another_one_recorded(self):
+        bad = self.worktree("bad")
+        self.assertEqual(self.run_cmd(self.OK, repo=bad), 1)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(bad), self.red("the run exited 1", self.OK))
+
+    def test_no_run_in_a_linked_worktree_is_said_whatever_another_one_recorded(self):
+        new = self.worktree("new")
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(new), self.red("no run recorded", self.OK))
+
+    def test_a_detached_worktree_is_a_linked_one(self):
+        detached = self.worktree("detached", "--detach")
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(detached), self.red("no run recorded", self.OK))
+
+    def test_a_units_pass_backs_the_main_checkout_by_its_worktrees_name_until_that_worktree_changes(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(), self.green(self.in_worktree(self.good)))
+        self.edit(repo=self.good)
+        self.assertEqual(self.check(), self.red("the files changed since the passing run", self.OK))
+
+    def test_of_two_units_the_one_that_passed_last_is_named_while_it_is_unchanged(self):
+        later = self.worktree("later")
+        self.put("ok.txt", repo=later)
+        self.put("later.txt", repo=later)
+        for unit in (self.good, later):
+            self.assertEqual(self.run_cmd(self.OK, repo=unit), 0)
+        self.assertEqual(self.check(), self.green(self.in_worktree(later)))
+        self.edit(repo=later)
+        self.assertEqual(self.check(), self.green(self.in_worktree(self.good)))
+
+    def test_a_failed_run_on_the_main_checkouts_files_comes_before_a_units_pass_until_they_change(self):
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.OK))
+        self.edit()
+        self.assertEqual(self.check(), self.green(self.in_worktree(self.good)))
+
+    def test_a_units_failed_run_is_not_the_main_checkouts(self):
+        bad = self.worktree("bad")
+        self.put("bad.txt", repo=bad)
+        self.assertEqual(self.run_cmd(self.OK, repo=bad), 1)
+        self.assertEqual(self.check(), self.red("no run recorded", self.OK))
+
+    def test_a_pass_on_the_same_content_counts_wherever_it_ran(self):
+        twin = self.worktree("twin")
+        self.put("ok.txt", repo=twin)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(twin), self.green("passed on these files"))
+        self.edit(repo=self.good)
+        self.assertEqual(self.check(twin), self.green("passed on these files"))
+
+    def test_a_checkout_is_the_same_one_through_a_link_and_from_a_subfolder(self):
+        new = self.worktree("new")
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        for repo, said in ((self.repo, self.green(self.in_worktree(self.good))),
+                           (new, self.red("no run recorded", self.OK))):
+            os.mkdir(os.path.join(repo, "sub"))
+            _kit.symlink(self, repo, repo + "-link")
+            for path in (repo + "-link", os.path.join(repo, "sub"), os.path.join(repo + "-link", "sub")):
+                with self.subTest(path=os.path.relpath(path, os.path.dirname(self.repo))):
+                    self.assertEqual(self.check(path), said)
+
+    def test_a_checkout_whose_files_cannot_be_hashed_rests_on_no_pass(self):
+        new = self.worktree("new")
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        for repo in (self.repo, new):
+            with self.subTest(repo=os.path.basename(repo)):
+                self.break_index(repo)
+                self.assertEqual(self.check(repo), self.red("no run recorded", self.OK))
+                self.assertEqual(self.run_cmd(self.OK, repo=repo), 1)
+                self.assertEqual(self.check(repo), self.red("the run exited 1", self.OK))
+
+    def test_a_unit_whose_files_cannot_be_hashed_backs_nothing(self):
+        self.break_index(self.good)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)  # recorded without a tree
+        self.assertEqual(self.check()[0], 1)
+        self.assertEqual(self.check(self.good)[0], 1)
+
+
+class RunsKept(Checkouts):
+    """The store keeps the latest runs of a command per checkout, here two (KEEP_TREES)."""
+
+    def setUp(self):
+        super().setUp()
+        few = mock.patch.object(tv, "KEEP_TREES", 2)
+        few.start()
+        self.addCleanup(few.stop)
+
+    def run_on_other_files(self, repo, cmd=Checkouts.OK):
+        """`cmd` run in `repo` on two contents it did not have before"""
+        for _ in range(2):
+            self.edit(repo=repo)
+            self.run_cmd(cmd, repo=repo)
+
+    def test_the_runs_of_one_checkout_never_push_out_anothers(self):
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        self.run_on_other_files(self.good)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.OK))
+
+    def test_a_checkouts_own_older_runs_are_dropped(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.run_on_other_files(self.good)
+        git(self.good, "checkout", "-q", "a.txt")  # the files of the first run again
+        self.assertEqual(self.check(self.good), self.red("the files changed since the passing run", self.OK))
+        self.edit(repo=self.good)  # those of the second
+        self.assertEqual(self.check(self.good), self.green("passed on these files"))
+
+    def test_the_runs_of_another_command_push_out_none(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.run_on_other_files(self.good, "true")
+        git(self.good, "checkout", "-q", "a.txt")
+        self.assertEqual(self.check(self.good), self.green("passed on these files"))
+
+    def test_a_removed_worktrees_runs_are_dropped_as_the_checkouts_own(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        git(self.repo, "worktree", "remove", "--force", self.good)
+        self.run_on_other_files(self.repo)
+        git(self.repo, "checkout", "-q", "a.txt")
+        self.put("ok.txt")  # the files the removed worktree passed on
+        self.assertEqual(self.check(), self.red("the run exited 1", self.OK))
+
+
+class NotRunHere(Checkouts):
+    """#298: a run that is n/a (env) neither passed nor failed. TOOL is there in `good` alone."""
+
+    TOOL = "./tool298"
+    ABSENT = "n/a (env): install ./tool298 (bash finds no ./tool298)"
+
+    def ask(self, repo):
+        self.declare(self.TOOL, repo=repo)
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.good, "tool298"), "w", newline="\n") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(self.good, "tool298"), 0o755)
+        self.assertEqual(self.run_cmd(self.TOOL, repo=self.good), 0)
+
+    def test_a_linked_worktree_says_so_whatever_another_one_recorded(self):
+        new = self.worktree("new")
+        self.assertEqual(self.run_cmd(self.TOOL, repo=new), 5)
+        self.assertEqual(self.check(new), self.red(self.ABSENT, self.TOOL))
+
+    def test_a_run_on_the_same_content_says_so_for_every_checkout_that_has_it(self):
+        self.assertEqual(self.run_cmd(self.TOOL), 5)  # in the main checkout
+        self.assertEqual(self.check(self.worktree("new")), self.red(self.ABSENT, self.TOOL))
+
+    def test_the_main_checkout_still_rests_on_a_units_pass(self):
+        self.assertEqual(self.run_cmd(self.TOOL), 5)
+        self.assertEqual(self.check(), self.green(self.in_worktree(self.good), self.TOOL))
+
+
+class CoveredCommand(Checkouts):
+    """#298: the same rules for a command declared as covered by another. UNIT passes in no checkout, so what makes it
+    green is a run of OK, which covers it."""
+
+    UNIT = "test -f unit.txt"
+
+    def ask(self, repo):
+        self.declare(self.UNIT, repo=repo)
+        self.call(["--repo", repo, "covers", self.UNIT, "--", self.OK])
+
+    def test_a_covering_run_in_a_linked_worktree_is_said_whatever_another_one_recorded(self):
+        new = self.worktree("new")
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(new), self.red("no run recorded", self.UNIT))
+        self.assertEqual(self.run_cmd(self.OK, repo=new), 1)
+        self.assertEqual(self.check(new), self.red("covered by `test -f ok.txt`, which exited 1", self.UNIT))
+
+    def test_a_covering_pass_in_a_unit_backs_the_main_checkout_by_its_worktrees_name(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(), self.green(
+            f"covered by `test -f ok.txt`, which {self.in_worktree(self.good)}", self.UNIT))
+
+    def test_a_failed_run_on_the_main_checkouts_files_comes_before_a_units_covering_pass(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.run_cmd(self.OK), 1)
+        self.assertEqual(self.check(), self.red("covered by `test -f ok.txt`, which exited 1", self.UNIT))
+        self.assertEqual(self.run_cmd(self.UNIT), 1)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.UNIT))
+
+    def test_on_one_content_the_later_of_its_own_failed_run_and_a_covering_pass_counts(self):
+        self.put("ok.txt")  # the main checkout's files are good's now
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.run_cmd(self.UNIT), 1)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.UNIT))
+        self.assertEqual(self.run_cmd(self.OK), 0)
+        self.assertEqual(self.check(), self.green(
+            "covered by `test -f ok.txt`, which passed on these files", self.UNIT))
+
+
 # this Python by its name, its folder first on PATH (setUp): a plain word, which a full path quoted is not
 PY = os.path.basename(sys.executable)
 

@@ -48,4 +48,20 @@ python3 -I "$TV" --repo "$R" run -- test -f a.txt 2>/dev/null
 git -C "$R" push -q origin main 2>/dev/null; eq "$?" "0" "push once the check is green"
 
 python3 -I "$TV" run 2>/dev/null; eq "$?" "2" "run without a command → usage error"
+
+# whose run counts (#298): `good` holds ok.txt, so the command passes there and fails in every other checkout
+C="test -f ok.txt"
+tv() { python3 -I "$TV" --repo "$T/$1" "${@:2}" 2>/dev/null; }
+for w in good bad new; do git -C "$R" worktree add -q -b $w "$T/$w"; echo $w > "$T/$w/$w.txt"; tv $w declare -- $C; done
+echo ok > "$T/good/ok.txt"; tv bad run -- $C; tv good run -- $C
+out="$(tv good finish)"; eq "$?:$out" "0:\`$C\`: passed on these files" "a linked worktree whose own run passed → done"
+out="$(tv bad finish)"; eq "$?" "1" "a linked worktree whose run failed, another one passed → not done"
+has "$out" "\`$C\`: the run exited 1" "it says that the run failed"
+out="$(tv new finish)"; eq "$?" "1" "a linked worktree that never ran it, another one passed → not done"
+has "$out" "\`$C\`: no run recorded" "it says that there is no run"
+tv repo declare -- $C
+out="$(python3 -I "$ROOT/scripts/ekit.py" report --repo "$R" 2>/dev/null)"; eq "$?" "0" "the main checkout: a unit passed and is unchanged → done"
+has "$out" "\`$C\`: passed in the worktree $T/good, unchanged since" "the report names the unit's worktree"
+tv repo run -- $C; out="$(tv repo finish)"; eq "$?" "1" "the main checkout: its own run failed → not done, whatever a unit recorded"
+has "$out" "\`$C\`: the run exited 1" "it says that its own run failed"
 done_tests
