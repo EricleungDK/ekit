@@ -178,7 +178,6 @@ class VersionProbes(unittest.TestCase):
                 self.assertEqual(self.probes(part, "mut run", tool=tool), [(["mut", "--version"], kind)])
 
 
-@unittest.skipIf(_kit.WIN, "a program's execute bit and its #! line are POSIX")
 class CannotStart(unittest.TestCase):
     def test_the_program_is_looked_for_where_exec_looks(self):
         gone, denied = FileNotFoundError(2, "No such file"), PermissionError(13, "Permission denied")
