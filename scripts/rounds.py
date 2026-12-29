@@ -59,6 +59,11 @@ def refuse(text):
     return 2
 
 
+def holding(commits, line):
+    """the SHAs of the commits (of `bodies`) whose body has this line"""
+    return [sha for sha, lines in commits if line in lines]
+
+
 def key_line(line, found):
     """(verdict, evidence line) of a key with these earlier fix commits"""
     n = len(found)
@@ -74,6 +79,22 @@ def source_line(line, found):
     verdict = "stop" if n >= 3 else "continue"
     listed = f" ({', '.join(found)})" if found else ""
     return verdict, f"{line}: {n} round{'' if n == 1 else 's'}{listed}: {verdict}, round {n + 1}"
+
+
+def bad_range(a, base, head):
+    """Why a.base..a.head, whose commits are base and head, is not the branch judged; None when it is."""
+    if not base:
+        return f"--base {a.base} names no commit in {a.repo}, or {a.repo} is not a git repo"
+    if not head:
+        return (f"--head {a.head} names no commit in {a.repo} (an unborn branch checked out?): pass --head "
+                f"<the branch or SHA judged>")
+    if git(a.repo, "merge-base", base, head)[0]:
+        return (f"{a.base} and {a.head} share no history (an orphan or unrelated head): pass --head <the branch "
+                f"or SHA judged>")
+    if git(a.repo, "rev-list", "--count", f"{base}..{head}")[1].strip() == "0":
+        return (f"{a.base}..{a.head} holds no commit of the branch judged (the head is the base or behind it): "
+                f"most often the wrong branch is checked out; pass --head <the branch or SHA judged>")
+    return None
 
 
 def main(argv):
@@ -94,27 +115,19 @@ def main(argv):
         if "\n" in key or "\r" in key:
             p.error(f"--{kind} {key!r}: a key is one line, with no line break")
     base, head = commit_of(a.repo, a.base), commit_of(a.repo, a.head)
-    if not base:
-        return refuse(f"--base {a.base} names no commit in {a.repo}, or {a.repo} is not a git repo")
-    if not head:
-        return refuse(f"--head {a.head} names no commit in {a.repo} (an unborn branch checked out?): pass --head "
-                      f"<the branch or SHA judged>")
-    if git(a.repo, "merge-base", base, head)[0]:
-        return refuse(f"{a.base} and {a.head} share no history (an orphan or unrelated head): pass --head <the branch "
-                      f"or SHA judged>")
-    if git(a.repo, "rev-list", "--count", f"{base}..{head}")[1].strip() == "0":
-        return refuse(f"{a.base}..{a.head} holds no commit of the branch judged (the head is the base or behind it): "
-                      f"most often the wrong branch is checked out; pass --head <the branch or SHA judged>")
+    bad = bad_range(a, base, head)
+    if bad:
+        return refuse(bad)
     commits = bodies(a.repo, base, head)
     if commits is None:
         return refuse(f"git log {a.base}..{a.head} failed in {a.repo}: pass --head <the branch or SHA judged>")
     checks = []
     for kind, key in keys:
         line = f"{kind}: {key}"
-        checks.append(key_line(line, [sha for sha, lines in commits if line in lines]))
+        checks.append(key_line(line, holding(commits, line)))
     if a.source:
         line = f"round: {a.source}"
-        checks.append(source_line(line, [sha for sha, lines in commits if line in lines]))
+        checks.append(source_line(line, holding(commits, line)))
     for _, evidence in checks:
         print(evidence, file=sys.stderr)
     print(max((v for v, _ in checks), key=VERDICTS.index))

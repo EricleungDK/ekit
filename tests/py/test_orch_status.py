@@ -145,6 +145,11 @@ class Dirty(Repos):
         write(self.wt, "new.py")
         self.assertIn("  dirty: 2 file(s): a.py, new.py", self.status().stdout.splitlines())
 
+    def test_five_dirty_files_are_all_named_with_none_more(self):
+        for i in range(5):
+            open(os.path.join(self.wt, f"f{i}.txt"), "w").close()
+        self.assertIn("  dirty: 5 file(s): f0.txt, f1.txt, f2.txt, f3.txt, f4.txt", self.status().stdout.splitlines())
+
     def test_many_dirty_files_are_cut_at_five(self):
         for i in range(7):
             write(self.wt, f"f{i}.py")
@@ -273,6 +278,12 @@ class Ci(Repos):
                 self.statuses = [check] if "context" in check else []
                 self.gh_calls = []
                 self.assertIn(f"  CI: 1 {bucket}", self.status().stdout.splitlines())
+
+    def test_the_buckets_are_named_in_one_order_whatever_order_the_checks_have(self):
+        ends = ("cancelled", "skipped", "stale", "failure", "success", "neutral")
+        self.check_runs = [run_(e, "completed", e) for e in ends]
+        self.statuses = []
+        self.assertIn("  CI: 1 pass, 1 fail, 1 pending, 2 skipping, 1 cancel", self.status().stdout.splitlines())
 
     def test_every_page_is_read(self):
         self.check_runs = [run_(f"r{i}", "completed", "success") for i in range(230)]

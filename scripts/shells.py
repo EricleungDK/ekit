@@ -162,6 +162,15 @@ def git_bash():
     return pick_bash(bash_candidates(os.environ, shutil.which))
 
 
+def _git_shell(name):
+    """Git for Windows' bash; for `sh`, the sh.exe beside it when there is one. None when there is no bash."""
+    bash = git_bash()
+    if bash and name == "sh":
+        sh = os.path.join(os.path.dirname(bash), "sh.exe")
+        return sh if os.path.isfile(sh) else bash
+    return bash
+
+
 def find(shell):
     """The executable for `shell` ({"name", "exe"} or a name) on this machine; None when there is none."""
     if isinstance(shell, str):
@@ -170,11 +179,7 @@ def find(shell):
     if exe and os.path.isfile(exe):
         return exe
     if WIN and name in ("bash", "sh"):
-        bash = git_bash()
-        if bash and name == "sh":
-            sh = os.path.join(os.path.dirname(bash), "sh.exe")
-            return sh if os.path.isfile(sh) else bash
-        return bash
+        return _git_shell(name)
     if WIN and name == "cmd":
         return os.environ.get("ComSpec") or shutil.which("cmd")
     if WIN and name == "powershell":

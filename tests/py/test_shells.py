@@ -128,6 +128,16 @@ class Find(unittest.TestCase):
         self.assertEqual(got[2:4], [os.path.join(g, "usr", "bin", "bash.exe"), os.path.join(g, "bin", "bash.exe")])
         self.assertEqual(shells.bash_candidates({}, lambda n: None), [None, None])
 
+    def test_sh_on_windows_is_the_one_beside_gits_bash_else_that_bash(self):
+        with tempfile.TemporaryDirectory() as d:
+            bash, sh = os.path.join(d, "bash.exe"), os.path.join(d, "sh.exe")
+            with mock.patch.object(shells, "WIN", True), mock.patch.object(shells, "git_bash", return_value=bash):
+                self.assertEqual((shells.find("bash"), shells.find("sh")), (bash, bash))
+                open(sh, "w").close()
+                self.assertEqual((shells.find("bash"), shells.find("sh")), (bash, sh))
+            with mock.patch.object(shells, "WIN", True), mock.patch.object(shells, "git_bash", return_value=None):
+                self.assertEqual((shells.find("bash"), shells.find("sh")), (None, None))
+
     def test_wsls_launcher_is_not_git_bash(self):
         self.assertFalse(shells._not_wsl("C:\\Windows\\System32\\bash.exe"))
         self.assertFalse(shells._not_wsl("C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe"))

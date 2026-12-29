@@ -17,8 +17,6 @@ class Complexity(unittest.TestCase):
     def test_no_function_is_over_its_limit(self):
         # Inside the test, not above it: R1 runs a test on the old code only when the test's own source changed
         limits = {
-            "scripts/ci-local.py _scenarios": 18,
-            "scripts/ci-local.py suite": 16,
             "scripts/ekit.py report": 23,
             "scripts/ekit.py rule_line": 36,
             "scripts/finish-gate.py main": 38,
@@ -62,15 +60,11 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/sweep.py issue_actions": 17,
             "scripts/mech_review/sweep.py run": 49,
             "scripts/mech_review/waiver.py apply": 26,
-            "scripts/orch-status.py ci_line": 16,
-            "scripts/orch-status.py report": 19,
             "scripts/preflight.py checks": 44,
             "scripts/r3-local.py r3": 37,
-            "scripts/rounds.py main": 22,
             "scripts/scenarios.py run_one": 23,
             "scripts/session-start.py _drift": 17,
             "scripts/session-start.py declare": 22,
-            "scripts/shells.py find": 17,
             "scripts/task-verify.py main": 27,
             "scripts/task-verify.py why_not": 24,
         }

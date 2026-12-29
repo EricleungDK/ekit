@@ -180,6 +180,15 @@ def gh_pages(run, wt, endpoint, key):
         page += 1
 
 
+def _counted(states):
+    """How many of these conclusions and states are in each bucket, in BUCKETS' order; empty when there is none."""
+    counts = {}
+    for state in states:
+        b = BUCKET_OF.get(state, "pending")
+        counts[b] = counts.get(b, 0) + 1
+    return ", ".join(f"{counts[b]} {b}" for b in BUCKETS if b in counts)
+
+
 def ci_line(run, wt, branch):
     """The CI column from REST (#169: GraphQL, behind `gh pr checks`, is refused in cloud sessions): the branch's PR
     (an open one first), then its head commit's check runs (the latest per name) and commit statuses (the latest per
@@ -200,11 +209,16 @@ def ci_line(run, wt, branch):
         return f"gh unavailable ({err})" if rc == 127 else f"checks unreadable ({err})"
     states = [r["conclusion"] or r["status"] for r in runs]  # conclusion is null until the run completes
     states += [s["state"] for s in statuses]
-    counts = {}
-    for state in states:
-        b = BUCKET_OF.get(state, "pending")
-        counts[b] = counts.get(b, 0) + 1
-    return ", ".join(f"{counts[b]} {b}" for b in BUCKETS if b in counts) or "no checks yet"
+    return _counted(states) or "no checks yet"
+
+
+def _dirty(status):
+    """How many files `git status --porcelain` lists, and the first few by name."""
+    files = [x[3:] for x in status.splitlines() if x.strip()]
+    if not files:
+        return "none"
+    more = f" (+{len(files) - DIRTY_MAX} more)" if len(files) > DIRTY_MAX else ""
+    return f"{len(files)} file(s): {', '.join(files[:DIRTY_MAX])}{more}"
 
 
 def report(run, procs, live, wt):
@@ -243,12 +257,7 @@ def report(run, procs, live, wt):
     _, last, _ = git("log", "-1", "--format=%cr: %s")
     lines.append(f"  last commit: {last}")
     _, dirty, _ = git("status", "--porcelain", "--untracked-files=all")
-    files = [x[3:] for x in dirty.splitlines() if x.strip()]
-    if files:
-        more = f" (+{len(files) - DIRTY_MAX} more)" if len(files) > DIRTY_MAX else ""
-        lines.append(f"  dirty: {len(files)} file(s): {', '.join(files[:DIRTY_MAX])}{more}")
-    else:
-        lines.append("  dirty: none")
+    lines.append(f"  dirty: {_dirty(dirty)}")
     if isinstance(procs, str):
         lines.append(f"  processes: {procs}")
     else:
