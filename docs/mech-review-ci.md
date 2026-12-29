@@ -374,7 +374,7 @@ rounds.py --repo <checkout> --base <base> [--head <head>] [--source review|taste
 | R3 [`partial`](#partial) | The cap or the time budget left changed code untested. | Follow the table under [Partial](#partial). |
 | No comment on the PR, 403 in the `report` log | A fork or Dependabot PR: its token is read-only. | Read the result in the job summary; the check itself is right. On your own branches, check that the caller has `pull-requests: write`. |
 | `R1` is skipped | The branch has no agent prefix, or no production file changed. | Nothing, if that is what you want. Set `agent-branch-prefix` to `*` to check every branch: [Inputs](#inputs). |
-| R4: ``test `<name>` did not run at head`` | The test runner did not collect the test, a filter or marker left it out, or its name changed. Rust: a unit test in a file such as `src/foo.rs`. | Follow the entry's hint. For Rust see [Rust](#rust), Limits. |
+| R4: ``test `<name>` did not run at head`` | The test runner did not collect the test, a filter or marker left it out, or its name changed. Rust: no plain `mod` line leads to its file. | Follow the entry's hint. For Rust see [Rust](#rust), Limits. |
 | `Waiver ignored:`, or a waiver is ignored without a word | The comment was edited, or still has the placeholder. Without a word: it has no reason, comes from a bot or from someone who may not waive, or names an id that no longer fails. | Post a new comment with the line of the current entry and a reason: [Waivers](#waivers). |
 | The check is unchanged after a waiver | Another `fail` entry has no waiver yet, the `mech-waive` caller is not on the default branch, or `report` was already running and read the comments too early. | Post a line for every `fail` entry the comment still lists. Then re-run the `report` job by hand: [Waiver re-run](#waiver-re-run). |
 
@@ -435,9 +435,11 @@ jobs:
 
 ### R1 and R4 runner
 
-- Each test runs alone, by its name: `cargo test -- --exact <test name>`.
+- Each test runs alone, by the full name cargo has for it: `cargo test -- --exact <full name>`. That name starts with the modules of the test's file: `tests::x` in `src/cart/tax.rs` is `cart::tax::tests::x`. In a crate root, such as `src/lib.rs` or `tests/cart.rs`, it is `tests::x`.
+- ekit finds these modules by the `mod` lines that lead from the crate root to the file. When none do, the test does not run, and R4 says so ([Rust](#rust), Limits).
+- An entry shows the name the test has in its file, `tests::x`.
 - In a `.rs` file under `test-paths` every assert counts, helpers included. A `.rs` file elsewhere is production code for R1.
-- A `#[cfg(test)]` module beside the code is not run on the base, so R1 needs at least one new or changed test in a `test-paths` file, usually under `tests/`. R4 runs the module's tests too, with one limit ([Rust](#rust), Limits).
+- A `#[cfg(test)]` module beside the code is not run on the base, so R1 needs at least one new or changed test in a `test-paths` file, usually under `tests/`. R4 runs the module's tests too.
 - A test that needs a new dev-dependency does not compile on the base, whose `Cargo.toml` is used there. That counts as failing, so R1 accepts it.
 
 ### Rust R3 (cargo-mutants)
@@ -483,7 +485,8 @@ jobs:
 
 ### Limits
 
-- **Unit tests in a module file**, not in a crate root such as `src/lib.rs` or `src/main.rs`. ekit runs a new or changed test in `src/foo.rs` as `tests::x`, but cargo knows it as `foo::tests::x`. Nothing runs, and R4 gives a `fail`: ``test `tests::x` did not run at head``. Until ekit handles this, put the new test in a file under `tests/`, or have its entry [waived](#waivers); each such test has one.
+- **A module that no plain `mod x;` line declares.** The line has a `#[path = "..."]`, a macro or `include!` stands in for it, or it is missing. Then the file does not say what cargo calls its tests, and R4 gives a new one a `fail`: ``test `tests::x` did not run at head``. Add the missing line, put the test in a file that has one or in a crate root such as `tests/cart.rs`, or have its entry [waived](#waivers).
+- **Two tests with the same full name** share one run, because cargo runs them together: `works` in `tests/a.rs` and in `tests/b.rs`, or `tests::works` in the `src/lib.rs` of two members of a workspace that has no package at its root. When one of them fails, each new or changed one gets an entry. When cargo does not build one of them, for example because of a feature, the other's result counts for it. Give the new test a name of its own, and it has its own result.
 - A shard is never empty, and there are at most 4 ([R3 cap, risk order and shards](#r3-cap-risk-order-and-shards)).
 - String literals and arguments are not mutated: [What each stack mutates](#what-each-stack-mutates).
 
@@ -491,6 +494,12 @@ jobs:
 
 - R3 runs in a separate git worktree at the PR's head, in the project folder, on the changes of `base...head` only. Your checkout is not touched. The diff is made relative to the project folder, and result paths are mapped back to the repo root.
 - R1 checks out the merge base as a worktree too, with the PR's test files on top.
+- **The full name of a test** is read in the checkout the test runs in:
+  - A crate root is a file that cargo takes for one: `src/lib.rs`, `src/main.rs`, and each `<name>.rs` and `<name>/main.rs` in `src/bin/`, `tests/`, `examples/` and `benches/`. So is a file that a `path` in `Cargo.toml` names. With `autotests = false` (or `autobins` and so on), a file in that folder counts only when `Cargo.toml` names it: by its `path`, or by the `name` of a `[[test]]` that has no `path`.
+  - From a crate root in a folder above the test's file, ekit follows `mod x;` and `mod x { … }` down to the file.
+  - A module of a workspace member runs with `--manifest-path <member>/Cargo.toml`: another member, or the package at the root, can have a test of the same full name.
+  - A test in a member's crate root runs that way too when `cargo test` in the project folder leaves the member out. With `default-members`, that is a member they do not list. Without them, it is every member as soon as the folder's own `Cargo.toml` has a `[package]`. Otherwise the test runs in the project folder like any other. A member is a package that this `Cargo.toml` names, in `members` or as a path dependency. A package that its `[workspace]` lists under `exclude` runs on its own in the same way.
+  - When no such lines lead to a file, ekit asks cargo for its path, a name no test has. So nothing runs, and no other test can pass in its place.
 - **Baseline alone.** `baseline` lists the mutants (`--list --json`) and then runs one with `--build-timeout 0`. That build is killed at once, so only the baseline is left.
 - **Shards** run with `--baseline skip` and an explicit `--timeout`. Without the timeout, cargo-mutants would use 300 seconds and warn. Within `max-mutants` the shards are cargo-mutants' own (`--sharding round-robin`) over its own list; past it, see [R3 cap, risk order and shards](#r3-cap-risk-order-and-shards).
 - **Faster builds.** The baseline and shard steps set `CARGO_INCREMENTAL=1` (the toolchain action sets 0) and `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`. This changes build time only, not the tests or the mutants. On a terminal-UI crate, one shard with 5 mutants went from 654 to 416 seconds with the same verdicts.
