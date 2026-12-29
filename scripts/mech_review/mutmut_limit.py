@@ -16,6 +16,7 @@ import signal
 import sys
 # by name: a test or a conftest may replace what `time` and `threading` hold (gevent makes a thread no thread)
 from _thread import start_new_thread
+from os import getpid
 from time import monotonic, sleep
 
 FLOOR = 60  # seconds: no test is stopped sooner, however short its mutant's tests are without a mutant
@@ -67,13 +68,14 @@ def timing(run_tests):
     def timed_run_tests(runner, *, mutant_name, tests):
         if mutant_name is not None:  # its own process: what is set here goes with it
             import pytest
+            own = getpid()  # a child that a test forks may end the test too, and go on to the next: it does not count
 
             class Count:
                 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
                 def pytest_runtest_call(self):
-                    runner.count[0] += 1
+                    runner.count[0] += getpid() == own
                     yield
-                    runner.count[0] += 1
+                    runner.count[0] += getpid() == own
             runner.execute_pytest = functools.partial(runner.execute_pytest, plugins=[Count()])
         return run_tests(runner, mutant_name=mutant_name, tests=tests)
     return timed_run_tests

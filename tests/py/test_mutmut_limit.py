@@ -278,6 +278,19 @@ class Timed(unittest.TestCase):
             self.assertRaises(StopIteration, next, call)
             self.assertEqual(self.runner.count, [test + 1])
 
+    def test_a_child_that_a_test_forks_does_not_count(self):
+        self.run_tests(self.runner, mutant_name="m", tests=["a"])
+        plugin = self.runs[0][1]["plugins"][0]
+        call = plugin.pytest_runtest_call()
+        next(call)
+        with mock.patch.object(mutmut_limit, "getpid", lambda: 0):  # the child leaves by an exception pytest catches
+            child = plugin.pytest_runtest_call()
+            next(child)
+            self.assertRaises(StopIteration, next, child)
+        self.assertEqual(self.runner.count, [1])
+        self.assertRaises(StopIteration, next, call)
+        self.assertEqual(self.runner.count, [2])
+
     def test_no_clock_is_read_there(self):  # the test may have replaced it, or set it to 1970
         self.run_tests(self.runner, mutant_name="m", tests=["a"])
         clocks = ["monotonic", "perf_counter", "time"]
