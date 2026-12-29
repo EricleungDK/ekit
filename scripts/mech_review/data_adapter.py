@@ -88,7 +88,13 @@ class DataAdapter(Adapter):
             ident = w.group()
             if ident not in groups and ident not in cases:
                 continue
-            mods, k = self._modifiers(m, w.end())
+            k, mods = w.end(), []
+            while lx.member and m.startswith(lx.member, k):
+                mw = lx.word_re.match(m, k + len(lx.member))
+                if not mw:
+                    break
+                mods.append(mw.group())
+                k = mw.end()
             open_ = lx.open_paren(m, k)
             if open_ is None or self._not_after(m, w.start()):
                 continue
@@ -103,17 +109,6 @@ class DataAdapter(Adapter):
             name = lx.literal_value(args[0]) if args else ""
             out.append(Call("group" if is_group else "test", name, w.start(), lx.close_of(m, open_) + 1, skip, only, args))
         return out
-
-    def _modifiers(self, m, k):
-        """([the words joined on at k: `.each.skip`], where they end)"""
-        lx, mods = self.lexer, []
-        while lx.member and m.startswith(lx.member, k):
-            mw = lx.word_re.match(m, k + len(lx.member))
-            if not mw:
-                break
-            mods.append(mw.group())
-            k = mw.end()
-        return mods, k
 
     def _listed(self, key, ident, mods):
         """whether [tests] lists the call's word under key (skip, only), or one of its modifiers under key's own"""
