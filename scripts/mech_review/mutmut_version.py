@@ -42,15 +42,15 @@ def installed(cmd):
     return mutmut_results.VERSION + "\n" if said else None
 
 
-def limited(cmd, runner):
-    """the words that start mutmut with a time limit for each test (mutmut_limit.py, #307) when cmd is a program that
-    installed knows; else cmd's own words: any other mutmut has its own limit alone, and so has what a runner with no true
-    `real` starts"""
-    if not getattr(runner, "real", None) or installed(cmd) is None:
-        return shlex.split(cmd)
-    program = shutil.which(*shlex.split(cmd))
+def limited(words, runner):
+    """the words of a mutmut command, with a time limit for each test of a mutant (mutmut_limit.py, #307) when the first
+    is a program that installed knows; else as they are: any other mutmut has its own limit alone, and so has what a
+    runner with no true `real` starts"""
+    if not getattr(runner, "real", None) or installed(shlex.quote(words[0])) is None:
+        return words
+    program = shutil.which(words[0])
     python = PYTHON.match(Path(program).read_bytes())[0]
-    return [os.fsdecode(python[2:-1]), os.path.abspath(mutmut_limit.__file__), program]
+    return [os.fsdecode(python[2:-1]), os.path.abspath(mutmut_limit.__file__), program, *words[1:]]
 
 
 class Version:

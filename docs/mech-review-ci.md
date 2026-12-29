@@ -596,7 +596,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 **Time limit per test.** mutmut 3.8.1 limits a mutant to 15 times the seconds of all tests that reach its function, summed, plus one. A mutant that loops for good would take all of that in its first test.
 
-- In step 2, no single test of a mutant runs longer than 15 times (the seconds of that mutant's slowest test + 1), and none is stopped before 60 seconds. The seconds are those of mutmut's stats, without a mutant. Only the test's own call counts, not its fixtures.
+- No single test of a mutant runs longer than 15 times (the seconds of that mutant's slowest test + 1), and none is stopped before 60 seconds. The seconds are those of mutmut's stats, without a mutant. Only the test's own call counts, not its fixtures.
 - Past it, ekit ends the mutant as mutmut does (`SIGXCPU`): status `timeout`, neither caught nor missed.
 - `scripts/mech_review/mutmut_limit.py` does it: mutmut's Python runs that file, which wraps two of mutmut's methods and then runs mutmut's program. The process the tests run in gets no thread, signal handler or variable from it.
 - It applies when ekit reads the version from mutmut's venv (above). Any other mutmut, and the nightly sweep, has mutmut's own limit alone.

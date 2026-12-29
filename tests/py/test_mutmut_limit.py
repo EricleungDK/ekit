@@ -53,10 +53,9 @@ class InR3(Venv, DiffOfSub):
         with open(self.log) as f:
             return [json.loads(line) for line in f][-2:]
 
-    def test_the_run_of_the_mutants_has_the_limit_and_the_listing_does_not(self):
-        (listing, before, _), (names, after, program) = self.runs()
-        self.assertEqual((listing, before), ([mutants.LIST_ONLY], ["submit", "run_tests"]))
-        self.assertEqual((names, after), (["calc.x_sub__mutmut_*"], ["watched_submit", "timed_run_tests"]))
+    def test_the_limit_is_in_the_run_of_the_mutants(self):
+        _, (names, had, program) = self.runs()
+        self.assertEqual((names, had), (["calc.x_sub__mutmut_*"], ["watched_submit", "timed_run_tests"]))
         self.assertEqual(program, self.there)  # as when the kernel starts it
 
     def test_another_command_or_a_stand_in_runs_as_it_is(self):
@@ -71,18 +70,25 @@ class InR3(Venv, DiffOfSub):
 
 
 class Words(Venv):
-    def words(self, cmd, **runner):
-        return mutmut_version.limited(cmd, types.SimpleNamespace(**runner))
+    def words(self, *words, **runner):
+        return mutmut_version.limited(list(words), types.SimpleNamespace(**runner))
 
-    def test_the_program_of_a_venv_is_run_by_this_file_and_its_own_python(self):
-        words = [os.path.join(self.top, "bin", "python3"), os.path.abspath(mutmut_limit.__file__), self.there]
-        self.assertEqual(self.words("mutmut", real=True), words)
-        self.assertEqual(self.words(f"'{self.there}'", real=True), words)
+    def test_the_program_of_a_venv_is_run_by_the_file_with_the_limit_and_its_own_python(self):
+        start = [os.path.join(self.top, "bin", "python3"), os.path.abspath(mutmut_limit.__file__), self.there]
+        self.assertEqual(self.words("mutmut", "run", "a b", real=True), [*start, "run", "a b"])
+        self.assertEqual(self.words(self.there, real=True), start)
+
+    def test_a_program_in_a_folder_with_a_space(self):
+        spaced = os.path.join(os.path.dirname(self.top), "a venv")
+        os.mkdir(spaced)
+        os.symlink(self.there, os.path.join(spaced, "mutmut"))
+        words = self.words(os.path.join(spaced, "mutmut"), "run", real=True)
+        self.assertEqual(words[2:], [os.path.join(spaced, "mutmut"), "run"])
 
     def test_any_other_command_or_runner_keeps_the_commands_words(self):
-        self.assertEqual(self.words("python3 -m 'mut mut'", real=True), ["python3", "-m", "mut mut"])
-        self.assertEqual(self.words("mutmut", real=False), ["mutmut"])
-        self.assertEqual(self.words("mutmut"), ["mutmut"])
+        self.assertEqual(self.words("python3", "-m", "mut mut", real=True), ["python3", "-m", "mut mut"])
+        self.assertEqual(self.words("mutmut", "run", real=False), ["mutmut", "run"])
+        self.assertEqual(self.words("mutmut", "run"), ["mutmut", "run"])
 
 
 @unittest.skipUnless(POSIX, "mutmut and SIGXCPU are POSIX only")
@@ -156,10 +162,10 @@ class Ended(unittest.TestCase):
         self.assertFalse(self.ended(proc))
 
     def test_each_mutant_has_its_own_time_and_one_thread_looks_at_all(self):
-        (first, one), (second, two), (third, three) = self.mutant("b"), self.mutant("b"), self.mutant("a")
-        one[0], two[0], three[0] = 1000.0, 1050.0, 1000.0
-        self.assertEqual(sorted(self.look(1061.0)), sorted([second.pid, third.pid]))
-        self.assertEqual([self.ended(p) for p in (first, second, third)], [True, False, False])
+        (first, one), (second, two), (third, three) = self.mutant("a"), self.mutant("b"), self.mutant("b")
+        one[0], two[0], three[0] = 1000.0, 1000.0, 1050.0
+        self.assertEqual(sorted(self.look(1061.0)), sorted([first.pid, third.pid]))
+        self.assertEqual([self.ended(p) for p in (first, second, third)], [False, True, False])
         self.assertEqual([(t["target"], t["daemon"], t["started"]) for t in self.threads],
                          [(mutmut_limit.keep_looking, True, True)])
 
