@@ -198,15 +198,15 @@ class Runs(Venv, DiffOfSub):
         self.assertEqual((check["status"], verbs), ("pass", ["run", "run"]))
         self.assertTrue(check["note"].endswith(mutants.stats_note(None)), check["note"])
 
-    def test_the_question_has_its_own_time_limit_and_the_runs_folder(self):
-        asked = []
+    def test_the_question_has_its_own_time_limit_and_its_command_is_split(self):
+        for step in (mutants.run, mutants.baseline):
+            asked = []
 
-        def runner(argv, cwd, limit):
-            asked.append((argv, cwd, limit))
-            return 0, VERSION
-        version = mutmut_version.Version("a 'b c'", runner, "crate", mutants.PROBE_TIMEOUT)
-        self.assertFalse(version.missing())
-        self.assertEqual((asked, version.text), ([(["a", "b c", "--version"], "crate", mutants.PROBE_TIMEOUT)], VERSION))
+            def runner(argv, cwd, limit):
+                asked.append((argv, limit))
+                return 1, ""
+            step(self.review(), "a 'b c'", 5, runner=runner)
+            self.assertEqual(asked, [(["a", "b c", "--version"], mutants.PROBE_TIMEOUT)])
 
     def test_a_listing_shows_that_mutmut_starts_only_by_its_own_exit(self):
         for text in (mutants.EARLY, mutants.NO_MATCH, "failed to collect stats", "Failed to run clean test"):
