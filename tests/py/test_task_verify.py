@@ -142,6 +142,14 @@ class Completion(VerifyCase):
         self.run_cmd("true")
         self.assertEqual(self.gate("true")[0], 0)
 
+    def test_after_an_edit_the_line_gives_the_last_failed_run(self):
+        cmd = "exit $(grep -c b a.txt)"  # as many as there were edits
+        for n in (1, 2):
+            self.edit()
+            self.assertEqual(self.run_cmd(cmd), n)
+        self.edit()
+        self.assertEqual(self.gate(cmd), self.red("the run exited 2", cmd))
+
     def test_commit_after_the_pass_keeps_it(self):
         self.edit()
         self.run_cmd("true")
@@ -663,20 +671,29 @@ class RunsKept(Checkouts):
 
 
 class NotRunHere(Checkouts):
-    """#298: a run that is n/a (env) neither passed nor failed. TOOL is there in `good` alone."""
+    """#298: a run that is n/a (env) neither passed nor failed. TOOL is git-ignored, as node_modules is: a new worktree
+    has the files of the main checkout without it. `good` has it, and it passes there."""
 
-    TOOL = "./tool298"
-    ABSENT = "n/a (env): install ./tool298 (bash finds no ./tool298)"
+    TOOL = "bin/tool298"
+    ABSENT = "n/a (env): install bin/tool298 (bash finds no bin/tool298)"
 
     def ask(self, repo):
         self.declare(self.TOOL, repo=repo)
 
     def setUp(self):
         super().setUp()
-        with open(os.path.join(self.good, "tool298"), "w", newline="\n") as f:
-            f.write("#!/bin/sh\nexit 0\n")
-        os.chmod(os.path.join(self.good, "tool298"), 0o755)
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("bin/\n")
+        self.install(self.good, 0)
         self.assertEqual(self.run_cmd(self.TOOL, repo=self.good), 0)
+
+    def install(self, repo, rc):
+        """TOOL in `repo`: a script that exits `rc`"""
+        path = os.path.join(repo, "bin", "tool298")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", newline="\n") as f:
+            f.write(f"#!/bin/sh\nexit {rc}\n")
+        os.chmod(path, 0o755)
 
     def test_a_linked_worktree_says_so_whatever_another_one_recorded(self):
         new = self.worktree("new")
@@ -691,6 +708,20 @@ class NotRunHere(Checkouts):
         self.assertEqual(self.run_cmd(self.TOOL), 5)
         self.assertEqual(self.check(), self.green(self.in_worktree(self.good), self.TOOL))
 
+    def test_a_failed_run_stays_when_another_worktree_with_the_same_files_cannot_run_it(self):
+        self.install(self.repo, 1)
+        self.assertEqual(self.run_cmd(self.TOOL), 1)
+        self.assertEqual(self.run_cmd(self.TOOL, repo=self.worktree("new")), 5)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.TOOL))
+
+    def test_a_pass_goes_when_a_later_run_on_the_same_files_cannot_run_it(self):
+        for rc in (1, 0):  # a failed run that the pass took the place of does not come back
+            self.install(self.good, rc)
+            self.assertEqual(self.run_cmd(self.TOOL, repo=self.good), rc)
+        os.remove(os.path.join(self.good, "bin", "tool298"))
+        self.assertEqual(self.run_cmd(self.TOOL, repo=self.good), 5)
+        self.assertEqual(self.check(self.good), self.red(self.ABSENT, self.TOOL))
+
 
 class CoveredCommand(Checkouts):
     """#298: the same rules for a command declared as covered by another. UNIT passes in no checkout, so what makes it
@@ -700,7 +731,11 @@ class CoveredCommand(Checkouts):
 
     def ask(self, repo):
         self.declare(self.UNIT, repo=repo)
-        self.call(["--repo", repo, "covers", self.UNIT, "--", self.OK])
+        self.cover(self.OK, repo)
+
+    def cover(self, cmd, repo):
+        """UNIT declared as covered by `cmd` too in `repo`"""
+        self.call(["--repo", repo, "covers", self.UNIT, "--", cmd])
 
     def test_a_covering_run_in_a_linked_worktree_is_said_whatever_another_one_recorded(self):
         new = self.worktree("new")
@@ -721,6 +756,32 @@ class CoveredCommand(Checkouts):
         self.assertEqual(self.run_cmd(self.UNIT), 1)
         self.assertEqual(self.check(), self.red("the run exited 1", self.UNIT))
 
+    def test_a_unit_that_is_red_itself_backs_nothing(self):
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.run_cmd(self.UNIT, repo=self.good), 1)
+        self.assertEqual(self.check(self.good), self.red("the run exited 1", self.UNIT))
+        self.assertEqual(self.check(), self.red("no run recorded", self.UNIT))
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)  # later than its own failed run: green there again
+        self.assertEqual(self.check(), self.green(
+            f"covered by `test -f ok.txt`, which {self.in_worktree(self.good)}", self.UNIT))
+
+    def test_a_units_covering_pass_still_counts_after_the_command_itself_passed_on_the_same_files(self):
+        twin = self.worktree("twin")
+        for name, repo in (("unit.txt", self.good), ("unit.txt", twin), ("ok.txt", twin)):
+            self.put(name, repo=repo)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.run_cmd(self.UNIT, repo=twin), 0)
+        self.edit(repo=twin)  # the later pass goes with its worktree
+        self.assertEqual(self.check(), self.green(
+            f"covered by `test -f ok.txt`, which {self.in_worktree(self.good)}", self.UNIT))
+
+    def test_a_covering_pass_from_before_the_units_own_failed_run_is_never_the_one_named(self):
+        self.cover("true", self.repo)
+        for cmd, rc in ((self.OK, 0), (self.UNIT, 1), ("true", 0)):
+            self.assertEqual(self.run_cmd(cmd, repo=self.good), rc)
+        self.assertEqual(self.check(), self.green(
+            f"covered by `true`, which {self.in_worktree(self.good)}", self.UNIT))
+
     def test_on_one_content_the_later_of_its_own_failed_run_and_a_covering_pass_counts(self):
         self.put("ok.txt")  # the main checkout's files are good's now
         self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
@@ -729,6 +790,34 @@ class CoveredCommand(Checkouts):
         self.assertEqual(self.run_cmd(self.OK), 0)
         self.assertEqual(self.check(), self.green(
             "covered by `test -f ok.txt`, which passed on these files", self.UNIT))
+        self.assertEqual(self.run_cmd(self.UNIT), 1)
+        self.assertEqual(self.check(), self.red("the run exited 1", self.UNIT))
+
+    def test_its_own_pass_is_named_before_a_later_covering_one(self):
+        self.put("unit.txt", repo=self.good)
+        self.assertEqual(self.run_cmd(self.UNIT, repo=self.good), 0)
+        self.assertEqual(self.run_cmd(self.OK, repo=self.good), 0)
+        self.assertEqual(self.check(self.good), self.green("passed on these files", self.UNIT))
+        self.assertEqual(self.check(), self.green(self.in_worktree(self.good), self.UNIT))
+
+    def test_the_red_line_gives_its_own_failed_run_else_the_last_covering_one(self):
+        self.cover("exit 2", self.repo)
+        self.run_cmd("exit 2")
+        self.run_cmd(self.OK)
+        self.assertEqual(self.check(), self.red("covered by `test -f ok.txt`, which exited 1", self.UNIT))
+        self.run_cmd("exit 2")
+        self.assertEqual(self.check(), self.red("covered by `exit 2`, which exited 2", self.UNIT))
+        self.run_cmd(self.UNIT)
+        self.run_cmd("exit 2")
+        self.assertEqual(self.check(), self.red("the run exited 1", self.UNIT))
+
+    def test_a_covering_command_that_failed_after_its_pass_on_the_same_files_backs_nothing(self):
+        suite = "test ! -f .git/flag"  # outside the tree: the files stay as they were
+        self.cover(suite, self.repo)
+        self.assertEqual(self.run_cmd(suite), 0)
+        open(os.path.join(self.repo, ".git", "flag"), "w").close()
+        self.assertEqual(self.run_cmd(suite), 1)
+        self.assertEqual(self.check(), self.red(f"covered by `{suite}`, which exited 1", self.UNIT))
 
 
 # this Python by its name, its folder first on PATH (setUp): a plain word, which a full path quoted is not
