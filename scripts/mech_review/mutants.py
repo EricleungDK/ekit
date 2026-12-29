@@ -1411,13 +1411,6 @@ def _listed(rc, text):
     return _clean_failed(rc, text) or (rc == 1 and (EARLY in text or NO_MATCH in text))
 
 
-def _version(cmd, runner, crate):
-    """mutmut's version for one run in crate (#291). mutmut 3.8.1 reads its config before any command, --version
-    included: the config is written first."""
-    return mutmut_version.Version(cmd, lambda: runner(shlex.split(cmd) + ["--version"], crate, PROBE_TIMEOUT),
-                                  getattr(runner, "real", False))
-
-
 # pytest's record of the tests that failed (its cacheprovider's `lastfailed`, the data of `--lf`), where mutmut's pytest
 # keeps it: mutmut 3.8.1 runs pytest in-process in mutants/ with `--rootdir=.`, and the cache dir is the rootdir's
 LASTFAILED = ("mutants", ".pytest_cache", "v", "cache", "lastfailed")
@@ -1821,27 +1814,29 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
         return bad[0]["note"]
     base = shlex.split(cmd)
     paths = [_crate_path(project_dir, f) for f in files]
+    # first the config: mutmut 3.8.1 reads it before any command, --version included
     if not _write_config(crate, paths, lambda sources: also_copy(repo, head, project_dir, sources)):
         return "the repo already configures mutmut ([tool.mutmut])"
-    mutmut = _version(cmd, runner, crate)
-    if mutmut.missing():
+    ask = mutmut_version.Version(cmd, runner, crate, PROBE_TIMEOUT)
+    if ask.missing():
         return f"mutmut not runnable: `{cmd}`"
-    runner = _touched_first(runner, rv, files, cmd, mutmut.text)
+    version = ask.text
+    runner = _touched_first(runner, rv, files, cmd, version)
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
-    if mutmut.missing(sure=not _listed(rc, text)):
+    if ask.missing(sure=not _listed(rc, text)):
         return f"mutmut not runnable: `{cmd}`"
     if rc == "timeout":
         return f"mutmut's listing did not finish within mutation-budget ({budget / 60:g} min)"
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, mutmut.text, runner, cmd), stats_out, paths)
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths)
     test_s = suite_seconds(crate)  # the listing ran the whole suite: its times are not measured again
     if test_s is None:  # mutmut kept none (it stops early when no test reaches a mutated function)
         test_s, why = _suite_seconds(runner, crate, budget)
         if why:
             return why
-    rrc, rtext = results(runner, base, crate, paths, mutmut.text)
+    rrc, rtext = results(runner, base, crate, paths, version)
     if rrc != 0:
         return f"mutmut results ended with {rrc}"
     changed = added_lines(repo, mb, head)
@@ -2105,16 +2100,17 @@ class Mutmut:
                                  lambda sources: also_copy(repo, head, project_dir, sources)):
                 return _check("n/a", f"the repo already configures mutmut ([tool.mutmut]) in {project_dir} (env): "
                                      "R3 cannot set only_mutate; not overridden"), []
-            mutmut = _version(cmd, runner, crate)
+            ask = mutmut_version.Version(cmd, runner, crate, PROBE_TIMEOUT)
             gone = _check("n/a", f"mutmut not installed (env): `{cmd}` not runnable; install mutmut 3.8.1 "
                                  "(python toolchain step) or set setup-command"), []
-            if mutmut.missing():
+            if ask.missing():
                 return gone
+            version = ask.text
             t0 = time.monotonic()
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
             if stats_in is not None:
-                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, mutmut.text, runner, cmd), paths))
+                run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
@@ -2122,10 +2118,9 @@ class Mutmut:
                                           t0, t0, shard, run, "the listing's")
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
-            if mutmut.missing(sure=not _listed(rc, text)):
+            if ask.missing(sure=not _listed(rc, text)):
                 run.clear()  # as when it was asked first
                 return gone
-            version = mutmut.text
             if stop:
                 return stop
             ranks = MutantFiles(crate, paths)  # each mutant's edit: its risk

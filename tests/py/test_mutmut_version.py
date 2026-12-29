@@ -202,7 +202,7 @@ class Runs(Venv, DiffOfSub):
         def runner(argv, cwd, limit):
             asked.append((argv, cwd, limit))
             return 0, VERSION
-        version = mutants._version("a 'b c'", runner, "crate")
+        version = mutmut_version.Version("a 'b c'", runner, "crate", mutants.PROBE_TIMEOUT)
         self.assertFalse(version.missing())
         self.assertEqual((asked, version.text), ([(["a", "b c", "--version"], "crate", mutants.PROBE_TIMEOUT)], VERSION))
 
@@ -215,16 +215,21 @@ class Runs(Venv, DiffOfSub):
 
     def test_a_stand_in_for_the_tool_is_asked(self):
         self.assertTrue(mutants.default_runner().real)
-        self.assertEqual(mutants._version("mutmut", mutants.default_runner(), "crate").text, VERSION)
+        self.assertEqual(mutmut_version.Version("mutmut", mutants.default_runner(), "crate", 1).text, VERSION)
         with mock.patch.dict(os.environ, {"MECH_TEST_STUB": self.there}):
             self.assertFalse(mutants.default_runner().real)
-            self.assertIsNone(mutants._version("mutmut", mutants.default_runner(), "crate").text)
+            self.assertIsNone(mutmut_version.Version("mutmut", mutants.default_runner(), "crate", 1).text)
 
 
 class Question(Venv):
     def version(self, *answers, cmd="mutmut", real=True):
         self.answers = list(answers)
-        return mutmut_version.Version(cmd, lambda: self.answers.pop(0), real)
+
+        def runner(argv, cwd, limit):
+            return self.answers.pop(0)
+        if real is not None:
+            runner.real = real
+        return mutmut_version.Version(cmd, runner, "crate", 1)
 
     def test_a_venv_that_says_it_is_asked_only_to_be_sure_and_once(self):
         version = self.version((0, "mutmut, version 3.8.1"))
@@ -234,7 +239,7 @@ class Question(Venv):
         self.assertEqual(version.text, "mutmut, version 3.8.1")
 
     def test_any_other_command_is_asked_first_and_once(self):
-        for given in ({"real": False}, {"cmd": "python3 -m mutmut"}):
+        for given in ({"real": False}, {"real": None}, {"cmd": "python3 -m mutmut"}):
             with self.subTest(given=given):
                 version = self.version((0, "mutmut, version 4.0"), **given)
                 self.assertEqual((version.missing(), version.missing(sure=True), self.answers), (False, False, []))

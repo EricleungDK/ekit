@@ -44,10 +44,13 @@ def installed(cmd):
 
 class Version:
     """one R3 run's question to mutmut, asked at most once. text: what `mutmut --version` prints, None while nothing says
-    it. ask() is `mutmut --version`: (exit code, output). real: the command starts mutmut itself, not a test's stand-in."""
+    it. It is started by runner in crate, for limit seconds at most. A runner with no true `real` starts a test's stand-in,
+    not the program the command names."""
 
-    def __init__(self, cmd, ask, real):
-        self.ask, self.asked, self.text = ask, False, installed(cmd) if real else None
+    def __init__(self, cmd, runner, crate, limit):
+        self.start = runner, shlex.split(cmd) + ["--version"], crate, limit
+        self.asked = False
+        self.text = installed(cmd) if getattr(runner, "real", None) else None
 
     def missing(self, sure=False):
         """True when mutmut was asked now and names no version. It is not asked again, nor while its venv says the
@@ -55,5 +58,6 @@ class Version:
         if self.asked or (self.text and not sure):
             return False
         self.asked = True
-        rc, self.text = self.ask()
+        runner, *how = self.start
+        rc, self.text = runner(*how)
         return rc != 0 or not self.text.startswith("mutmut, version")
