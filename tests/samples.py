@@ -35,7 +35,7 @@ import tempfile
 import time
 
 from replay import ROOT, first_differences, tree_at
-from rust_setups import CASES, FAILS, NOT_RUN
+from rust_setups import CASES, FAILS, NOT_RUN, new_tests
 
 SAMPLES = os.path.join(ROOT, "tests", "fixtures", "samples")
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "ekit-samples")
@@ -156,10 +156,11 @@ def review(engine, stack, repo):
     return checks_s, r3_s + control_s, FINGERPRINT.sub(r"\1*", said).splitlines()
 
 
-def in_words(files, r1="pass"):
-    """an answer as text: what R4 says of each file's tests ({file: what}), after R1's status if that is not pass"""
-    said = [f"{file} {what}" for file, what in sorted(files.items())] or ["passes"]
-    return "; ".join([f"R1 {r1}"] * (r1 != "pass") + said)
+def in_words(files, r1="pass", not_run=None):
+    """an answer as text: what R4 says of each file's tests ({file: what}), after R1's status if that is not pass, and
+    before `not_run`: what R4 says when it did not run every new and changed test. A right answer never has that"""
+    said = [f"{file} {what}" for file, what in sorted(files.items())] + ([not_run] if not_run else [])
+    return "; ".join([f"R1 {r1}"] * (r1 != "pass") + (said or ["passes"]))
 
 
 def answer(engine, case):
@@ -176,8 +177,11 @@ def answer(engine, case):
     for entry in d["entries"]:
         if entry["check"] == "R4":
             files[entry["file"]].add(next((what for text, what in SAID if text in entry["problem"]), entry["problem"]))
+    r4, tests = d["checks"]["R4"], new_tests(case)
+    ran_all = r4["status"] != "skipped" and re.match(rf"{tests} new or changed test", r4["note"])
     return in_words({file: ", ".join(sorted(said)) for file, said in files.items()},
-                    d["checks"]["R1"]["status"] if case["r1"] else "pass")
+                    d["checks"]["R1"]["status"] if case["r1"] else "pass",
+                    None if ran_all else f"R4 {r4['status']}: {r4['note']} (tests to run: {tests})")
 
 
 def compare_setups(old, new, base):

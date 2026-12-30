@@ -26,9 +26,10 @@ def spend(s):
 def option(name):
     return sys.argv[sys.argv.index(name) + 1]
 """
-# `red`: R4's entries are what ANSWERS says of the first file the pull request changes. As the engine's: exit 1 on an entry
+# `red`: R4's entries are what ANSWERS says of the first file the pull request changes. As the engine's: exit 1 on an entry,
+# and the note has the number of new and changed tests, here the test functions (one line each) that the diff adds
 RED = """
-import json, subprocess, sys
+import json, re, subprocess, sys
 def option(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 ANSWERS = {}
@@ -39,8 +40,11 @@ if sys.argv[1] == "red":
     r1, problems = "pass", ANSWERS.get(changed[0], {})
     entries = [{"check": "R4", "file": f, "problem": p} for f, ps in problems.items() for p in ps]
     r4 = "fail" if entries else "pass"
+    diff = subprocess.check_output(["git", "-C", option("--repo"), "diff", option("--base"), option("--head")], text=True)
+    ran = len(re.findall(r"(?m)^\\+ *fn \\w+[(][)] { assert_eq!", diff))
+    note = f"{ran} new or changed test(s) run 5x at head"
     # HERE
-    print(json.dumps({"ekit": "VERSION", "checks": {"R1": {"status": r1, "note": "R1 NOTE"}, "R4": {"status": r4, "note": "R4 NOTE"}},
+    print(json.dumps({"ekit": "VERSION", "checks": {"R1": {"status": r1, "note": "R1 NOTE"}, "R4": {"status": r4, "note": note}},
                       "entries": entries}))
     sys.exit(1 if entries else 0)
 """
@@ -216,7 +220,8 @@ DID_NOT_RUN, FAILED = "test `a` did not run at head", "test `a` failed 5 of 5 ru
 
 
 def setup(name, answer, file="src/a.rs", **inputs):
-    return rust_setups.case(name, {"src/gone.rs": "x"}, {file: "x", "src/gone.rs": None}, answer, **inputs)
+    return rust_setups.case(name, {"src/gone.rs": "x"}, {file: rust_setups.unit_test("a"), "src/gone.rs": None},
+                            answer, **inputs)
 
 
 class RustSetups(Engines):
@@ -260,7 +265,7 @@ class RustSetups(Engines):
         self.assertEqual(rc, 1)
 
     def test_a_setup_without_an_answer_exits_2_unless_another_got_worse(self):
-        no_cargo = 'if changed[0] == "a.rs": r4 = "n/a"'  # what the engine says without cargo: exit 0 and no entry
+        no_cargo = 'if changed[0] == "a.rs": r4, note = "n/a", "R4 NOTE"'  # what the engine says without cargo: exit 0 and no entry
         for edit, why in ((no_cargo, "R4 n/a: R4 NOTE"),
                           ('if changed[0] == "a.rs": sys.exit("it broke")', "mech-review.py: exit 1: it broke")):
             for now, rc_wanted, tally in ((self.RIGHT, 2, "1 no answer, 2 right"),
@@ -272,6 +277,24 @@ class RustSetups(Engines):
                     self.assertEqual(self.setups[1:3], ["NO ANSWER, this checkout: good test", why])
                     self.assertEqual(self.setups[-1], f"3 setups: {tally}")
                     self.assertEqual(rc, rc_wanted)
+
+    def test_a_setup_whose_new_test_the_engine_never_ran_is_worse(self):
+        note = "1 new or changed test(s) run 5x at head"
+        for edit, says in (('note = "0 new or changed tests"', "R4 pass: 0 new or changed tests"),
+                           ('note = "2" + note[1:]', "R4 pass: 2 new or changed test(s) run 5x at head"),
+                           ('note = "ran them all"', "R4 pass: ran them all"),
+                           ('r4, note = "skipped", "not run"', "R4 skipped: not run"),
+                           ('r4 = "skipped"', "R4 skipped: " + note)):
+            with self.subTest(says):
+                self.engines(self.RIGHT, self.RIGHT, ("# HERE", edit))
+                rc, _ = self.run_samples("--stack", "rust")
+                fails = says.replace("R4 pass", "R4 fail")  # its status where it has an entry
+                self.assertEqual(self.setups[1:], [
+                    "worse good test", f"passes -> {says} (tests to run: 1)",
+                    "worse bad test", f"b.rs fails -> b.rs fails; {fails} (tests to run: 1)",
+                    "worse unbuilt test", f"c.rs did not run -> c.rs did not run; {fails} (tests to run: 1)",
+                    "3 setups: 3 worse"])
+                self.assertEqual(rc, 1)
 
     def test_r1_counts_only_in_a_case_that_says_what_it_should_be(self):
         self.engines(self.RIGHT, self.RIGHT, ("# HERE", 'r1 = "fail"'))

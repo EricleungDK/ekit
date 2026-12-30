@@ -11,7 +11,10 @@ To add one, append a case(...) to a list that CASES holds (tests/py/test_samples
   command  its test-command input, when it is not ekit's own
   r1       "pass" where the pull request has a test that fails on the base, as those of shop() do; else R1 is not judged
 The answer is what is right, not what ekit says today: a case that is wrong today is one that samples.py lists as known.
+Write each test with plain_test() or unit_test(): samples.py counts them, and no answer is right unless R4 ran all.
 """
+import re
+
 FAILS, NOT_RUN = "fails", "did not run"  # it ran and failed; cargo does not build it in this setup, or ekit cannot tell
 PASSING, FAILING = "1, 1", "1, 2"  # the two sides of a test's assert_eq!
 IGNORED = {".gitignore": "target\nCargo.lock\n"}
@@ -34,6 +37,14 @@ def plain_test(name, sides=PASSING):
 def unit_test(name, sides=PASSING):
     """the test in the file's own `mod tests`: its name is tests::<name>, whichever file it is in"""
     return f"\n#[cfg(test)]\nmod tests {{\n    #[allow(unused_imports)]\n    use super::*;{plain_test(name, sides)}}}\n"
+
+
+def new_tests(case):
+    """how many tests the pull request adds or changes"""
+    def tests(text):
+        return re.findall(r"#\[test\]\s+fn (\w+)(.*)", text or "")
+    return sum(found not in tests(case["base"].get(path))
+               for path, text in case["change"].items() for found in tests(text))
 
 
 # One package, `shop`. The pull request changes what total() gives, and a test in tests/ fails without that change.
