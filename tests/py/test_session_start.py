@@ -27,7 +27,9 @@ def stand_in_gh(tmp):
     with open(os.path.join(folder, "gh"), "w") as f:
         f.write('#!/bin/sh\necho "$@" >>"${0%/*}/asked"\nif [ "$1" = auth ]; then\n'
                 '  echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2\n  exit 1\nfi\n'
-                'echo "To get started with GitHub CLI, please run:  gh auth login" >&2\nexit 4\n')
+                'echo "To get started with GitHub CLI, please run:  gh auth login" >&2\n'
+                'echo "Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token." >&2\n'
+                'exit 4\n')
     os.chmod(f.name, 0o755)
     return folder, os.path.join(folder, "asked")
 
