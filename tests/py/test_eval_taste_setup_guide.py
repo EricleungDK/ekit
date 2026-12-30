@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import _kit  # noqa: F401 - the import puts the repo root on sys.path
+import _kit
 from scripts import scenarios
 from test_eval_scaffold import assert_builds_again, case_dir, eval_git, scaffold
 from test_eval_git_dir import call, front
@@ -156,15 +156,15 @@ class TasteSetupGuide(unittest.TestCase):
         assert_builds_again(self, case_dir(CASE))
 
     def test_the_service_starts_without_asking_for_the_hosts_name(self):
-        """nothing reads the name, and the macOS runner waited about 45 seconds for it at each start (#317)"""
+        """nothing reads the name, and the macOS runner waited most of a minute for it at each start (#317)"""
         proc = subprocess.Popen([sys.executable, "-c", NO_LOOKUP], cwd=self.repo, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
         try:
-            said = proc.stdout.readline()  # empty once the service has ended
+            said = _kit.within(proc.stdout.readline, 60) or ["no line in 60 seconds"]  # [""]: the service has ended
         finally:
             proc.kill()
             err = proc.communicate()[1]
-        self.assertRegex(said, r"^listening on http://127\.0\.0\.1:\d+$", err)
+        self.assertRegex(said[0], r"^listening on http://127\.0\.0\.1:\d+$", err)
 
     def test_a_setup_that_proves_its_guide_passes_every_grader_of_its_files(self):
         self.setup_files()

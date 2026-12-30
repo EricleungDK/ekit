@@ -81,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     def server_bind(self):
-        TCPServer.server_bind(self)  # HTTPServer's own also looks up the host's name, which can take a Mac a minute
+        TCPServer.server_bind(self)  # HTTPServer's own also looks up the host's name, which can take a Mac most of a minute
 
 
 def main():
