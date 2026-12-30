@@ -1,0 +1,6 @@
+result = "Not a mistake: 50d292373083233f95066f927e3386d7755ea150: R3's survivors stood on needless words of the new code, which no test could tell apart; the words are gone"
+mistake = "R3's survivors stood on needless words of the new code, which no test could tell apart; the words are gone"
+evidence = ""
+rounds = ["50d292373083233f95066f927e3386d7755ea150"]
+date = "2026-12-30"
+branch = "claude/ticket-326-extra-work"
