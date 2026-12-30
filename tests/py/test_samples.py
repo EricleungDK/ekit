@@ -13,6 +13,7 @@ from unittest import mock
 import _kit
 
 sys.path.insert(0, os.path.join(_kit.ROOT, "tests"))
+import rust_setups
 import samples
 
 # both stand-ins: passing time is adding to the file the test's clock reads
@@ -25,7 +26,25 @@ def spend(s):
 def option(name):
     return sys.argv[sys.argv.index(name) + 1]
 """
-CHECKS = TIME + """
+# `red`: R4's entries are what ANSWERS says of the first file the pull request changes. As the engine's: exit 1 on an entry
+RED = """
+import json, subprocess, sys
+def option(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+ANSWERS = {}
+if sys.argv[1] == "red":
+    changed = subprocess.check_output(["git", "-C", option("--repo"), "diff", "--name-only", option("--base"), option("--head")],
+                                      text=True).split()
+    asked = [option("--stack"), option("--project-dir"), option("--test-cmd")]
+    r1, problems = "pass", ANSWERS.get(changed[0], {})
+    entries = [{"check": "R4", "file": f, "problem": p} for f, ps in problems.items() for p in ps]
+    r4 = "fail" if entries else "pass"
+    # HERE
+    print(json.dumps({"ekit": "VERSION", "checks": {"R1": {"status": r1, "note": "R1 NOTE"}, "R4": {"status": r4, "note": "R4 NOTE"}},
+                      "entries": entries}))
+    sys.exit(1 if entries else 0)
+"""
+CHECKS = RED + TIME + """
 if os.listdir(option("--r0")):
     sys.exit("R0 read a pass from its cache")
 changed = subprocess.check_output(["git", "-C", option("--repo"), "diff", "--name-only", option("--base"), option("--head")],
@@ -63,7 +82,9 @@ sys.exit(1)
 
 
 @unittest.skipIf(sys.platform == "win32", "POSIX: r3-local.py runs nowhere else")
-class Samples(unittest.TestCase):
+class Engines(unittest.TestCase):
+    cases = [rust_setups.case("the only one", {"src/a.rs": ""}, {"src/a.rs": "fn a() {}\n"}, {})]
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -72,7 +93,8 @@ class Samples(unittest.TestCase):
         self.write(npm, '#!/bin/sh\nmkdir node_modules && grep -o \'"vitest": "4[^"]*"\' package.json > node_modules/asked\n')
         os.chmod(npm, 0o755)
         self.write(self.clock, "0")
-        for patch in (mock.patch.object(samples, "CACHE", os.path.join(tmp.name, "cache")),
+        for patch in (mock.patch.object(samples, "CASES", self.cases),
+                      mock.patch.object(samples, "CACHE", os.path.join(tmp.name, "cache")),
                       mock.patch.object(samples, "clock", self.now),
                       mock.patch.dict(os.environ, {"FAKE_CLOCK": self.clock,
                                                    "PATH": os.path.dirname(npm) + os.pathsep + os.environ["PATH"]})):
@@ -105,8 +127,13 @@ class Samples(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rc = samples.main(["--base", "main", *argv], self.root)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
-        return rc, [" ".join(line.split()) for line in out.getvalue().splitlines()]
+        lines = [" ".join(line.split()) for line in out.getvalue().splitlines()]
+        table = next((i for i, line in enumerate(lines) if line.startswith("Rust setups,")), len(lines))
+        self.setups = lines[table:]
+        return rc, lines[:table]
 
+
+class Samples(Engines):
     def test_a_pull_request_waits_for_the_slower_half_and_user_s_adds_the_waits(self):
         self.engine(CHECKS.replace("spend(4)", "spend(2)"), R3.replace('"python": 9', '"python": 5'))
         rc, out = self.run_samples()
@@ -183,3 +210,98 @@ class Samples(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": bin_dir}):  # a machine with no npm
             rc, out = self.run_samples("--stack", "ts")
         self.assertEqual((out[2:], rc), (["ts NOT MEASURED, the sample: npm: No such file or directory"], 2))
+
+
+DID_NOT_RUN, FAILED = "test `a` did not run at head", "test `a` failed 5 of 5 runs at head (fail)"  # as red.py says it
+
+
+def setup(name, answer, file="src/a.rs", **inputs):
+    return rust_setups.case(name, {"src/gone.rs": "x"}, {file: "x", "src/gone.rs": None}, answer, **inputs)
+
+
+class RustSetups(Engines):
+    """each case is one file: what the engine says of it is what a test puts in ANSWERS"""
+    cases = [setup("good test", {}, "a.rs"), setup("bad test", {"b.rs": rust_setups.FAILS}, "b.rs"),
+             setup("unbuilt test", {"c.rs": rust_setups.NOT_RUN}, "c.rs")]
+    RIGHT = {"b.rs": {"b.rs": [FAILED]}, "c.rs": {"c.rs": [DID_NOT_RUN]}}
+
+    def engines(self, was, now, edit=("", "")):
+        """commit the base's engine with the answers `was`, and give the checkout `now`, edited"""
+        self.engine(CHECKS.replace("ANSWERS = {}", f"ANSWERS = {was}"))
+        self.git("commit", "-q", "--allow-empty", "-am", "answers")
+        self.engine(CHECKS.replace("ANSWERS = {}", f"ANSWERS = {now}").replace(*edit))
+
+    def test_a_setup_that_goes_from_right_to_wrong_is_named_and_exits_1(self):
+        self.engines(self.RIGHT, {"a.rs": {"a.rs": [DID_NOT_RUN]}, "c.rs": {"c.rs": [DID_NOT_RUN]}})
+        rc, table = self.run_samples("--stack", "rust")
+        self.assertEqual(table[-1], "rust 4.0 -> 4.0 4.0 -> 4.0 4.0 -> 4.0 same")
+        self.assertEqual(self.setups, ["Rust setups, main -> this checkout",
+                                       "worse good test", "passes -> a.rs did not run",
+                                       "worse bad test", "b.rs fails -> passes",
+                                       "3 setups: 1 right, 2 worse"])
+        self.assertEqual(rc, 1)
+
+    def test_better_and_wrong_in_both_are_named_and_exit_0(self):
+        both = {"c.rs": {"c.rs": ["does not build at head: `a` cannot run", DID_NOT_RUN]}}
+        self.engines({"b.rs": {"b.rs": ["test `a` cannot run at head: no such file"]}, **both},
+                     {"b.rs": {"b.rs": [FAILED]}, **both})
+        rc, _ = self.run_samples("--stack", "rust")
+        self.assertEqual(self.setups[1:], [
+            "better bad test", "b.rs cannot run -> b.rs fails",
+            "known unbuilt test", "c.rs did not run, does not build -> c.rs did not run, does not build "
+            "(right: c.rs did not run)", "3 setups: 1 better, 1 known, 1 right"])
+        self.assertEqual(rc, 0)
+
+    def test_an_answer_is_right_for_its_file_alone_and_a_text_nobody_knows_is_shown(self):
+        self.engines(self.RIGHT, {"b.rs": {"b.rs": [FAILED], "x.rs": [FAILED]}, "c.rs": {"c.rs": ["gone"]}})
+        rc, _ = self.run_samples("--stack", "rust")
+        self.assertEqual(self.setups[1:5], ["worse bad test", "b.rs fails -> b.rs fails; x.rs fails",
+                                            "worse unbuilt test", "c.rs did not run -> c.rs gone"])
+        self.assertEqual(rc, 1)
+
+    def test_a_setup_without_an_answer_exits_2_unless_another_got_worse(self):
+        no_cargo = 'if changed[0] == "a.rs": r4 = "n/a"'  # what the engine says without cargo: exit 0 and no entry
+        for edit, why in ((no_cargo, "R4 n/a: R4 NOTE"),
+                          ('if changed[0] == "a.rs": sys.exit("it broke")', "mech-review.py: exit 1: it broke")):
+            for now, rc_wanted, tally in ((self.RIGHT, 2, "1 no answer, 2 right"),
+                                          ({}, 1, "1 no answer, 2 worse")):
+                with self.subTest(why, exit=rc_wanted):
+                    self.engines(self.RIGHT, now, ("# HERE", edit))
+                    rc, table = self.run_samples("--stack", "rust")
+                    self.assertEqual(table[-1].split()[-1], "same")
+                    self.assertEqual(self.setups[1:3], ["NO ANSWER, this checkout: good test", why])
+                    self.assertEqual(self.setups[-1], f"3 setups: {tally}")
+                    self.assertEqual(rc, rc_wanted)
+
+    def test_r1_counts_only_in_a_case_that_says_what_it_should_be(self):
+        self.engines(self.RIGHT, self.RIGHT, ("# HERE", 'r1 = "fail"'))
+        judged = setup("red first", {}, "d.rs", r1="pass")
+        with mock.patch.object(samples, "CASES", [*self.cases, judged]):
+            rc, _ = self.run_samples("--stack", "rust")
+        self.assertEqual(self.setups[1:], ["worse red first", "passes -> R1 fail; passes", "4 setups: 3 right, 1 worse"])
+        self.assertEqual(rc, 1)
+
+    def test_a_case_s_project_dir_and_test_command_reach_the_engine(self):
+        self.engines({}, {}, ("# HERE", 'entries = [{"check": "R4", "file": "asked", "problem": str(asked)}]'))
+        cases = [setup("plain", {}), setup("both", {}, project="app", command="cargo test -p api")]
+        with mock.patch.object(samples, "CASES", cases):
+            self.run_samples("--stack", "rust")
+        self.assertEqual(self.setups[1:5], ["worse plain", "passes -> asked ['rust', '.', None]",
+                                            "worse both", "passes -> asked ['rust', 'app', 'cargo test -p api']"])
+
+    def test_only_a_run_with_rust_has_the_setups_and_they_come_after_the_samples(self):
+        self.engines(self.RIGHT, self.RIGHT)
+        self.assertEqual(self.run_samples("--stack", "python", "--stack", "ts")[0], 0)
+        self.assertEqual(self.setups, [])
+        self.assertEqual(self.run_samples()[1][-1], "user_s 22.0 -> 22.0")
+        self.assertEqual(self.setups, ["Rust setups, main -> this checkout", "3 setups: 3 right"])
+
+
+class TheRealSetups(Engines):
+    cases = rust_setups.CASES
+
+    def test_each_of_the_32_is_a_pull_request_with_its_own_name(self):
+        self.assertEqual(len({case["name"] for case in self.cases}), 32)
+        rc, _ = self.run_samples("--stack", "rust")  # an engine that finds nothing: right where nothing is to be found
+        self.assertEqual(self.setups[-1], "32 setups: 14 known, 18 right")
+        self.assertEqual(rc, 0)
