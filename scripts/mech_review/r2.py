@@ -397,26 +397,6 @@ def _assert_counts(adapter, path, after, bas, aas, afns):
     return out
 
 
-def _replaced(path, removed, paired, spare):
-    """a confirm for each removed assert whose number is not in paired and that has one of the same fn in spare, the
-    added asserts still free: each of those is taken once, and leaves spare."""
-    out = []
-    for ri, r in enumerate(removed):
-        if ri in paired:
-            continue
-        for j, h in enumerate(spare):
-            if h.fn != r.fn:
-                continue
-            del spare[j]
-            where = r.fn or "<module>"
-            out.append(entry("R2", path, h.line, f"assert-replaced:{r.fn or ''}", "agent-fixable", "confirm",
-                             f"assertion replaced in `{where}`: `{r.text}` -> `{h.text}`",
-                             "keep the assertion at least as strict; the reviewer confirms an intended change",
-                             "weakening an assertion in place"))
-            break
-    return out
-
-
 def _changed_asserts(path, bas, aas):
     """expected value changed (same fn and kind, one operand unchanged, the other changed), then any other assert
     removed and another added in the same fn (replaced in place). Both are confirm."""
@@ -444,7 +424,20 @@ def _changed_asserts(path, bas, aas):
                              "editing an expected value to match the code's current output"))
             break
     spare = [h for i, h in enumerate(added_a) if i not in used]
-    return out + _replaced(path, removed, paired, spare)
+    for ri, r in enumerate(removed):
+        if ri in paired:
+            continue
+        for j, h in enumerate(spare):
+            if h.fn != r.fn:
+                continue
+            del spare[j]
+            where = r.fn or "<module>"
+            out.append(entry("R2", path, h.line, f"assert-replaced:{r.fn or ''}", "agent-fixable", "confirm",
+                             f"assertion replaced in `{where}`: `{r.text}` -> `{h.text}`",
+                             "keep the assertion at least as strict; the reviewer confirms an intended change",
+                             "weakening an assertion in place"))
+            break
+    return out
 
 
 def _touches(line, end_line, added):

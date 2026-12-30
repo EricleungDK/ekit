@@ -416,8 +416,9 @@ class Lexer:
             if not m.startswith(e.value, k):
                 return None
             stop = elems[idx + 1].value[0]
-            s = k + len(e.value)
-            j = _run_end(m, s, stop)
+            j = k + len(e.value)
+            s = j
+            j = _run_end(m, j, stop)
             return self._match(m, elems, idx + 1, j, got) if j > s else None
         got.setdefault("head", k)
         if e.kind == "group":

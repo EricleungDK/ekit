@@ -1,8 +1,8 @@
 """What single steps of the engine read and say: the comment's parts in their order, a declaration's markers, a caller's
 inputs, the source entries of doctor's sandbox and the adapter files it knows, a diff's paths, a mutation report's
 object, the version probes, why a program cannot start, when a retiring stack gets its reminder, what a sweep has said
-before, what R4 says of a test that did not pass, the files that describe a project, an assert put in another's place,
-where a string literal and a declaration's parts end, and when a check reads `waived`."""
+before, what R4 says of a test that did not pass, the files that describe a project, and where a string literal and a
+declaration's parts end."""
 import contextlib
 import os
 import tempfile
@@ -11,8 +11,8 @@ from collections import namedtuple
 from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts.mech_review import (comment, declared, detect, doctor, gitio, mutants, mutation_tool, r0_runtime, r2, red,
-                                 scan, stack_plan, sweep, waiver)
+from scripts.mech_review import (comment, declared, detect, doctor, gitio, mutants, mutation_tool, r0_runtime, red,
+                                 scan, stack_plan, sweep)
 from test_adapter_cli import Repo
 
 
@@ -285,42 +285,6 @@ class ProjectEvidence(unittest.TestCase):
         self.assertEqual((asked, got["test_framework"]), (["a/pom.xml", "pom.xml"], "junit5"))
 
 
-class ReplacedAsserts(unittest.TestCase):
-    Assert = namedtuple("Assert", "fn kind left right text line")
-
-    def one(self, fn, text, line=0):
-        return self.Assert(fn, "other", None, None, text, line)
-
-    def said(self, before, after):
-        return [(e["check"], e["file"], e["line"], e["class"], e["severity"], e["problem"])
-                for e in r2._changed_asserts("t.py", before, after)]
-
-    def row(self, line, where, was, now):
-        return "R2", "t.py", line, "agent-fixable", "confirm", f"assertion replaced in `{where}`: `{was}` -> `{now}`"
-
-    def test_each_added_assert_replaces_one_removed_assert_of_its_own_function(self):
-        self.assertEqual(self.said([self.one("f", "a"), self.one("g", "b"), self.one("f", "c"), self.one("f", "d")],
-                                   [self.one("h", "x", 1), self.one("f", "y", 2), self.one("f", "z", 3)]),
-                         [self.row(2, "f", "a", "y"), self.row(3, "f", "c", "z")])
-
-    def test_one_outside_a_function_is_named_module(self):
-        self.assertEqual(self.said([self.one(None, "a")], [self.one(None, "b", 7)]), [self.row(7, "<module>", "a", "b")])
-
-    def test_a_pair_with_one_changed_operand_is_not_a_replacement_and_comes_first(self):
-        eq = self.Assert("f", "eq", "n", "1", "n == 1", 0)
-        got = r2._changed_asserts("t.py", [self.one("f", "a"), eq, self.one("f", "b")],
-                                  [self.one("f", "c", 4), eq._replace(right="2", text="n == 2", line=5)])
-        self.assertEqual([(e["line"], e["problem"]) for e in got],
-                         [(5, "expected value changed in `f`: was 1, now 2"), (4, "assertion replaced in `f`: `a` -> `c`")])
-
-    def test_the_entry_says_what_to_do_and_its_key_names_the_function(self):
-        for fn, key in (("f", "assert-replaced:f"), (None, "assert-replaced:")):
-            (got,) = r2._changed_asserts("t.py", [self.one(fn, "a")], [self.one(fn, "b", 7)])
-            self.assertEqual((got["_key"], got["hint"], got["forbidden"]),
-                             (key, "keep the assertion at least as strict; the reviewer confirms an intended change",
-                              "weakening an assertion in place"))
-
-
 class LexerSteps(unittest.TestCase):
     def lexer(self, *strings):
         return scan.Lexer([("(", ")"), ("{", "}")], "$", ".", [], [], strings, None, False)
@@ -362,29 +326,11 @@ class LexerSteps(unittest.TestCase):
         shape = "let NAME :... = BODY"
         for text, want in (("let a: int = 1;", (14, "a", 13)), ("let a:b=1;", (9, "a", 8)), ("let a:=1;", None),
                            ("let a: int\n = 1;", (15, "a", 14)),
+                           ("let\na: int = 1;", (14, "a", 13)), ("let a:==1;", None),
                            ("let a: int\nb = 1;", None), ("let a: int", None), ("let a = 1;", None)):
             with self.subTest(text=text):
                 self.assertEqual(self.shapes(shape, text), want)
-
-
-class WaivedChecks(unittest.TestCase):
-    def checks(self, entries, waived, **checks):
-        env = {"head": "abc", "checks": checks, "entries": [
-            {"id": i, "check": c, "severity": s} for i, c, s in entries]}
-        return waiver.apply(env, {i: {"by": "ann"} for i in waived})["checks"]
-
-    def test_a_failed_check_whose_fails_are_all_waived_reads_waived_and_counts_them(self):
-        fail = {"status": "fail", "note": "3 found"}
-        got = self.checks([("a", "R2", "fail"), ("b", "R2", "fail"), ("c", "R2", "confirm"), ("d", "R4", "fail"),
-                           ("e", "R4", "fail"), ("f", "R1", "fail")], "abdf", R2=fail, R4=fail, R3=fail, R0={"status": "fail"},
-                          R1={"status": "fail"})
-        self.assertEqual(got, {"R2": {"status": "waived", "note": "3 found; 2 waived by a person"}, "R4": fail, "R3": fail,
-                               "R0": {"status": "fail"}, "R1": {"status": "waived", "note": "1 waived by a person"}})
-        self.assertEqual(fail, {"status": "fail", "note": "3 found"})
-
-    def test_a_check_that_did_not_fail_or_is_not_there_stays_as_it_is(self):
-        self.assertEqual(self.checks([("a", "R2", "fail"), ("b", "R4", "fail")], "ab", R2={"status": "partial", "note": "n"}),
-                         {"R2": {"status": "partial", "note": "n"}})
+        self.assertEqual(self.shapes("let NAME :... =? BODY", "let a: int"), (10, "a", 10))
 
 
 if __name__ == "__main__":

@@ -116,7 +116,9 @@ def _describe(repo, head, paths, folder, build, manifests):
     mine = [p for p in paths if _under(p, folder)]
     counts = [(sum(p.endswith(ext) for p in mine), lang) for lang, ext in kinds[0].languages]
     language = max(counts, key=lambda c: c[0])[1]
-    texts = {p: _text(repo, head, p) for p in _evidence(mine, kinds, EXTRA.get(build, ()))}
+    extra = EXTRA.get(build, ())
+    evidence = _evidence(mine, kinds, extra)
+    texts = {p: _text(repo, head, p) for p in evidence}
     framework = next((name for needle, name in kinds[0].frameworks
                       if any(needle in t.lower() for t in texts.values())), None)
     target_os, why = next(((r.os, r.why.format(file=f)) for r in OS_RULES if r.build == build
