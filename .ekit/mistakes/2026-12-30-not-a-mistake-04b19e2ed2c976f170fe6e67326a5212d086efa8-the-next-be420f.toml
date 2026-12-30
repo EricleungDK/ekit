@@ -1,0 +1,6 @@
+result = "Not a mistake: 04b19e2ed2c976f170fe6e67326a5212d086efa8: the Next line of a refusal that round 1 added, in a file outside the unit until now"
+mistake = "the Next line of a refusal that round 1 added, in a file outside the unit until now"
+evidence = ""
+rounds = ["04b19e2ed2c976f170fe6e67326a5212d086efa8"]
+date = "2026-12-30"
+branch = "claude/ticket-328-own-branch"

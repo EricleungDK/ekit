@@ -9,8 +9,9 @@ caller (the workflow under .github/workflows that `uses:` mech-review.yml: its s
 protected-paths and agent-branch-prefix inputs, the workflow's defaults for an input it leaves out or with no caller),
 runs `mech-review all` on BASE..SHA with the worktree's branch as --head-branch, then checks the result is the commit
 under review as `verified-commit.py --expect SHA` does: SHA, the result's head and the worktree's head are one commit,
-and the branch's tip on its remote is that commit or (without --pushed) behind it. A flag given here replaces the
-caller's value for that flag; any other word goes to `mech-review all` as given (--r0, --linked-issue, --test-cmd).
+and the tip of the branch a push updates is that commit or (without --pushed) behind it; with --pushed a branch
+that is not on its remote is refused. A flag given here replaces the caller's value for that flag; any other word goes
+to `mech-review all` as given (--r0, --linked-issue, --test-cmd).
 `stack: auto` is settled as the workflow's stack job settles it (`mech-review resolve`); a stack plan with several
 stacks to run is refused, each one named with the flags of its own call.
 
@@ -20,12 +21,15 @@ A call before a push (--pre-push) or after it (--pushed) is then refused while t
 (ekit.py's `open_mistakes`; `ekit report` prints them as `Open mistake:` lines and counts uncommitted results too). The
 review request's call never is.
 
-stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the stack flags used, then
-the verdict line.
+stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the verdict line, then the
+stack flags used; on exit 0 with --pre-push the last line is the command that pushes the checked commit to the branch
+the verdict compared with (#328), or says why there is none when that is the remote's default branch and the branch here
+has another name; a detached HEAD or no such remote has neither. No other outcome prints a push command, and mech-head
+itself pushes nothing: the push is a command of its own, which the user's permission settings see.
 exit: 0 verified, no fail entry; 1 verified, a fail entry (send the entries back); 2 no result (usage, a stack that
 cannot be settled, mech-review gave none); 3 refused: SHA is not the worktree's head or the remote tip is not it (both
-named), or a push while a mistake is open (each named); 4 cannot tell: SHA names no commit, the path is no git
-worktree, the remote cannot be asked (why named). On 3 and 4 nothing is printed on stdout.
+named), the branch is not pushed (--pushed), or a push while a mistake is open (each named); 4 cannot tell: SHA names no
+commit, the path is no git worktree, the remote cannot be asked (why named). On 3 and 4 nothing is printed on stdout.
 """
 import argparse
 import contextlib
@@ -142,10 +146,47 @@ def verdict(vc, head, a):
     check = argparse.Namespace(worktree=a.repo, expect=a.head, allow_behind=not a.pushed)
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            return REFUSED if vc.compare(head, check, vc.run_cmd) else 0
+            return REFUSED if vc.compare(head, check, vc.run_cmd, pushed=a.pushed) else 0
         except vc.Refusal as e:
             print(f"refused: {e}")
             return UNTOLD
+
+
+def onto_default(ask, remote, ref):
+    """words that say why ref is, or may be, remote's default branch; "" when it is not. The remote itself is asked; for
+    one that names no default branch (its HEAD names none it has) main and master may be it."""
+    rc, out, err = ask("ls-remote", "--symref", remote, "HEAD")
+    if rc != 0:
+        return f"and {remote} did not say whether that is its default branch ({err})"
+    if f"ref: {ref}\tHEAD" in out.splitlines():
+        return f"the default branch of {remote}"
+    if not out.startswith("ref: ") and ref in ("refs/heads/main", "refs/heads/master"):
+        return f"and {remote} names no default branch"
+    return ""
+
+
+def push_line(vc, a, head):
+    """the last line of a pass with --pre-push: the command that pushes head to the branch the verdict compared with, or
+    why there is none (another branch's work would land on the remote's default branch); "" without --pre-push, on a
+    detached HEAD or without that remote"""
+    if not a.pre_push:
+        return ""
+    ask = vc.git_in(a.repo, vc.run_cmd)
+    remote, ref = vc.push_target(ask)
+    if remote is None:
+        return ""
+    _, branch, _ = ask("symbolic-ref", "HEAD")
+    why = "" if ref == branch else onto_default(ask, remote, ref)
+    if why:
+        here, there = (r.removeprefix("refs/heads/") for r in (branch, ref))
+        return f"mech-head: no push command: a push of {here} would update {there}, {why}"
+    return "[ekit] Next: " + shlex.join(["git", "push", remote, f"{head}:{ref}"])
+
+
+def say_push(line, rc):
+    if line and rc == 0:
+        sys.stdout.flush()
+        print(line, file=sys.stderr)
 
 
 def main(argv):
@@ -158,6 +199,7 @@ def main(argv):
     same = verdict(vc, head, a)
     if same:
         return same
+    push = push_line(vc, a, head)  # read beside the verdict: the worktree may switch branches while the checks run
     if a.pre_push or a.pushed:
         tv = ekit.script("task-verify")
         top = ekit.checkout_of(tv, a.repo)
@@ -197,6 +239,7 @@ def main(argv):
         print(f"refused: the result's head {result.get('head')} is not the named head {head}", file=sys.stderr)
         return REFUSED
     print(out, end="")
+    say_push(push, rc)
     return rc
 
 
