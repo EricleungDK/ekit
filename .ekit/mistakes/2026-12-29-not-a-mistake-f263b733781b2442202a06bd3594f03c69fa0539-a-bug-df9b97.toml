@@ -1,6 +1,0 @@
-result = "Not a mistake: f263b733781b2442202a06bd3594f03c69fa0539: a bug of the task: dropping removed worktrees' runs before the checkout's own lost the only record of files the checkout holds"
-mistake = "a bug of the task: dropping removed worktrees' runs before the checkout's own lost the only record of files the checkout holds"
-evidence = ""
-rounds = ["f263b733781b2442202a06bd3594f03c69fa0539"]
-date = "2026-12-29"
-branch = "claude/ticket-298-own-files"

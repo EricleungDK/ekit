@@ -1,0 +1,6 @@
+result = "Mistake: a7da050ce1ede668834449c0cefb10872c24f94c: the orchestrator sent a reviewer's remark as work in round 1 (read members and path dependencies alone), though the review relay keeps such remarks for the report; it lost the packages a workspace excludes"
+mistake = "the orchestrator sent a reviewer's remark as work in round 1 (read members and path dependencies alone), though the review relay keeps such remarks for the report; it lost the packages a workspace excludes"
+evidence = "second review of #297: a package [workspace] exclude names was asked for in the project folder (findings 9a and 9b)"
+rounds = ["a7da050ce1ede668834449c0cefb10872c24f94c"]
+date = "2026-12-29"
+branch = "claude/ticket-297-rust-test-names"
