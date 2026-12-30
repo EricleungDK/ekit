@@ -114,6 +114,26 @@ class WhatIsAPush(Gate):
             with self.subTest(cmd=cmd):
                 self.assertIn("Open mistake: ", self.refused(cmd))
 
+    def test_a_push_inside_a_wrapper_or_a_shell_string_is_refused(self):
+        for cmd in ("timeout 60 git push", "timeout -s KILL -k 5 60 git push", "bash -c 'git push'",
+                    "sh -c 'git push origin HEAD'", "bash -lc 'cd . && git push'", "zsh -ec \"git push\"",
+                    "bash -o pipefail -c 'true | git push'", "nice git push", "nice -n 5 git push",
+                    "sudo -u me git push", "env -u X git push", "env -i A=1 git push", "git \\\n  push",
+                    "git -C . \\\npush origin work", "x=$((1<<2))\ngit push", "echo \"a<<b\"\ngit push",
+                    "echo 'a<<b'; git push", "cat <<<word; git push", "nohup git push &", "command git push",
+                    "bash -c \"bash -c 'git push'\""):
+            with self.subTest(cmd=cmd):
+                self.assertIn("Open mistake: ", self.refused(cmd))
+
+    def test_words_that_only_name_a_push_pass(self):
+        for cmd in ('echo "git push"', "grep 'git push' f", "git log --grep push", "git commit -m 'then git push'",
+                    "git stash push", "git remote set-url --push origin x", "# git push", "true # git push",
+                    "cat <<EOF\ngit push\nEOF\necho done", "cat <<-'END'\n\tgit push\n\tEND",
+                    "cat > f <<\"EOF\"\ngit push\nEOF", "bash -c 'echo git push'", "bash script.sh git push",
+                    "timeout 60 echo git push", "sudo -u git echo push"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.allowed(cmd), "")
+
     def test_a_pr_merge_is_refused_as_a_push_is(self):
         for cmd in ("gh pr merge 12 --squash", "gh pr merge --merge --delete-branch",
                     "gh api -X PUT repos/o/r/pulls/12/merge", "gh api repos/o/r/pulls/12/merge -X PUT -f merge_method=squash",
@@ -200,11 +220,36 @@ class PrePush(Gate):
         self.assertEqual(self.allowed("git push"), "")
         self.assertEqual(self.allowed("gh pr merge 4 --squash"), "")
 
-    def test_a_pass_before_the_commit_of_the_same_files_counts(self):
-        self.pre_push(commit=False)
+    def test_a_pass_on_files_not_committed_yet_does_not_count_once_they_are(self):
+        """a command may judge the commit (R2 reads --head HEAD), not the files: a pass while HEAD was another commit
+        says nothing of the one that holds those files now"""
+        self.pre_push()
+        write(os.path.join(self.repo, "c.txt"), "c\n")
         self.assertEqual(self.run_check(), 0)
-        self.commit("the pre-push commands")
+        self.commit("c")
+        err = self.refused("git push")
+        self.assertIn(f"`{CHECK}`: its pass ran on files HEAD did not hold then", err)
+        self.assertIn(f"run -- '{CHECK}'", err.splitlines()[-1])
+
+    def test_a_run_again_on_the_clean_commit_counts(self):
+        self.pre_push()
+        write(os.path.join(self.repo, "c.txt"), "c\n")
+        self.run_check()
+        self.commit("c")
+        self.run_check()
         self.assertEqual(self.allowed("git push"), "")
+
+    def test_a_pass_recorded_by_an_older_task_verify_does_not_count(self):
+        self.pre_push()
+        self.run_check()
+        path = os.path.join(tv.store(self.repo), "verify.json")
+        with open(path) as f:
+            runs = json.load(f)
+        for r in runs:
+            r.pop("head_tree", None)
+        with open(path, "w") as f:
+            json.dump(runs, f)
+        self.assertIn("its pass ran on files HEAD did not hold then", self.refused("git push"))
 
     def test_a_failed_run_refuses_the_push(self):
         self.pre_push(TOML.replace(CHECK, "test -f b.txt"))
@@ -326,6 +371,35 @@ class OldPython(Malformed):
             with self.subTest(text=text):
                 _, wrong = pg.commands_of(text.encode())
                 self.assertIn(said, wrong or "")
+
+
+class StaleDefaultBranch(Gate):
+    """A mistake the default branch holds is never the branch's, whichever ref of it here holds it: main merged one
+    still open (as the loop did), origin/main here is from before that, and the branch merged main."""
+
+    def setUp(self):
+        super().setUp()
+        old = git(self.repo, "rev-parse", "main")
+        git(self.repo, "checkout", "-q", "main")
+        self.mistake()
+        git(self.repo, "update-ref", "refs/remotes/origin/main", old)
+        git(self.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        git(self.repo, "checkout", "-q", "-b", "feat", old)
+        write(os.path.join(self.repo, "x.txt"), "x\n")
+        self.commit("feat")
+        git(self.repo, "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main")
+
+    def test_main_s_own_mistakes_do_not_refuse_a_branch_behind_a_stale_origin(self):
+        self.assertEqual(self.allowed("git push"), "")
+
+    def test_a_refusal_behind_a_stale_origin_says_to_fetch(self):
+        write(os.path.join(self.repo, LOG, "2026-12-30-mistake-ffff.toml"),
+              MISTAKE.replace(MISTAKE_SHA, "f" * 40).replace("module test", "other test"))
+        self.commit("the branch's own mistake")
+        err = self.refused("git push")
+        self.assertIn("Open mistake: " + "f" * 40, err)
+        self.assertNotIn(f"Open mistake: {MISTAKE_SHA}", err)
+        self.assertIn("git fetch", err.splitlines()[-1])
 
 
 class NotARepo(Gate):
