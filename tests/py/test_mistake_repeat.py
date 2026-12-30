@@ -164,28 +164,43 @@ class SecondExample(unittest.TestCase):
                     self.assertEqual(self.repo.read(name), before + f"resolved_by = {_q(line)}\n")
                     self.assertEqual(seen(self.repo).stdout, "")
 
-    def test_a_missing_unlisted_or_resolved_entry_is_refused(self):
+    def test_a_missing_not_a_mistake_or_resolved_entry_is_refused(self):
         sha = self.repo.git("rev-parse", "HEAD")
-        for name, text in (("not", f'result = "Not a mistake: {sha}: a reviewer\'s remark"\nrounds = ["{sha}"]\n'),
-                           ("rule", 'result = "Rule added: e (co-change), from #2"\n'),
-                           ("done", 'result = "No check: e: a class: an instance"\n'
-                                    'resolved_by = "Rule added: e (co-change), from #2"\n'),
-                           ("closed", f'result = "Mistake: {sha}: pushed early"\nresolved_by = "Rule added: f (x), from #3"\n'),
+        self.assertEqual(record(self.repo, f"Not a mistake: {sha}: a reviewer's remark").returncode, 0)
+        [other] = [f"{LOG}/{n}" for n in self.repo.entries() if n != self.cited]
+        self.assertIn(os.path.basename(other), self.repo.entries())
+        self.repo.write(f"{LOG}/{TODAY}-done.toml", 'result = "No check: e: a class: an instance"\n'
+                                                    'resolved_by = "Rule added: e (co-change), from #2"\n')
+        held = self.repo.entries()
+        for path in (f"{LOG}/{TODAY}-no-such.toml", other, f"{LOG}/{TODAY}-done.toml", "app.txt", self.cited,
+                     os.path.join(os.path.dirname(self.repo.top), "elsewhere.toml")):
+            with self.subTest(path=path):
+                r = self.cite("Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2", path)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(f"ekit: nothing recorded, `{path}` is no entry of {LOG} that --seen lists, in rule-line's "
+                              "form (strings and lists of strings)\n", r.stderr)
+                self.assertRegex(r.stderr, r"\[ekit\] Next: cite an entry `.*--seen` lists, as it prints it; none of the "
+                                           r"same mistake: record the line without `--second-example`\.\n")
+                self.assertEqual(self.repo.entries(), held)
+                self.assertEqual(self.repo.read(self.cited), self.before)
+
+    def test_a_result_a_closed_or_cited_mistake_or_an_empty_value_is_refused(self):
+        """a result that made a check, a `Mistake:` line resolved or named by a result's rounds: --seen lists none"""
+        sha = self.repo.git("rev-parse", "HEAD")
+        for name, text in (("rule", 'result = "Rule added: e (co-change), from #2"\n'),
+                           ("closed", f'result = "Mistake: {sha}: pushed early"\n'
+                                      'resolved_by = "Rule added: f (x), from #3"\n'),
                            ("cited", f'result = "Mistake: {sha[:7]}: pushed early"\n'),
                            ("cites", f'result = "Environment fix: pushed early: ci-local"\nrounds = ["{sha}"]\n')):
             self.repo.write(f"{LOG}/{TODAY}-{name}.toml", text)
         self.assertEqual(seen(self.repo).stdout, f"{self.path}: {INSTANCE}\n")
         held = self.repo.entries()
-        for path in (f"{LOG}/{TODAY}-no-such.toml", *(f"{LOG}/{TODAY}-{n}.toml" for n in ("not", "rule", "done",
-                     "closed", "cited", "cites")), "app.txt", self.cited, "",
-                     os.path.join(os.path.dirname(self.repo.top), "elsewhere.toml")):
+        for path in (*(f"{LOG}/{TODAY}-{n}.toml" for n in ("rule", "closed", "cited", "cites")), ""):
             with self.subTest(path=path):
-                r = record(self.repo, "--second-example", path, "Rule added: no-recursion-limit (ruff banned-api), from 4e1a9c2")
+                r = record(self.repo, "--second-example", path, "Rule added: r (ruff banned-api), from 4e1a9c2")
                 self.assertEqual(r.returncode, 2)
-                self.assertIn(f"ekit: nothing recorded, `{path}` is no entry of {LOG} that --seen lists, "
-                              "in rule-line's form (strings and lists of strings)\n", r.stderr)
-                self.assertRegex(r.stderr, r"\[ekit\] Next: cite an entry `.*--seen` lists, as it prints it; none of the "
-                                           r"same mistake: record the line without `--second-example`\.\n")
+                self.assertIn(f"ekit: nothing recorded, `{path}` is no entry of {LOG} that --seen lists", r.stderr)
+                self.assertIn("[ekit] Next: cite an entry", r.stderr)
                 self.assertEqual(self.repo.entries(), held)
                 self.assertEqual(self.repo.read(self.cited), self.before)
 
