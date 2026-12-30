@@ -1822,6 +1822,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
         return f"mutmut not runnable: `{cmd}`"
     version = ask.text
     runner = _touched_first(runner, rv, files, cmd, version)
+    untouched = mutated_files.watch(wt, crate)
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
     if ask.missing(sure=not _listed(rc, text)):
         return f"mutmut not runnable: `{cmd}`"
@@ -1830,7 +1831,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths)
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths, untouched)
     test_s = suite_seconds(crate)  # the listing ran the whole suite: its times are not measured again
     if test_s is None:  # mutmut kept none (it stops early when no test reaches a mutated function)
         test_s, why = _suite_seconds(runner, crate, budget)
@@ -1920,18 +1921,20 @@ def clear_stats(out):
             pass
 
 
-def save_stats(crate, key, out, paths):
+def save_stats(crate, key, out, paths, untouched):
     """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
     early) or when the suite's python could not be probed. The key's file also holds mutmut's mutated files of paths
-    (#246): what the key says of the stats holds for them."""
+    (#246): what the key says of the stats holds for them. untouched (mutated_files.watch): the listing changed nothing
+    beside them; what a suite writes there, mutmut's next run copies or mutates (#341)."""
     src = os.path.join(crate, "mutants", STATS_FILE)
     if not os.path.isfile(src) or key["python"] is None:
         return
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
     mutated = mutated_files.pack(crate, paths)
+    key["untouched"] = untouched()
     if not mutated:
-        del key["merge_base"]
+        del key["merge_base"], key["untouched"]
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
         json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
