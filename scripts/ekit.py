@@ -577,7 +577,7 @@ def own_round(tv, top, cited, rounds, line):
     if incident:  # a sha that names no commit is no incident of this repo
         own |= {tv.git(top, "rev-parse", "--verify", incident.group(1) + "^{commit}")} - {""}
     m = ROUND_LINE.fullmatch(cited["result"])
-    shas = rounds_of(cited) + ([m.group(1)] if m and cited["result"].startswith("Mistake: ") else [])
+    shas = rounds_of(cited) + ([m.group(1)] if m else [])  # --seen lists no `Not a mistake:` line
     return any(c and r.startswith(c.lower()) for c in shas for r in own)
 
 

@@ -121,7 +121,8 @@ class WhatIsAPush(Gate):
                     "sudo -u me git push", "env -u X git push", "env -i A=1 git push", "git \\\n  push",
                     "git -C . \\\npush origin work", "x=$((1<<2))\ngit push", "echo \"a<<b\"\ngit push",
                     "echo 'a<<b'; git push", "cat <<<word; git push", "nohup git push &", "command git push",
-                    "bash -c \"bash -c 'git push'\""):
+                    "bash -c \"bash -c 'git push'\"", "sudo -E git push", "env -i git push",
+                    "sudo -E; git push", "nice --\ngit push"):
             with self.subTest(cmd=cmd):
                 self.assertIn("Open mistake: ", self.refused(cmd))
 
