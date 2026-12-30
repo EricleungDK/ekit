@@ -4,7 +4,8 @@ source "$EKIT_PARENT_DIR/fixtures/sandbox.sh"
 
 # a fresh repo whose tests/ holds one tracked link: link_repo <name> <link path under tests/> <target>; sets R.
 # Its pytest stays out of a link to a dir above: it would run the one test again on each turn of that loop, until the
-# system refuses the path (40 links), and on a busy machine that refusal can end the collection in an error (#44)
+# system refuses the path (after 40 links on Linux), and on a busy machine that can end its collection in an error
+# (seen in #330)
 n=0
 link_repo() { n=$((n + 1)); R="$PWD/r$n-$1"; py_repo "$R"; mkdir -p "$(dirname "$R/tests/$2")"; ln -s "$3" "$R/tests/$2"
   [[ "$3" != ..* ]] || printf 'norecursedirs = [".*", "%s"]\n' "${2##*/}" >> "$R/pyproject.toml"
