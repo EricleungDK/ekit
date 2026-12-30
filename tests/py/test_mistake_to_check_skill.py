@@ -204,7 +204,7 @@ class TestTheMistakeLog(unittest.TestCase):
 
 
 class TestRepeats(unittest.TestCase):
-    """#221: a mistake recorded as an instance in an earlier session is the second example of its repeat."""
+    """#221: a mistake recorded in an earlier session is the second example of its repeat."""
 
     def test_question_2_reads_the_logs_past_instances_first_and_a_match_goes_to_the_routes(self):
         s = flat(section(skill(), "1. Filter"))
@@ -214,9 +214,34 @@ class TestRepeats(unittest.TestCase):
                       "2's routes", q2)
         self.assertLess(q2.index("--seen"), q2.index("name a second, different example"))
 
+    def test_question_2_reads_every_past_mistake_not_only_instances(self):
+        s = flat(section(skill(), "1. Filter"))
+        q2 = s[s.index("**A class**"):s.index("**Visible at check time**")]
+        self.assertIn("past mistakes not yet resolved (each `No check:` entry, whatever stopped it, and each `Mistake:` "
+                      "round line no result cites)", q2)
+
+    def test_a_repeat_caught_only_after_the_push_moves_its_check_before_the_push(self):
+        s = flat(section(skill(), "1. Filter"))
+        q4 = s[s.index("**Worth its upkeep**"):]
+        self.assertIn("A repeat from question 2 that an existing check caught only after the push (a CI job, R2/R3/R4 in "
+                      "CI, review): yes, its round trips are the cost; the change moves that check before the push", q4)
+        route = flat(section(skill(), "2. Remove the possibility, then route"))
+        before = route[route.index("**Before the push**"):route.index("Else route by what the mistake is about")]
+        self.assertIn("add its command to the repo's `.ekit/pre-push.toml`", before)
+        self.assertIn('[[command]] run = "<the check\'s command, run from the repo top>" why = "<the mistake it catches '
+                      'before a push: incident sha or #N>"', before)
+        self.assertIn("Red-first: in a scratch worktree at the incident's head", before)
+        self.assertIn("exits non-zero, so the gate refuses that push", before)
+        self.assertIn("`Rule added: <id> (.ekit/pre-push.toml), from <incident>`", before)
+        self.assertIn("`No check: <mistake>: worth its upkeep: <why it cannot move before the push>`", before)
+        env = flat(section(skill(), "The environment: no rule"))
+        self.assertIn("for a repeat, only when that fix runs before every push: one the agent can skip (`ci-local.py`) "
+                      "goes into `.ekit/pre-push.toml`", env)
+
     def test_the_result_cites_the_match_and_a_rule_resolves_it(self):
         s = flat(section(skill(), "4. Result"))
-        self.assertIn("`--second-example <the path --seen printed>` when question 2 matched a past entry", s)
+        self.assertIn("`--second-example <the path --seen printed>` when question 2 matched a past entry (a `No check:` "
+                      "line for it names why the check cannot move before the push)", s)
         self.assertIn("a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both "
                       "files", s)
 

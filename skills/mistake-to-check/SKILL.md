@@ -23,13 +23,23 @@ One **mistake** in, one result out: the **change** that makes a machine catch it
 Answer each yes, writing the answer down, or stop at the first no with `No check: <mistake>: <the question>: <why>`.
 
 1. **Decidable**: a machine says yes or no from files, the diff or an exit code, with no judgment.
-2. **A class**: first run `ekit rule-line --repo <checkout> --seen`: it lists the mistake log's past instances not yet resolved, those merged to the default branch too. One of the same mistake, by your judgment, is the second example: the mistake goes on to step 2's routes, and its result cites that entry (step 4). None: name a second, different example of the same mistake (another PR, file, run). None → an **instance**: the test that fixed it guards it.
+2. **A class**: first run `ekit rule-line --repo <checkout> --seen`: it lists the mistake log's past mistakes not yet resolved (each `No check:` entry, whatever stopped it, and each `Mistake:` round line no result cites), those merged to the default branch too. One of the same mistake, by your judgment, is the second example: the mistake goes on to step 2's routes, and its result cites that entry (step 4). None: name a second, different example of the same mistake (another PR, file, run). None → an **instance**: the test that fixed it guards it.
 3. **Visible at check time**: what the check reads (diff, repo at head, a command's exit code) shows the mistake when it runs. Shows only on another machine (local ≠ CI, an OS the local run lacks) → step 2's environment row.
-4. **Worth its upkeep**: a repeat (CI round trips, owner's time) costs more than the check (false positives, two cases, edits as code moves).
+4. **Worth its upkeep**: a repeat (CI round trips, owner's time) costs more than the check (false positives, two cases, edits as code moves). A repeat from question 2 that an existing check caught only after the push (a CI job, R2/R3/R4 in CI, review): yes, its round trips are the cost; the change moves that check before the push (step 2, **Before the push**).
 
 ## 2. Remove the possibility, then route
 
 First make the mistake impossible, so no rule is needed: derive the list from the directory instead of keeping it by hand (#82), generate the file, one command in place of a recipe. If that works, it is the change: route no further.
+
+**Before the push**: a repeat (question 2) that an existing check catches only after the push (CI, review). That check is the rule: add its command to the repo's `.ekit/pre-push.toml` (`format = 1` once, at the top of a new file); the push gate refuses a push until each command has a passing `ekit task-verify run` on the files at HEAD.
+
+```toml
+[[command]]
+run = "<the check's command, run from the repo top>"
+why = "<the mistake it catches before a push: incident sha or #N>"
+```
+
+Red-first: in a scratch worktree at the incident's head (`git worktree add <tmp> <incident>`), `ekit task-verify --repo <tmp> run -- '<the command>'` exits non-zero, so the gate refuses that push; at the fix it passes. Result: `Rule added: <id> (.ekit/pre-push.toml), from <incident>`. A check that cannot run before the push (CI's machine or secrets, the owner's review) → `No check: <mistake>: worth its upkeep: <why it cannot move before the push>`.
 
 Else route by what the mistake is about:
 
@@ -67,7 +77,7 @@ The check is one of ekit's gates: a hook, or a script whose exit code a skill st
 
 ### The environment: no rule
 
-The failure lives in a machine, invisible to diff rules. The change is the environment fix: the one command running what CI runs (`scripts/ci-local.py` for ekit's own work), a setup script, a pinned tool version, or a CI job on the missing OS (ekit's `hooks-macos`). Fix already exists → `No check: <mistake>: environment: <the fix that covers it>`.
+The failure lives in a machine, invisible to diff rules. The change is the environment fix: the one command running what CI runs (`scripts/ci-local.py` for ekit's own work), a setup script, a pinned tool version, or a CI job on the missing OS (ekit's `hooks-macos`). Fix already exists → `No check: <mistake>: environment: <the fix that covers it>`; for a repeat, only when that fix runs before every push: one the agent can skip (`ci-local.py`) goes into `.ekit/pre-push.toml` (**Before the push**).
 
 ## 3. Life of a rule
 
@@ -89,7 +99,7 @@ One result per mistake: its change and its proof (linter's two cases, co-change 
 - `Environment fix: <mistake>: <the change>`
 - `No check: <mistake>: <the question or route that stopped it>: <why>`
 
-Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; add `--evidence '<the failing run>'`, a `--round <sha>` for each fix-round commit it covers, and `--second-example <the path --seen printed>` when question 2 matched a past entry; a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both files. It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work branch. `ekit report --repo <checkout>` prints every entry new on the branch.
+Record every result line, each of the six, with `ekit rule-line --repo <checkout> '<the line>'`, `<checkout>` the work whose finish report carries it; add `--evidence '<the failing run>'`, a `--round <sha>` for each fix-round commit it covers, and `--second-example <the path --seen printed>` when question 2 matched a past entry (a `No check:` line for it names why the check cannot move before the push); a `Rule added:` or `Made impossible:` line writes `resolved_by` into that entry: commit both files. It writes one entry file under `.ekit/mistakes/` (the mistake log); commit that file on the work branch. `ekit report --repo <checkout>` prints every entry new on the branch.
 
 ## Worked examples (the #74–#77 run)
 
