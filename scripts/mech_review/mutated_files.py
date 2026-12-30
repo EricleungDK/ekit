@@ -32,6 +32,19 @@ def pack(crate, paths):
     return packed
 
 
+def beside(crate):
+    """what the crate holds beside mutmut's `mutants` and git's own file: {path: a folder's None, or a file's time and size}"""
+    found = {}
+    for folder, folders, files in os.walk(crate):
+        if folder == crate:
+            folders[:] = [name for name in folders if name != "mutants"]
+        found.update(dict.fromkeys(os.path.join(folder, name) for name in folders))
+        for path in (os.path.join(folder, name) for name in files):
+            made = os.lstat(path)
+            found[path] = made.st_mtime_ns, made.st_size
+    return found
+
+
 def _unpacked(texts):
     """the bytes of a path's three files; None when texts is not what pack makes: never two of the three (mutmut would
     list no mutant for a mutated file whose .meta is missing)."""

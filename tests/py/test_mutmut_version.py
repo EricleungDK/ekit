@@ -220,7 +220,8 @@ class Runs(Venv, DiffOfSub):
         key = os.path.join(out, mutants.STATS_KEY)
         with open(key) as f:
             theirs = json.load(f)
-        write(key, json.dumps(dict(theirs, merge_base=self.review().mb, mutated=mutated_files.pack(crate, ["calc.py"]))))
+        write(key, json.dumps(dict(theirs, merge_base=self.review().mb, untouched=True,
+                                   mutated=mutated_files.pack(crate, ["calc.py"]))))
         return self.r3_with(None, shard="0/1", stats_in=out, **env)
 
     def test_an_own_run_that_does_not_show_that_mutmut_starts_asks_after_it(self):

@@ -24,15 +24,18 @@ def meta(codes):
 
 class Listing(StatsMutmut):
     """StatsMutmut that writes the files mutmut lists its mutants from. metas: {file: what its .meta holds after a
-    listing} in place of calc.py's own mutants; a file whose value is None gets none of the three."""
+    listing} in place of calc.py's own mutants; a file whose value is None gets none of the three. suite: what the suite
+    does in the checkout, called with its folder."""
 
-    def __init__(self, statuses, metas=None, **kw):
+    def __init__(self, statuses, metas=None, suite=lambda cwd: None, **kw):
         super().__init__(statuses, **kw)
+        self.suite = suite
         self.metas = {"calc.py": meta(dict.fromkeys(statuses)), **(metas or {})}
 
     def __call__(self, argv, cwd, timeout):
         got = super().__call__(argv, cwd, timeout)
         if argv[1:2] == ["run"]:
+            self.suite(cwd)
             for name, holds in self.metas.items():
                 if holds is not None:
                     self.write(os.path.join(cwd, "mutants", name), holds)
@@ -121,6 +124,24 @@ class Shard(Handoff):
     def test_a_shard_lists_in_a_repo_with_a_mutants_folder_of_its_own(self):
         self.head_files({"mutants/notes.txt": "ours\n"})
         self.lists()
+
+    def test_a_shard_lists_when_the_suite_writes_into_the_checkout(self):
+        # a conftest that makes a data file, or the source itself: mutmut's next run copies the one and mutates the other
+        self.head_files({"pkg/data.txt": "a", "pkg/mutants/data.txt": "a"})
+
+        def put(name, text="b"):
+            def suite(cwd):
+                with open(os.path.join(cwd, name), "w") as f:
+                    f.write(text)
+            return suite
+        for what, suite in {"a new file": put("new.txt"), "one in a folder": put("pkg/new.txt"),
+                            "another text of one size": put("pkg/data.txt"), "a folder named mutants": put("pkg/mutants/new"),
+                            "a new folder": lambda cwd: os.makedirs(os.path.join(cwd, "pkg", "new"), exist_ok=True),
+                            "a file gone": lambda cwd: os.path.exists(os.path.join(cwd, "pkg/data.txt")) and
+                            os.remove(os.path.join(cwd, "pkg/data.txt"))}.items():
+            with self.subTest(what):
+                self.lists(baseline={"suite": suite})
+        self.assertEqual(self.given(baseline={"suite": put("mutants/new.txt")})[0].runs, [[SUB]])
 
     def test_a_clean_run_that_fails_has_its_one_retry(self):
         fake, r3, _ = self.given(fail_run=1, flaky=True)

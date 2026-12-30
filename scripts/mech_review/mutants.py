@@ -1832,6 +1832,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
         return f"mutmut not runnable: `{cmd}`"
     version = ask.text
     runner = _touched_first(runner, rv, files, cmd, version)
+    before = mutated_files.beside(crate)
     rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
     if ask.missing(sure=not _listed(rc, text)):
         return f"mutmut not runnable: `{cmd}`"
@@ -1840,7 +1841,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     if _run_stopped(rc, text, (EARLY, NO_MATCH)):  # the ends the check's step 1 reads as a listing
         return f"mutmut's listing ended with {rc}: {_first_line(text)}"
     if stats_out is not None:
-        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths)
+        save_stats(crate, stats_key(rv, crate, version, runner, cmd), stats_out, paths, before)
     test_s = suite_seconds(crate)  # the listing ran the whole suite: its times are not measured again
     if test_s is None:  # mutmut kept none (it stops early when no test reaches a mutated function)
         test_s, why = _suite_seconds(runner, crate, budget)
@@ -1930,10 +1931,12 @@ def clear_stats(out):
             pass
 
 
-def save_stats(crate, key, out, paths):
+def save_stats(crate, key, out, paths, before=None):
     """the stats mutmut kept in crate, with their key, into out; nothing when it kept none (a listing that stopped
     early) or when the suite's python could not be probed. The key's file also holds mutmut's mutated files of paths
-    (#246): what the key says of the stats holds for them."""
+    (#246): what the key says of the stats holds for them. before: mutated_files.beside ahead of the listing. Equal now, a
+    shard may leave its own listing out (`untouched`, #341): a suite that writes into the checkout has mutmut's next run
+    copy or mutate what it wrote."""
     src = os.path.join(crate, "mutants", STATS_FILE)
     if not os.path.isfile(src) or key["python"] is None:
         return
@@ -1942,6 +1945,8 @@ def save_stats(crate, key, out, paths):
     mutated = mutated_files.pack(crate, paths)
     if not mutated:
         del key["merge_base"]
+    elif mutated_files.beside(crate) == before:
+        key["untouched"] = True
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
         json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
@@ -1977,10 +1982,14 @@ def load_stats(src, crate, key, paths=()):
     return None
 
 
-def _handed(tracked, crate, paths, version):
-    """true when mutmut's files in crate list the mutants of paths before mutmut ran there: the baseline's, put there by
-    load_stats. Not when the repo tracks a `mutants` (tracked): the files may be its own."""
-    return not tracked and mutmut_results.printed(crate, paths, version)
+def _handed(tracked, src, crate, paths, version):
+    """true when mutmut's files in crate list the mutants of paths before mutmut ran there, as its listing would leave
+    them: the baseline's, put there by load_stats from src, whose listing changed nothing beside them (save_stats). Not
+    when the repo tracks a `mutants` (tracked): the files may be its own."""
+    if tracked or not mutmut_results.printed(crate, paths, version):
+        return False
+    with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:  # load_stats has read it: it is a table
+        return "untouched" in json.load(f)
 
 
 def _no_constant(name):
@@ -2086,7 +2095,7 @@ class Mutmut:
         """stats_in (#130): the baseline's stats dir; used when its key is this run's, else mutmut runs its own stats
         run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports the
         seconds of its listing step (step 1, which holds mutmut's stats run when it has no stats handed over, and the
-        retry of a clean run that failed, #155) as timing.listing_s, on every result after that step ran. Step 2's own
+        retry of a clean run that failed, #155) as timing.listing_s, on every result after that step ran or was left out. Step 2's own
         start (the clean run of the shard's mutants' tests, mutmut's forced-fail check) is not in it."""
         run = {}  # what step 1 said: the handoff's note, the listing's seconds; a clean run's retry (#155)
         check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run)
@@ -2132,7 +2141,7 @@ class Mutmut:
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches.
             # Not run when the baseline's files say what it would: step 2 does the rest of it again anyway (#341)
-            handed = _handed(tracked, crate, paths, version)
+            handed = _handed(tracked, stats_in, crate, paths, version)
             ended = (1, NO_MATCH, None) if handed else _rerun_clean(
                 runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget, t0, t0, shard, run,
                 "the listing's")
