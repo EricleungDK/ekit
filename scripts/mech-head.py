@@ -144,10 +144,10 @@ def verified_commit():
 def verdict(vc, head, a):
     """0 when head is the named head, the worktree's and (as --pushed asks) the remote tip's; else REFUSED or UNTOLD.
     The verdict line goes to stderr."""
-    check = argparse.Namespace(worktree=a.repo, expect=a.head, allow_behind=not a.pushed, pushed=a.pushed)
+    check = argparse.Namespace(worktree=a.repo, expect=a.head, allow_behind=not a.pushed)
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            return REFUSED if vc.compare(head, check, vc.run_cmd) else 0
+            return REFUSED if vc.compare(head, check, vc.run_cmd, pushed=a.pushed) else 0
         except vc.Refusal as e:
             print(f"refused: {e}")
             return UNTOLD
@@ -176,7 +176,7 @@ def push_line(vc, a, head):
     remote, ref = vc.push_target(ask)
     if remote is None:
         return ""
-    _, branch, _ = ask("symbolic-ref", "-q", "HEAD")
+    _, branch, _ = ask("symbolic-ref", "HEAD")
     why = "" if ref == branch else onto_default(ask, remote, ref)
     if why:
         here, there = (r.removeprefix("refs/heads/") for r in (branch, ref))

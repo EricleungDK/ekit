@@ -335,6 +335,9 @@ class ThePushCommand(Repo):
         self.assertNotIn("git push", r.stderr)
         return r
 
+    def ends_with_the_flags(self, r):
+        self.assertTrue(r.stderr.splitlines()[-1].startswith("mech-head: stack flags: "), r.stderr)
+
     def test_it_pushes_the_checked_commit_alone_to_its_own_branch(self):
         moved = self.move("main")
         command = self.command()
@@ -362,6 +365,7 @@ class ThePushCommand(Repo):
 
     def test_a_remote_that_names_no_default_branch_gets_no_command_for_main_or_master(self):
         git(self.remote, "symbolic-ref", "HEAD", "refs/heads/none")
+        git(self.remote, "symbolic-ref", "refs/heads/alias", "refs/heads/main")  # not the remote's HEAD
         for there, given in (("main", False), ("master", False), ("review", True)):
             with self.subTest(there=there):
                 git(self.wt, "config", "remote.origin.push", f"HEAD:refs/heads/{there}")
@@ -371,6 +375,12 @@ class ThePushCommand(Repo):
                 r = self.none(0, "--pre-push")
                 self.assertEqual(r.stderr.splitlines()[-1], "mech-head: no push command: a push of fix would update "
                                                             f"{there}, and origin names no default branch")
+
+    def test_main_gets_its_command_where_the_default_branch_is_another(self):
+        git(self.wt, "push", "-q", "origin", "main:refs/heads/develop")
+        git(self.remote, "symbolic-ref", "HEAD", "refs/heads/develop")
+        git(self.wt, "config", "push.default", "upstream")
+        self.assertEqual(self.command(), f"git push origin {self.head}:refs/heads/main")
 
     def test_the_default_branch_itself_gets_its_command(self):
         git(self.remote, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -406,16 +416,16 @@ class ThePushCommand(Repo):
         self.none(2, "--pre-push", "--no-such-flag")
 
     def test_a_call_without_pre_push_prints_none(self):
-        self.none(0)
+        self.ends_with_the_flags(self.none(0))
         git(self.wt, "push", "-q", "origin", "fix")
-        self.none(0, "--pushed")
+        self.ends_with_the_flags(self.none(0, "--pushed"))
 
     def test_a_push_with_no_branch_or_no_remote_to_name_prints_none(self):
         git(self.wt, "checkout", "-q", "--detach")
-        self.none(0, "--pre-push")
+        self.ends_with_the_flags(self.none(0, "--pre-push"))
         git(self.wt, "checkout", "-q", "fix")
         git(self.wt, "remote", "remove", "origin")
-        self.none(0, "--pre-push")
+        self.ends_with_the_flags(self.none(0, "--pre-push"))
 
 
 class TheFirstReview(Repo):
