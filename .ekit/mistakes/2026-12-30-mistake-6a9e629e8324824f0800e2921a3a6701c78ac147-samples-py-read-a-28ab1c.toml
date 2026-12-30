@@ -1,0 +1,6 @@
+result = "Mistake: 6a9e629e8324824f0800e2921a3a6701c78ac147: samples.py read a missing R4 entry as a pass, so a setup whose new test the engine never ran counted as right"
+mistake = "samples.py read a missing R4 entry as a pass, so a setup whose new test the engine never ran counted as right"
+evidence = ""
+rounds = ["6a9e629e8324824f0800e2921a3a6701c78ac147"]
+date = "2026-12-30"
+branch = "claude/ticket-324-rust-setups"

@@ -1,0 +1,6 @@
+result = "No check: a helper under tests/ named like a test is taken for one: worth its upkeep: R4 of ekit mech-head already fails on it, before the review and before a push"
+mistake = "a helper under tests/ was named test, so the engine and pytest took it for a test"
+evidence = "R4-96e4bb3b on dce84ee"
+rounds = ["542206d1ca67626ac06a3e7a170c5388ba712faa"]
+date = "2026-12-30"
+branch = "claude/ticket-324-rust-setups"
