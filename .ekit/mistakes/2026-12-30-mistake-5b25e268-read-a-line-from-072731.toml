@@ -1,0 +1,6 @@
+result = "Mistake: 5b25e268: read a line from a service with no time limit in a new test, so a service that says nothing would hold the suite for ever; every wait on another process gets a limit."
+mistake = "read a line from a service with no time limit in a new test, so a service that says nothing would hold the suite for ever; every wait on another process gets a limit."
+evidence = ""
+rounds = ["5b25e2687ed4910d5aa41a2e0022df91ce03e43d"]
+date = "2026-12-30"
+branch = "claude/loop-317-no-name-lookup"

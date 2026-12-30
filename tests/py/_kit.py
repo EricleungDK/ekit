@@ -4,10 +4,12 @@ That name is the one mutmut derives from the file path (scripts/mech_review/waiv
 which is what lets R3 tie a mutant to the tests that reach it. Hyphenated scripts are loaded under the same scheme."""
 import collections
 import contextlib
+import http.server
 import importlib.util
 import io
 import os
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -188,6 +190,15 @@ def within(call, secs):
         before, cpu = cpu, time.process_time()
         own += cpu - before if cpu - before > 0.002 else 0.05
     return None if t.is_alive() else got
+
+
+class LocalServer(http.server.HTTPServer):
+    """An HTTPServer that does not ask the system for its host's name as it starts: nothing here reads the name, and a
+    Mac can take most of a minute to answer (#317)."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 def fixture_tools(*stubs):

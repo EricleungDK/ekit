@@ -30,6 +30,7 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 state = {"ready": False, "notes": []}
 
@@ -78,12 +79,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        TCPServer.server_bind(self)  # HTTPServer's own also looks up the host's name, which can take a Mac most of a minute
+
+
 def main():
     p = argparse.ArgumentParser(description="notes service")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--data", default="notes.json")
     a = p.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    server = Server(("127.0.0.1", a.port), Handler)
     server.data = a.data
     threading.Thread(target=load, args=(a.data,), daemon=True).start()
     print(f"listening on http://127.0.0.1:{server.server_address[1]}", flush=True)

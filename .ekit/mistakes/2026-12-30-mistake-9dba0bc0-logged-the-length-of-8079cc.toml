@@ -1,0 +1,6 @@
+result = "Mistake: 9dba0bc0: logged the length of the whole suite job as suite_s, which is the step that runs the suite; the number comes from where tests/scoreboard.py reads it."
+mistake = "logged the length of the whole suite job as suite_s, which is the step that runs the suite; the number comes from where tests/scoreboard.py reads it."
+evidence = ""
+rounds = ["9dba0bc0d1de2f8fad38c5aa9aac225253c09542"]
+date = "2026-12-30"
+branch = "claude/loop-317-no-name-lookup"
