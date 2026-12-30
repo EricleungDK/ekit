@@ -1,0 +1,6 @@
+result = "Mistake: c4fc1ff40c63282e5d05c1b223a1503cc9af1092: opened a PR of moved lines without counting its mutants first, so R3 had 248 for its 160, and one of them no test saw; count them and run them against the module's own tests before the first push."
+mistake = "opened a PR of moved lines without counting its mutants first, so R3 had 248 for its 160, and one of them no test saw; count them and run them against the module's own tests before the first push."
+evidence = ""
+rounds = ["c4fc1ff40c63282e5d05c1b223a1503cc9af1092"]
+date = "2026-12-30"
+branch = "claude/loop-319-engine-steps"

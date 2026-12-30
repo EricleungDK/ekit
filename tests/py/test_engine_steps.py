@@ -1,6 +1,9 @@
 """What single steps of the engine read and say: the comment's parts in their order, a declaration's markers, a caller's
 inputs, the source entries of doctor's sandbox and the adapter files it knows, a diff's paths, a mutation report's
-object, the version probes, why a program cannot start, and when a retiring stack gets its reminder."""
+object, the version probes, why a program cannot start, when a retiring stack gets its reminder, what a sweep has said
+before, what R4 says of a test that did not pass, the files that describe a project, and where a string literal and a
+declaration's parts end."""
+import contextlib
 import os
 import tempfile
 import unittest
@@ -8,8 +11,8 @@ from collections import namedtuple
 from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts.mech_review import (comment, declared, doctor, gitio, mutants, mutation_tool, r0_runtime, red,
-                                 stack_plan)
+from scripts.mech_review import (comment, declared, detect, doctor, gitio, mutants, mutation_tool, r0_runtime, red,
+                                 scan, stack_plan, sweep)
 from test_adapter_cli import Repo
 
 
@@ -216,6 +219,118 @@ class Retiring(unittest.TestCase):
     def test_with_no_known_start_there_is_no_reminder(self):
         self.assertEqual(self.said(None), "")
         self.assertEqual(self.said(0), "; retiring for 1000 days (30 or more): finish the migration or drop it")
+
+
+class SaidBefore(unittest.TestCase):
+    def test_a_marker_in_any_text_of_any_open_issue_keeps_its_mutant_out(self):
+        keys = ["body", "comment", "second", "inside", "new"]
+        missed = [{"verdict": "missed", "key": k, "file": "a.py", "line": 1, "desc": "d", "mutant": k} for k in keys]
+        mark = {k: sweep.mutant_marker(k) for k in keys}
+        issues = [(4, [f"text\n  {mark['body']}\nmore", f"note\n{mark['comment']}"]), (5, ["", mark["second"]]),
+                  (6, [f"see {mark['inside']}"])]
+        for given, want in ((issues, ["inside", "new"]), ([], keys)):
+            with self.subTest(issues=len(given)):
+                result = {"head": "f" * 40, "verdicts": missed, "record": {"reported": []}}
+                (act,) = sweep.issue_actions(result, given, lambda v, head: "run")["issues"]
+                self.assertEqual(act["keys"], want)
+
+
+class Unsteady(unittest.TestCase):
+    FLAKY = ("find the nondeterminism (time, order, shared state, sleep) and fix it; never retry to green",
+             "retrying a test until it passes")
+
+    def said(self, *verdicts):
+        """R4's (check, [(problem, hint, forbidden)]) of one test whose runs at head end in these verdicts"""
+        left = list(verdicts)
+        adapter = mock.Mock(test_cmd_in=lambda path: ["run"])
+        with mock.patch.multiple(red, touched=lambda rv: [("t.py", "test_x", 3)], unparseable=lambda rv: [],
+                                 worktree=lambda repo, head: contextlib.nullcontext("wt"),
+                                 run_in=lambda *a: (left.pop(0), "")):
+            got, entries = red.r4(("repo", "mb", "head", adapter, [], "."), None, None)
+        self.assertEqual((left, got["status"]), ([], "fail" if entries else "pass"))
+        self.assertEqual([(e["file"], e["line"], e["severity"]) for e in entries], [("t.py", 3, "fail")] * len(entries))
+        return [(e["problem"], e["hint"], e["forbidden"]) for e in entries]
+
+    def test_runs_that_all_gave_no_result_are_a_test_that_did_not_run(self):
+        self.assertEqual(self.said(*["none"] * 5),
+                         [("test `test_x` did not run at head", red.NOT_RUN_HINT, "a check that did not run")])
+
+    def test_any_other_mix_counts_the_bad_runs_and_names_each_kind_once(self):
+        for runs, count, kinds in ((["none"] * 4 + ["pass"], 4, "none"), (["none"] * 4 + ["fail"], 5, "fail, none"),
+                                   (["fail"] * 5, 5, "fail"),
+                                   (["pass", "timeout", "fail", "pass", "timeout"], 3, "fail, timeout")):
+            with self.subTest(runs=runs):
+                self.assertEqual(self.said(*runs),
+                                 [(f"test `test_x` failed {count} of 5 runs at head ({kinds})", *self.FLAKY)])
+
+    def test_five_passes_leave_no_entry(self):
+        self.assertEqual(self.said(*["pass"] * 5), [])
+
+
+class ProjectEvidence(unittest.TestCase):
+    def test_only_manifests_of_the_build_and_its_extra_files_outside_skipped_folders_are_read(self):
+        read = ["App.sln", "Directory.Build.props", "src/App.csproj", "src/Directory.Build.props", "tests/T/T.csproj"]
+        left = ["pom.xml", "src/Program.cs", "node_modules/x/X.csproj", "src/vendor/Y.csproj",
+                "vendor/Directory.Build.props", "src/Directory.Build.props.bak"]
+        asked = []
+        with mock.patch.object(detect, "_text", lambda repo, head, p: asked.append(p) or ""):
+            (got,) = detect.projects("repo", "head", sorted(read + left), (), build="dotnet")
+        self.assertEqual(asked, read)
+        self.assertEqual((got["project_dir"], got["test_framework"], got["target_os"]), (".", None, "linux"))
+
+    def test_a_build_with_no_extra_file_reads_its_manifests_alone(self):
+        asked = []
+        with mock.patch.object(detect, "_text", lambda repo, head, p: asked.append(p) or "JUnit.jupiter"):
+            (got,) = detect.projects("repo", "head", ["Directory.Build.props", "a/pom.xml", "pom.xml"], ())
+        self.assertEqual((asked, got["test_framework"]), (["a/pom.xml", "pom.xml"], "junit5"))
+
+
+class LexerSteps(unittest.TestCase):
+    def lexer(self, *strings):
+        return scan.Lexer([("(", ")"), ("{", "}")], "$", ".", [], [], strings, None, False)
+
+    def masked(self, text, quote="'", **more):
+        got, _, errors = self.lexer(dict(more, quote=quote)).mask(text)
+        self.assertEqual(errors, [])
+        return got
+
+    def test_a_single_line_string_ends_past_its_quote_or_at_the_line_end(self):
+        for text, want in (("a'bc'd", "a    d"), ("a''d", "a  d"), ("a'bc", "a   "), ("a'bc\nd'e'f", "a   \nd   f"),
+                           ("a'", "a "), ("a'\nd", "a \nd")):
+            with self.subTest(text=text):
+                self.assertEqual(self.masked(text), want)
+
+    def test_an_escaped_quote_does_not_end_it_and_no_escape_goes_past_the_text(self):
+        for text, want in (("'a\\'b'c", "      c"), ("'a\\\\'c", "     c"), ("'a\\", "   "), ("'\\a'c", "    c")):
+            with self.subTest(text=text):
+                self.assertEqual(self.masked(text, escape="\\"), want)
+        self.assertEqual(self.masked("'a\\'b"), "    b")
+
+    def test_a_quote_of_two_characters_is_passed_whole(self):
+        self.assertEqual(self.masked("a%%b%c%%d", quote="%%"), "a" + " " * 7 + "d")
+
+    def shapes(self, shape, text):
+        lexer = self.lexer()
+        return lexer._match(text, lexer.parse_shape(shape).elems, 0, 0, {})
+
+    def test_a_word_is_one_of_the_shapes_words_and_a_name_starts_with_no_digit(self):
+        for shape, text, want in (("fn|def NAME (...)", "def adds()", (10, "adds", 8)),
+                                  ("fn|def NAME (...)", "class adds()", None), ("fn NAME (...)", "fn 2adds()", None),
+                                  ("fn NAME (...)", "fn ()", None), ("fn NAME (...)", "fn $a2()", (8, "$a2", 6)),
+                                  ("fn ID NAME (...)", "fn int adds()", (13, "adds", 11)),
+                                  ("fn ID NAME (...)", "fn 3 adds()", None), ("9a NAME (...)", "9a adds()", (9, "adds", 7))):
+            with self.subTest(shape=shape, text=text):
+                self.assertEqual(self.shapes(shape, text), want)
+
+    def test_a_run_is_what_stands_before_the_next_literal_on_its_line(self):
+        shape = "let NAME :... = BODY"
+        for text, want in (("let a: int = 1;", (14, "a", 13)), ("let a:b=1;", (9, "a", 8)), ("let a:=1;", None),
+                           ("let a: int\n = 1;", (15, "a", 14)),
+                           ("let\na: int = 1;", (14, "a", 13)), ("let a:==1;", None),
+                           ("let a: int\nb = 1;", None), ("let a: int", None), ("let a = 1;", None)):
+            with self.subTest(text=text):
+                self.assertEqual(self.shapes(shape, text), want)
+        self.assertEqual(self.shapes("let NAME :... =? BODY", "let a: int"), (10, "a", 10))
 
 
 if __name__ == "__main__":

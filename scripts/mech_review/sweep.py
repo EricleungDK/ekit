@@ -382,6 +382,11 @@ def _item(v, head, repro):
             f"  reproduce: {code(repro(v, head))}\n  {mutant_marker(v['key'])}")
 
 
+def _said(open_issues):
+    """every line of the open issues' bodies and comments."""
+    return set().union(*(_lines(t) for _, texts in open_issues for t in texts))
+
+
 def issue_actions(result, open_issues, repro):
     """the issue actions of a run's confirmed MISSED mutants, one per file: a comment on the open issue whose body has
     the file's marker as a line, else a new issue. A mutant the record has reported, or whose marker an open issue or
@@ -389,7 +394,7 @@ def issue_actions(result, open_issues, repro):
     them out of the record when the action cannot be posted); a comment carries the issue to open in its place
     (fallback: title, labels, body). Adds the named ones to the record's reported keys.
     repro(verdict, head) -> the command."""
-    seen = set().union(*(_lines(t) for _, texts in open_issues for t in texts))
+    seen = _said(open_issues)
     reported = set(result["record"]["reported"])
     new = [v for v in result["verdicts"] if v["verdict"] == "missed" and v["key"] not in reported
            and mutant_marker(v["key"]) not in seen]

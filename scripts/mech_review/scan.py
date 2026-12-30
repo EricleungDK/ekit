@@ -87,6 +87,19 @@ def line_breaks(adapter):
     return getattr(adapter, "line_breaks", LF)
 
 
+def _line_string_end(text, j, quote, esc):
+    """the end of a single-line string literal whose text starts at j: past its closing quote, else the line end."""
+    n = len(text)
+    while j < n and not text.startswith(quote, j) and text[j] != "\n":
+        j += len(esc) + 1 if esc and text.startswith(esc, j) else 1
+    return j + len(quote) if text.startswith(quote, j) else min(j, n)
+
+
+def _run_end(m, start, stop):
+    """where the run that starts there ends: at the first stop character or line end, else at the end of the text."""
+    return next((j for j in range(start, len(m)) if m[j] in ("\n", stop)), len(m))
+
+
 class Lexer:
     """The lexer table of one adapter file, validated (see adapter_file)."""
 
@@ -180,11 +193,7 @@ class Lexer:
         n, q, esc = len(text), s["quote"], s.get("escape") or ""
         j = i + len(q)
         if not s.get("multiline"):
-            while j < n and not text.startswith(q, j) and text[j] != "\n":
-                j += len(esc) + 1 if esc and text.startswith(esc, j) else 1
-            if j < n and text.startswith(q, j):
-                return min(j + len(q), n), None
-            return min(j, n), None
+            return _line_string_end(text, j, q, esc), None
         interp = s.get("interpolation")
         depth = 0
         while j < n:
@@ -384,12 +393,19 @@ class Lexer:
             return r if r is not None else self._match(m, elems, idx + 1, pos, got)
         return self._step(m, elems, idx, pos, got)
 
+    def _word_at(self, m, k, e):
+        """the match of the word at k when it is one that e (a word, name or id element) stands for, else None."""
+        w = self.word_re.match(m, k)
+        if not w or (e.kind == "word" and w.group() not in e.value) or (e.kind != "word" and w.group()[0].isdigit()):
+            return None
+        return w
+
     def _step(self, m, elems, idx, pos, got):
         e = elems[idx]
         k = self.skip_ws(m, pos) if idx else pos
         if e.kind in ("word", "name", "id"):
-            w = self.word_re.match(m, k)
-            if not w or (e.kind == "word" and w.group() not in e.value) or (e.kind != "word" and w.group()[0].isdigit()):
+            w = self._word_at(m, k, e)
+            if not w:
                 return None
             if e.kind == "name":
                 got["name"] = w.group()
@@ -402,8 +418,7 @@ class Lexer:
             stop = elems[idx + 1].value[0]
             j = k + len(e.value)
             s = j
-            while j < len(m) and m[j] not in ("\n", stop):
-                j += 1
+            j = _run_end(m, j, stop)
             return self._match(m, elems, idx + 1, j, got) if j > s else None
         got.setdefault("head", k)
         if e.kind == "group":
