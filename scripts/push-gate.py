@@ -209,7 +209,7 @@ def git(top, *args):
 
 def checkout(folder):
     """the top folder of the checkout folder is in, as the OS spells it; None outside any"""
-    top = git(folder, "rev-parse", "--show-toplevel") if os.path.isdir(folder) else None
+    top = git(folder, "rev-parse", "--show-toplevel")  # None for a folder that is not there
     return os.path.normpath(top) if top else None
 
 

@@ -131,7 +131,7 @@ class WhatIsAPush(Gate):
                     "git stash push", "git remote set-url --push origin x", "# git push", "true # git push",
                     "cat <<EOF\ngit push\nEOF\necho done", "cat <<-'END'\n\tgit push\n\tEND",
                     "cat > f <<\"EOF\"\ngit push\nEOF", "bash -c 'echo git push'", "bash script.sh git push",
-                    "timeout 60 echo git push", "sudo -u git echo push"):
+                    "timeout 60 echo git push", "sudo -u git echo push", "sudo -- -E git push"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.allowed(cmd), "")
 
@@ -301,12 +301,13 @@ class PrePush(Gate):
 
 BAD = {
     "format = 1\n[[command]\nrun = 'x'\n": None,
-    "[[command]]\nrun = 'x'\nwhy = 'y'\n": "no `format = 1`",
+    "[[command]]\nrun = 'x'\nwhy = 'y'\n": "does not read: it has no `format = 1`",
     "format = 2\n": "`format = 2`",
     "format = true\n": "`format = True`",
     "format = '1'\n": "`format = '1'`",
     "format = 1\nrules = []\n": "unknown key `rules`",
     "format = 1\ncommand = 'x'\n": "`command` is not a list of `[[command]]` tables",
+    "format = 1\ncommand = ['x']\n": "`command` is not a list of `[[command]]` tables",
     "format = 1\n[[command]]\nwhy = 'y'\n": "command 1: `run` is no text",
     "format = 1\n[[command]]\nrun = 'x'\nwhy = '  '\n": "command 1: `why` is no text",
     "format = 1\n[[command]]\nrun = 3\nwhy = 'y'\n": "command 1: `run` is no text",
@@ -350,7 +351,8 @@ class OldPython(Malformed):
     """python 3.9 and 3.10 have no tomllib: the file's own shape is read without it, as strictly."""
 
     said_otherwise = {"format = true\n": "line 1: `true` is no whole number or one-line string",
-                      "format = 1\nrules = []\n": "line 2: `[]` is no whole number or one-line string"}
+                      "format = 1\nrules = []\n": "line 2: `[]` is no whole number or one-line string",
+                      "format = 1\ncommand = ['x']\n": "line 2: `['x']` is no whole number or one-line string"}
 
     def test_the_file_shape_reads_without_tomllib(self):
         text = ("# the commands\nformat = 1  # the only one\n\n[[command]]  # first\n"
