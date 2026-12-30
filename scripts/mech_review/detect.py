@@ -104,15 +104,19 @@ def depth(folder):
     return folder.count("/") + (folder != ".")
 
 
+def _evidence(mine, kinds, extra):
+    """the paths of mine whose text describes the project: the manifests of its kinds and the files named in extra, but
+    for those in a fixture, vendored or build folder."""
+    return [p for p in mine if ((_manifest(p) or (None,))[0] in kinds or p.rpartition("/")[2] in extra)
+            and not EVIDENCE_SKIP & set(p.split("/")[:-1])]
+
+
 def _describe(repo, head, paths, folder, build, manifests):
     kinds = [k for k in KINDS if k.build == build]
     mine = [p for p in paths if _under(p, folder)]
     counts = [(sum(p.endswith(ext) for p in mine), lang) for lang, ext in kinds[0].languages]
     language = max(counts, key=lambda c: c[0])[1]
-    extra = EXTRA.get(build, ())
-    evidence = [p for p in mine if ((_manifest(p) or (None,))[0] in kinds or p.rpartition("/")[2] in extra)
-                and not EVIDENCE_SKIP & set(p.split("/")[:-1])]
-    texts = {p: _text(repo, head, p) for p in evidence}
+    texts = {p: _text(repo, head, p) for p in _evidence(mine, kinds, EXTRA.get(build, ()))}
     framework = next((name for needle, name in kinds[0].frameworks
                       if any(needle in t.lower() for t in texts.values())), None)
     target_os, why = next(((r.os, r.why.format(file=f)) for r in OS_RULES if r.build == build

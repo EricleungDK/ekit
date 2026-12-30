@@ -373,6 +373,16 @@ NOT_RUN_HINT = ("find why the runner gave it no result: not collected (its file 
                 "gives it is not the one run)")
 
 
+def _unsteady(name, bad):
+    """(problem, hint, forbidden) of a test whose runs at head did not all pass; bad: the verdicts that are no pass."""
+    if len(bad) == TEST_RUNS and all(v == "none" for v in bad):  # not flaky: it never ran (#139)
+        return f"test `{name}` did not run at head", NOT_RUN_HINT, "a check that did not run"
+    kinds = ", ".join(sorted(set(bad)))
+    return (f"test `{name}` failed {len(bad)} of {TEST_RUNS} runs at head ({kinds})",
+            "find the nondeterminism (time, order, shared state, sleep) and fix it; never retry to green",
+            "retrying a test until it passes")
+
+
 def r4(rv, cmd, runner):
     """R4 determinism: each new or changed test runs TEST_RUNS times at head; any failing run is a fail. Returns (check, entries)."""
     repo, mb, head, adapter, test_globs, project_dir = rv
@@ -410,13 +420,7 @@ def r4(rv, cmd, runner):
             bad = [v for v in verdicts if v != "pass"]
             if not bad:
                 continue
-            if len(bad) == TEST_RUNS and all(v == "none" for v in bad):  # not flaky: it never ran (#139)
-                problem, hint, forbidden = f"test `{name}` did not run at head", NOT_RUN_HINT, "a check that did not run"
-            else:
-                kinds = ", ".join(sorted(set(bad)))
-                problem = f"test `{name}` failed {len(bad)} of {TEST_RUNS} runs at head ({kinds})"
-                hint = "find the nondeterminism (time, order, shared state, sleep) and fix it; never retry to green"
-                forbidden = "retrying a test until it passes"
+            problem, hint, forbidden = _unsteady(name, bad)
             # the key stays `flaky:` for both: an entry's id is made from it, so a waiver given before keeps its id
             entries.append(entry("R4", path, line, f"flaky:{name}", "agent-fixable", "fail", problem, hint, forbidden))
     status = "fail" if entries else "pass"

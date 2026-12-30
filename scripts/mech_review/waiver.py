@@ -91,6 +91,15 @@ def rejected(comments):
     return list(out.values())
 
 
+def _mark(name, c, entries):
+    """Makes c, the check of that name, read `waived` when it failed and its entries hold waived ones and no fail."""
+    mine = [e for e in entries if e.get("check") == name]
+    n = sum(1 for e in mine if e["severity"] == "waived")
+    if c and n and c.get("status") == "fail" and not any(e["severity"] == "fail" for e in mine):
+        c["status"] = "waived"
+        c["note"] = "; ".join(x for x in (c.get("note"), f"{n} waived by a person") if x)
+
+
 def apply(env, waivers):
     """The envelope with each waived fail entry marked. A check whose fail entries are all waived reads `waived`
     (it ran and the rule broke; a person let it through). The summary is rebuilt. No waiver that fits: env unchanged."""
@@ -102,12 +111,7 @@ def apply(env, waivers):
                for e in env["entries"]]
     checks = {name: dict(c) for name, c in (env.get("checks") or {}).items()}
     for name in ALL:
-        c = checks.get(name)
-        mine = [e for e in entries if e.get("check") == name]
-        n = sum(1 for e in mine if e["severity"] == "waived")
-        if c and n and c.get("status") == "fail" and not any(e["severity"] == "fail" for e in mine):
-            c["status"] = "waived"
-            c["note"] = "; ".join(x for x in (c.get("note"), f"{n} waived by a person") if x)
+        _mark(name, checks.get(name), entries)
     out = dict(env, entries=entries, checks=checks)
     if all(name in checks for name in CHECKS):
         out["summary"] = summarize(env["head"], checks, entries)
