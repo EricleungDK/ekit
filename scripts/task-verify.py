@@ -443,6 +443,12 @@ def why_none(runs):
     return f"n/a (env): {runs[-1]['na']}" if runs[-1].get("na") else f"the run exited {runs[-1]['rc']}"
 
 
+def passes_elsewhere(top, runs, own, now):
+    """The passes of `runs` the checkout at `top` may rest on beside its `own`: none in a linked worktree, nor when its
+    files cannot be hashed (`now`: their tree, or None)."""
+    return [r for r in runs if r["rc"] == 0 and r not in own] if now and not linked(top) else []
+
+
 def why_not(top, cmd, covers=(), now=None):
     """(None, what backs it) when `cmd` is green for the checkout at `top`, else (what is missing, None). A run of a
     command declared as covering it (`covers`) speaks for it as its own does. now: `top`'s tree, when already hashed.
@@ -456,7 +462,7 @@ def why_not(top, cmd, covers=(), now=None):
     if answer:
         return answer
     own = [r for r in runs if ran_in(top, r)]
-    others = [r for r in runs if r["rc"] == 0 and r not in own] if now and not linked(top) else []
+    others = passes_elsewhere(top, runs, own, now)
     how = in_another_worktree(others, runs, cmd, covers)
     if how:
         return None, how

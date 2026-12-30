@@ -240,6 +240,22 @@ def run(repo, head, paths, test_globs, project_dir, record, max_mutants, budget_
     return result
 
 
+def _retried(name, rcs, state, red):
+    """_confirm's (verdict, why unconfirmed or None) of one survivor. rcs: the exits of the test runs with it in place;
+    state: what retry_survivors said; red: the whole suite fails on the unmutated tree"""
+    if name in state["passed"]:
+        return "missed", None
+    if any(isinstance(rc, int) and not isinstance(rc, bool) and rc != 0 for rc in rcs):
+        return "caught", None
+    if name in state["why"]:
+        return "unconfirmed", state["why"][name][1]
+    if red:
+        return "unconfirmed", RED_SUITE
+    if rcs and rcs[-1] == "timeout":
+        return "other", None
+    return "unconfirmed", NOT_APPLIED
+
+
 def _confirm(runner, base, crate, project_dir, found, left, targets=None, order=None, suite_s=None):
     """({survivor name: (verdict, why unconfirmed or None)}, the run's note or None) from R3's survivor retry
     (mutants.retry_survivors, #131: the module's targeted tests, then the whole suite), read from what it returns and
@@ -265,19 +281,7 @@ def _confirm(runner, base, crate, project_dir, found, left, targets=None, order=
     red = any(rc not in (0, "timeout") for rc in clean)
     out = {}
     for name, *_ in found:
-        rcs = after.get(name, [])
-        if name in state["passed"]:
-            out[name] = ("missed", None)
-        elif any(isinstance(rc, int) and not isinstance(rc, bool) and rc != 0 for rc in rcs):
-            out[name] = ("caught", None)
-        elif name in state["why"]:
-            out[name] = ("unconfirmed", state["why"][name][1])
-        elif red:
-            out[name] = ("unconfirmed", RED_SUITE)
-        elif rcs and rcs[-1] == "timeout":
-            out[name] = ("other", None)
-        else:
-            out[name] = ("unconfirmed", NOT_APPLIED)
+        out[name] = _retried(name, after.get(name, []), state, red)
     waiting = sum(1 for v, _ in out.values() if v == "unconfirmed")
     why = None
     if red:

@@ -42,7 +42,6 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/r0.py static": 54,
             "scripts/mech_review/r0_runtime.py census": 28,
             "scripts/mech_review/r0_runtime.py probe": 30,
-            "scripts/mech_review/r2.py _changed_asserts": 20,
             "scripts/mech_review/r2.py _renames": 37,
             "scripts/mech_review/red.py r1": 35,
             "scripts/mech_review/report.py summarize": 29,
@@ -52,16 +51,12 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/stack.py js_scan": 49,
             "scripts/mech_review/stack.py mask": 27,
             "scripts/mech_review/stack_plan.py parse": 39,
-            "scripts/mech_review/sweep.py _confirm": 22,
             "scripts/mech_review/sweep.py run": 49,
-            "scripts/mech_review/waiver.py apply": 26,
             "scripts/preflight.py checks": 44,
             "scripts/r3-local.py r3": 37,
             "scripts/scenarios.py run_one": 23,
-            "scripts/session-start.py _drift": 17,
             "scripts/session-start.py declare": 22,
             "scripts/task-verify.py main": 27,
-            "scripts/task-verify.py why_not": 24,
         }
         found = scoreboard.functions(CHECKOUT)
         over = [f"{name}: {n}, its limit is {limits.get(name, scoreboard.LIMIT)}" for name, n in found.items()
