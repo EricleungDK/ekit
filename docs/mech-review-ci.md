@@ -576,7 +576,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 ### Python timing
 
-- mutmut gives no times per build or per mutant. A shard reports `wall_s` and `listing_s`: the seconds from its start to the end of mutmut's listing, the retry of a failed test run included. The `baseline` job adds `baseline_test_s`, your suite's test time.
+- mutmut gives no times per build or per mutant. A shard reports `wall_s` and `listing_s`: the seconds from its start to the end of mutmut's listing, the retry of a failed test run included. It is near 0 when the `baseline` job's files say what the listing would ("Mutated files handoff", below). The `baseline` job adds `baseline_test_s`, your suite's test time.
 - `listing_s` is a fixed cost. The comment shows its sum over the shards after the wall time (`R3 timing: 6/15 mutants, 3.07s wall, 12s in the shards' listing, summed, ...`), when every shard reported it.
 - `mutant-timeout` does not apply: mutmut derives its limit from the test time. ekit adds a limit for each single test ("Time limit per test", below).
 
@@ -599,10 +599,10 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 **The table and the copy.**
 
 - ekit appends a `[tool.mutmut]` table to the worktree's `pyproject.toml`: `source_paths`, `only_mutate` (the changed production files, all of them on every shard) and `also_copy`. Your checkout is never written.
-- The copying is local and happens twice per shard, never per mutant.
+- The copying is local and happens once per `mutmut run` of a shard (at most twice, but for retries), never per mutant.
 - Doctor's run of the copy puts the sources and `source/` and `src/` first on the import path and adds `-p no:randomly -p no:random-order`, as mutmut does.
 
-**mutmut's version.** When the command is the program `mutmut` that pip wrote for mutmut 3.8.1 into a venv closed to other packages, as in the workflow and in `r3-local.py`, ekit reads the version from that venv. It starts `mutmut --version` for any other command, when `PYTHONPATH` or `PYTHONHOME` is set, and after a listing that did not end as mutmut ends one or was cut by the budget. So a mutmut that hangs at its start is reported only after the budget. No version there makes R3 `n/a (env)`; the `baseline` job then keeps one shard per changed file.
+**mutmut's version.** When the command is the program `mutmut` that pip wrote for mutmut 3.8.1 into a venv closed to other packages, as in the workflow and in `r3-local.py`, ekit reads the version from that venv. It starts `mutmut --version` for any other command, when `PYTHONPATH` or `PYTHONHOME` is set, and after a listing that did not end as mutmut ends one or was cut by the budget (a shard that needs no listing: after the run of its own mutants). So a mutmut that hangs at its start is reported only after the budget. No version there makes R3 `n/a (env)`; the `baseline` job then keeps one shard per changed file.
 
 **Time limit per test.** mutmut 3.8.1 limits a mutant to 15 times the seconds of all tests that reach its function, summed, plus one. A mutant that loops for good would take all of that in its first test.
 
@@ -613,7 +613,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 **Two steps, because mutmut has no line filter.** Both share one `mutation-budget`.
 
-1. `mutmut run` with a filter that matches no mutant. It writes mutants for every function of the changed files, records which tests reach each function, and runs no mutant.
+1. `mutmut run` with a filter that matches no mutant. It writes mutants for every function of the changed files, records which tests reach each function, and runs no mutant. A shard that got the baseline's mutated files leaves this step out ("Mutated files handoff", below).
 2. `mutmut run 'pkg.mod.x_fn__mutmut_*' ...`: only the mutants of functions that hold a changed line. Past `max-mutants`, or on a shard, each mutant is named instead ([R3 cap, risk order and shards](#r3-cap-risk-order-and-shards)).
 
 **What is counted.**
@@ -641,8 +641,8 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
   - `for another head`, `for another project dir`, `for another mutmut version`, `for another mutmut config`, `for another python environment` (also when either question to Python failed), `for other test environment variables`.
 - The key does not cover everything: `baseline` and `mutants` must install the same pins on the same runner image and set nothing else that changes which tests run. ekit's workflow does so, with the same Python toolchain step, `setup-command` and `extra-apt-packages`.
 - The times per test come from the baseline's run, alone on its runner. mutmut's limit per mutant is in CPU seconds, which a busier machine does not shrink.
-- Either way a shard still pays for generating the mutants (not for files handed over, below), for collecting the tests and, in step 2, for the clean run of its mutants' tests and mutmut's forced-fail check. Step 2's own start is not in `listing_s`.
-- `listing_s` is reported on every result after step 1 ran: an empty shard, `0 mutants in the diff`, a listing whose tests fail. A run without `--shard` has none, and neither has a merged result when one shard did not report a number (an older engine, another stack, a crash).
+- Either way a shard still pays for generating the mutants (not for files handed over, below), for collecting the tests (in each step it runs) and, in step 2, for the clean run of its mutants' tests and mutmut's forced-fail check. Step 2's own start is not in `listing_s`.
+- `listing_s` is reported on every result after step 1 ran or was left out: an empty shard, `0 mutants in the diff`, a listing whose tests fail. A run without `--shard` has none, and neither has a merged result when one shard did not report a number (an older engine, another stack, a crash).
 - Both flags are for Python only; other stacks ignore them. A usage error (exit 2, nothing runs): `--stats-out` with any subcommand but `baseline`, `--stats-in` with any but `mutants`, an empty DIR, `--stats-out` naming a file or a dangling link, `--stats-in` naming a file.
 - In CI, `baseline` uploads DIR as the artifact `ekit-r3-stats<key>`, a name the `report` job's `mech-review-*` patterns do not match. Each Python `mutants` job downloads it and passes `--stats-in`. A missing artifact reads `missing` and never fails the job.
 
@@ -650,8 +650,9 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 - A shard whose key matches, and whose merge base is the one in the key (`merge_base`; the stats do not depend on it), puts them into `mutants/`, newer than their sources. mutmut then generates nothing (`0 files mutated`). The mutated file gets its source's mode, as in mutmut's own copy.
 - A file is left out when one of its three is missing, or when the suite wrote one again after mutmut wrote the next.
-- Beside them the key holds `untouched`: true when the listing changed nothing in the checkout beside `mutants/`, so no file, folder or link made, removed or written again, ignored ones included, Python's bytecode aside. False when the checkout could not all be read, or tracks a `mutants/` of its own. Nothing reads it yet: it is for a shard that leaves its own listing out (#341).
 - A file that is not there, or whose three do not all read, is no error and is not noted: mutmut generates its mutants itself.
+- When the `.meta` of every changed file is there, mutmut is 3.8.1 and the key's `untouched` is true, the shard skips step 1: the `.meta` files name the mutants, and step 2 copies the sources and collects the tests anyway. `listing_s` is then near 0. A clean run that fails is retried once and named as the mutants run's. A shard left with no mutant of its own starts no mutmut.
+- `untouched` is true when the baseline's listing changed nothing in the checkout beside `mutants/`, so no file, folder or link made, removed or written again, ignored ones included, Python's bytecode aside. False when the checkout could not all be read, or tracks a `mutants/` of its own. A suite that writes there (a `conftest.py` that generates a data file, a build in place) gets step 1 on every shard, because mutmut's second run then works with what the first one left.
 
 **Large files.** This applies when a changed file has 40,000 bytes or more, mutmut is 3.8.1 and the repo has no `mutants/` of its own. mutmut writes a whole function per mutant, and Python 3.12 and 3.14 read a file with f-strings in time that grows with the square of its size.
 
