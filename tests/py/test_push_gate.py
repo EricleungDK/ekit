@@ -373,33 +373,65 @@ class OldPython(Malformed):
                 self.assertIn(said, wrong or "")
 
 
+def mistake_entry(sha, text):
+    return f'result = "Mistake: {sha}: {text}"\nrounds = ["{sha}"]\n'
+
+
 class StaleDefaultBranch(Gate):
-    """A mistake the default branch holds is never the branch's, whichever ref of it here holds it: main merged one
-    still open (as the loop did), origin/main here is from before that, and the branch merged main."""
+    """An entry is the branch's only when a commit of HEAD's first-parent chain since the merge-base added it: one a
+    merge brought in is main's, whatever the refs here say. main merged a mistake still open (as the loop did),
+    origin/main here is from before that, and the branch merged main."""
 
     def setUp(self):
         super().setUp()
-        old = git(self.repo, "rev-parse", "main")
+        self.old = git(self.repo, "rev-parse", "main")
         git(self.repo, "checkout", "-q", "main")
         self.mistake()
-        git(self.repo, "update-ref", "refs/remotes/origin/main", old)
+        git(self.repo, "update-ref", "refs/remotes/origin/main", self.old)
         git(self.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-        git(self.repo, "checkout", "-q", "-b", "feat", old)
+        git(self.repo, "checkout", "-q", "-b", "feat", self.old)
         write(os.path.join(self.repo, "x.txt"), "x\n")
         self.commit("feat")
-        git(self.repo, "-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main")
+        self.merge_main()
+
+    def merge_main(self):
+        git(self.repo, "merge", "-q", "--no-edit", "main")
+
+    def own_mistake(self, sha, text):
+        write(os.path.join(self.repo, LOG, f"2026-12-30-mistake-{sha[:4]}.toml"), mistake_entry(sha, text))
+        self.commit(f"the branch's own mistake {sha[:4]}")
 
     def test_main_s_own_mistakes_do_not_refuse_a_branch_behind_a_stale_origin(self):
         self.assertEqual(self.allowed("git push"), "")
 
-    def test_a_refusal_behind_a_stale_origin_says_to_fetch(self):
-        write(os.path.join(self.repo, LOG, "2026-12-30-mistake-ffff.toml"),
-              MISTAKE.replace(MISTAKE_SHA, "f" * 40).replace("module test", "other test"))
-        self.commit("the branch's own mistake")
+    def test_with_no_local_main_main_s_mistakes_are_still_main_s(self):
+        git(self.repo, "branch", "-q", "-D", "main")
+        self.assertEqual(self.allowed("git push"), "")
+
+    def test_the_branch_s_own_mistake_is_refused_naming_it_alone(self):
+        git(self.repo, "branch", "-q", "-D", "main")
+        self.own_mistake("f" * 40, "the branch's own")
         err = self.refused("git push")
         self.assertIn("Open mistake: " + "f" * 40, err)
         self.assertNotIn(f"Open mistake: {MISTAKE_SHA}", err)
-        self.assertIn("git fetch", err.splitlines()[-1])
+
+    def test_a_local_main_moved_onto_the_branch_hides_nothing(self):
+        self.own_mistake("e" * 40, "the branch's own")
+        git(self.repo, "branch", "-f", "main", "feat")
+        self.assertIn("Open mistake: " + "e" * 40, self.refused("git push"))
+
+    def test_a_branch_that_merged_main_twice_is_refused_for_its_own_mistake_alone(self):
+        self.own_mistake("d" * 40, "between the merges")
+        git(self.repo, "checkout", "-q", "main")
+        write(os.path.join(self.repo, LOG, "2026-12-30-mistake-cccc.toml"), mistake_entry("c" * 40, "main's second"))
+        self.commit("main's second mistake")
+        git(self.repo, "checkout", "-q", "feat")
+        self.merge_main()
+        git(self.repo, "branch", "-q", "-D", "main")
+        err = self.refused("git push")
+        self.assertIn("Open mistake: " + "d" * 40, err)
+        self.assertNotIn("Open mistake: " + "c" * 40, err)
+        self.assertNotIn(f"Open mistake: {MISTAKE_SHA}", err)
 
 
 class NotARepo(Gate):

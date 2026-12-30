@@ -128,10 +128,12 @@ Outside orchestrate sessions the Stop gate is silent: the skills still apply, an
 
 It refuses the command (exit 2: Claude Code shows the reason to the agent and does not run it) while that checkout has:
 
-- an open mistake: a `Mistake:` entry of the mistake log (`.ekit/mistakes/`), new on the branch, that no mistake-to-check result committed at HEAD cites. This is the question `ekit mech-head --pre-push` asks, now asked of every push, with or without an orchestrator. A result not committed closes nothing. An entry that the default branch already holds here (`origin/main`, local `main`, ...) is never the branch's, even when the branch's merge-base is behind; a refusal then also says to `git fetch`.
+- an open mistake: a `Mistake:` entry of the mistake log (`.ekit/mistakes/`), new on the branch, that no mistake-to-check result committed at HEAD cites. This is the question `ekit mech-head --pre-push` asks, now asked of every push, with or without an orchestrator. A result not committed closes nothing. A `Mistake:` entry is the branch's only when a commit on HEAD's first-parent chain since the merge-base added it (merges left out), or it is not committed yet: an entry that a merge of main brought in is main's, however stale `origin/main` is here, and no ref, local or remote, is read to decide it.
 - a command of `.ekit/pre-push.toml`, as HEAD holds it, that has no passing `task-verify run` on the files at HEAD (HEAD's tree; a pass of a command declared with `task-verify covers` counts for it). A run on files HEAD does not hold, uncommitted ones too, does not count; nor does a pass on files that were not committed yet when it ran, once a commit holds them (a command such as R2 judges the commit, not the files): run it again on the commit. A file that does not read is a refusal too, saying what is wrong. With no file there is nothing to run.
 
 The message names each one and ends with one `[ekit] Next:` line: run the mistake-to-check skill on each open mistake and record each result with `<entry command> rule-line --repo <checkout> --round <sha> '<result>'`; run each command with `<entry command> task-verify --repo <checkout> run -- '<command>'`; commit; push again.
+
+Known limit: a push of the default branch itself reads no entry as new (its merge-base is HEAD), so a `Mistake:` committed on `main` and pushed from there is not refused.
 
 It fails open: outside a git checkout, in a folder that does not exist, with no mistake log and no file, the command passes. An error of the kit itself lets the command through with one line on stderr, never a traceback that would stop every push. Copilot CLI gets no such hook: its pre-tool hook is not confirmed here against its docs.
 
