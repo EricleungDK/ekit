@@ -1,0 +1,6 @@
+result = "Not a mistake: fded2e4cd496d4ad278a1d818814b7e121b22577: survivors of CI's second R3 sample (155 of 1005 mutants); no step was skipped"
+mistake = "survivors of CI's second R3 sample (155 of 1005 mutants); no step was skipped"
+evidence = "https://github.com/EricleungDK/ekit/actions/runs/52844241952"
+rounds = ["fded2e4cd496d4ad278a1d818814b7e121b22577"]
+date = "2026-12-30"
+branch = "claude/project-thread-50rj6z"
