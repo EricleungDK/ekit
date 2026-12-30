@@ -1,0 +1,6 @@
+result = "Mistake: b423bcfbd985487244eef20fe41f9e311885a5d7: renamed a helper at its 15 call sites, which put each of those lines under R3: more mutants than one pull request may test; count them with mutmut's create_mutations before the first push, as #319's ticket says"
+mistake = "renamed a helper at its 15 call sites, which put each of those lines under R3: more mutants than one pull request may test; count them with mutmut's create_mutations before the first push, as #319's ticket says"
+evidence = "mech-review on 8f812948: 156 of 297 mutants tested, MISSED scripts/mech_review/r0.py:955; 107 mutants with the old lines kept"
+rounds = ["b423bcfbd985487244eef20fe41f9e311885a5d7"]
+date = "2026-12-30"
+branch = "claude/loop-336-one-git-read"
