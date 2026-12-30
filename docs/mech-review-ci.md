@@ -650,6 +650,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 - A shard whose key matches, and whose merge base is the one in the key (`merge_base`; the stats do not depend on it), puts them into `mutants/`, newer than their sources. mutmut then generates nothing (`0 files mutated`). The mutated file gets its source's mode, as in mutmut's own copy.
 - A file is left out when one of its three is missing, or when the suite wrote one again after mutmut wrote the next.
+- Beside them the key holds `untouched`: true when the listing changed nothing in the checkout beside `mutants/`, so no file, folder or link made, removed or written again, ignored ones included, Python's bytecode aside. False when the checkout could not all be read, or tracks a `mutants/` of its own. Nothing reads it yet: it is for a shard that leaves its own listing out (#341).
 - A file that is not there, or whose three do not all read, is no error and is not noted: mutmut generates its mutants itself.
 
 **Large files.** This applies when a changed file has 40,000 bytes or more, mutmut is 3.8.1 and the repo has no `mutants/` of its own. mutmut writes a whole function per mutant, and Python 3.12 and 3.14 read a file with f-strings in time that grows with the square of its size.

@@ -4,6 +4,7 @@ the baseline has done, minutes for a large file. Without them mutmut generates i
 import base64
 import os
 import shutil
+import stat
 import zlib
 
 KINDS = ("", ".meta", ".spans")  # what mutmut adds to a file's name in mutants/, in the order it writes them
@@ -30,6 +31,33 @@ def pack(crate, paths):
                 with open(file, "rb") as f:
                     packed[path].append(base64.b64encode(zlib.compress(f.read())).decode())
     return packed
+
+
+def _beside(top, mutated=None):
+    """what the checkout top holds beside the folder mutated: its folders with their mode, its files and links with their
+    time and size. Not python's own bytecode: it reads that by its source's time and size."""
+    found = set()
+    for folder, folders, files in os.walk(top):
+        folders[:] = [name for name in folders if os.path.join(folder, name) != mutated]
+        for name in folders + files:
+            if name != "__pycache__" and not name.endswith(".pyc"):
+                made = os.lstat(os.path.join(folder, name))  # a link's own: it may lead nowhere
+                written = not stat.S_ISDIR(made.st_mode) and (made.st_mtime_ns, made.st_size)
+                found.add((folder, name, made.st_mode, written))
+    return found
+
+
+def watch(top, crate):
+    """call it before mutmut lists, and call what it returns after: did that leave the checkout top as it was, beside the
+    `mutants` in crate? No when a file went away or was closed meanwhile, nor in a repo with a `mutants` of its own."""
+    before = _beside(top)
+
+    def untouched():
+        try:
+            return _beside(top, os.path.normpath(os.path.join(crate, "mutants"))) == before
+        except OSError:
+            return False
+    return untouched
 
 
 def _unpacked(texts):
