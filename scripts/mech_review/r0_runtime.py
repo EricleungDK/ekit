@@ -627,7 +627,7 @@ def asserting(adapter, text):
 def accepted_list(repo, sha, stack):
     """(the names a person accepted as tests with no recognised assert, at sha (the base): [`path::name`], the list's
     bytes for the fingerprint). A list that does not read accepts none (R0's editing rules name it in its PR)."""
-    raw = r0._blob(repo, sha, ACCEPTED)
+    raw = gitio.file_at(repo, sha, ACCEPTED)
     table = r0.accepted(raw)[0] or {}
     return list(table.get(stack, [])), raw or b""
 
@@ -890,7 +890,7 @@ def _repo_sources(repo, base, stack, project_dir, fixtures_dir, keep):
     _, path = stack_plan.repo_adapter_at(repo, base, stack, project_dir)
     tmp = keep.enter_context(tempfile.TemporaryDirectory())
     stack_plan.write_adapter(repo, base, path, tmp)
-    return fixtures_dir or r0.adapter_fixtures(os.path.join(tmp, path)), r0._blob(repo, base, path), path
+    return fixtures_dir or r0.adapter_fixtures(os.path.join(tmp, path)), gitio.file_at(repo, base, path), path
 
 
 def plan_os(repo, base_ref, head_ref, stack, project_dir, adapter):

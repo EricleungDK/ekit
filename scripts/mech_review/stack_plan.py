@@ -176,22 +176,11 @@ def _toml(raw, where):
     return tomlfile.loads(raw, where, PlanError, "the stack plan")
 
 
-def _blob(repo, sha, path):
-    """the file's bytes at sha, or None when it is not a file there."""
-    try:
-        kind = gitio.git(repo, "cat-file", "-t", f"{sha}:{path}").strip()
-    except gitio.Die:
-        return None
-    if kind != "blob":
-        return None
-    return gitio.blob(repo, sha, path).encode("utf-8", "surrogateescape")
-
-
 def _last_version(repo, sha, path):
     """the file's bytes just before the newest first-parent commit up to sha that changed it (it is not at sha), or
     None."""
     commits = gitio.git(repo, "rev-list", "--first-parent", sha, "--", path).split()
-    return _blob(repo, f"{commits[0]}^", path) if commits else None
+    return gitio.file_at(repo, f"{commits[0]}^", path) if commits else None
 
 
 def _vanished(repo, sha, read):
@@ -215,13 +204,13 @@ def _vanished(repo, sha, read):
 def at(repo, ref):
     """the Plan at ref, or None when there is no plan file there. PlanError: unreadable or invalid (named)."""
     sha = gitio.resolve(repo, ref)
-    raw = _blob(repo, sha, PATH)
+    raw = gitio.file_at(repo, sha, PATH)
     if raw is None:
         return None
     where = f"{PATH} at {sha[:12]}"
     try:
         def read(path):
-            return _blob(repo, sha, path)
+            return gitio.file_at(repo, sha, path)
         return parse(_toml(raw, where), read, _vanished(repo, sha, read))
     except PlanError as e:
         msg = str(e)
@@ -247,7 +236,7 @@ def listed_by_bad_plan(repo, sha):
     `adapter` that is an adapter file there and loads (another entry or field may be the bad one). A plan that is not
     TOML names none."""
     try:
-        data = _toml(_blob(repo, sha, PATH), PATH)
+        data = _toml(gitio.file_at(repo, sha, PATH), PATH)
     except PlanError:
         return set()
     names = set()
@@ -255,7 +244,7 @@ def listed_by_bad_plan(repo, sha):
     for s in stacks if isinstance(stacks, list) else ():
         if isinstance(s, dict):
             try:
-                names.update(_adapter(s.get("adapter"), PATH, lambda p: _blob(repo, sha, p), False).manifests)
+                names.update(_adapter(s.get("adapter"), PATH, lambda p: gitio.file_at(repo, sha, p), False).manifests)
             except PlanError:
                 pass  # no adapter file there (or a bad value): it lists nothing
     return names
@@ -336,7 +325,7 @@ def retiring_since(repo, sha, name):
     # first-parent: the branch's own history; a merged side branch's older plan edits would interleave by date
     for line in gitio.git(repo, "log", "--first-parent", "--format=%H %ct", sha, "--", PATH).splitlines():
         commit, stamp = line.split()
-        raw = _blob(repo, commit, PATH)
+        raw = gitio.file_at(repo, commit, PATH)
         if raw is None or _status_in(raw, name) != "retiring":
             break
         start = int(stamp)
@@ -378,7 +367,7 @@ def check_pr(repo, base_ref, head_ref, now=None):
     now = time.time() if now is None else now
     head_plan = at(repo, head)
     base_plan = base_error = None
-    if _blob(repo, base, PATH) is not None:
+    if gitio.file_at(repo, base, PATH) is not None:
         try:
             base_plan = at(repo, base)
         except PlanError as e:  # the PR that fixes it is judged by its own plan; any other PR stops on it below
@@ -444,7 +433,7 @@ def repo_adapters(repo, sha, paths):
         if not valid_name(file[:-len(".toml")]):
             raise adapter_file.AdapterFileError(f"adapter file {path}: file name `{file}`: want <stack>.toml, the stack "
                                                 f"letters, digits, _ or -")
-        raw = _blob(repo, sha, path)
+        raw = gitio.file_at(repo, sha, path)
         if raw is None:
             raise adapter_file.AdapterFileError(f"adapter file {path}: not a file")
         a = adapter_file.loads(raw, path)
@@ -490,10 +479,7 @@ def write_adapter(repo, sha, path, dest):
     they are at sha under dest, at the same relative paths."""
     stem = path[:-len(".toml")] if path.endswith(".toml") else path
     listed = gitio.git(repo, "ls-tree", "-r", "-z", "--full-tree", "--name-only", sha, "--", stem + ".r0/").split("\0")
-    paths = [path, *(p for p in listed if p)]
-    got = gitio.batch(repo, [(sha, p) for p in paths])
-    for p in paths:
-        raw = got[sha, p] if (sha, p) in got else _blob(repo, sha, p)
+    for p, raw in gitio.files_at(repo, sha, [path, *(p for p in listed if p)]).items():
         if raw is None:
             continue
         full = os.path.join(dest, *p.split("/"))
