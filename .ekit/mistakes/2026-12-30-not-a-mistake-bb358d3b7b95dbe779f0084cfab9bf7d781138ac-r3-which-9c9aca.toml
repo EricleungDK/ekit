@@ -1,0 +1,6 @@
+result = "Not a mistake: bb358d3b7b95dbe779f0084cfab9bf7d781138ac: R3, which the orchestrator runs after the review, left six survivors on new lines; two tests and one simpler call kill them"
+mistake = "R3, which the orchestrator runs after the review, left six survivors on new lines; two tests and one simpler call kill them"
+evidence = ""
+rounds = ["bb358d3b7b95dbe779f0084cfab9bf7d781138ac"]
+date = "2026-12-30"
+branch = "claude/ticket-327-inner-worktrees"

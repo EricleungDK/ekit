@@ -58,7 +58,7 @@ def backed(result):
     return (code, rest) if first.startswith("fresh PASS: ") else result
 
 
-class TestTreeHash(unittest.TestCase):
+class TreeHashCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = os.path.realpath(self.tmp.name)
@@ -73,6 +73,8 @@ class TestTreeHash(unittest.TestCase):
     def hash(self):
         return scenarios.tree_hash(self.repo)
 
+
+class TestTreeHash(TreeHashCase):
     def test_a_clean_tree_hashes_to_heads_tree(self):
         self.assertEqual(self.hash(), git(self.repo, "rev-parse", "HEAD^{tree}"))
 
@@ -199,6 +201,25 @@ class TestTreeHash(unittest.TestCase):
             self.hash()
         self.assertEqual((stop.exception.code, err.getvalue()), (3, "cannot hash the working tree: fatal: add died\n"))
 
+    def test_a_repo_with_no_commit_inside_is_left_out_and_the_other_files_count(self):
+        """git cannot add it, for any user, root too: a file no one but its owner may read would not stop root"""
+        write(self.repo, "z.txt", "after it\n")
+        without = self.hash()
+        git(self.repo, "init", "-q", "unborn")
+        self.assertEqual(self.hash(), without)
+
+    def test_a_git_killed_by_a_signal_is_exit_3_at_each_step(self):
+        real = subprocess.run
+        write(self.repo, "m.pyc", "b\n")  # so that update-index runs too
+        for step in ("-o", "add", "-s", "update-index", "write-tree"):
+            def run(argv, **kw):
+                return subprocess.CompletedProcess(argv, -9, b"", b"") if step in argv else real(argv, **kw)
+
+            with self.subTest(step), mock.patch.object(scenarios.subprocess, "run", run), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                self.hash()
+            self.assertEqual(stop.exception.code, 3)
+
     def test_the_callers_pathspec_settings_do_not_hide_a_new_file(self):
         clean = self.hash()
         write(self.repo, "stray.txt", "x\n")
@@ -295,6 +316,134 @@ class TestTreeHash(unittest.TestCase):
         after = scenarios.repo_state(self.repo)
         self.assertEqual(after[1], before[1])
         self.assertNotEqual(after[0], before[0])
+
+
+class TestTreeHashInnerWorktrees(TreeHashCase):
+    """#327: a worktree of the repo inside the checkout is no file of the checkout, wherever it sits and whatever is
+    committed in it. Another repo in there counts, as `git add -A` records it."""
+
+    def linked(self, name, repo=None):
+        """a linked worktree at `name` in the checkout, or in `repo`"""
+        wt = os.path.join(repo or self.repo, name)
+        git(repo or self.repo, "worktree", "add", "-q", "--detach", wt, "HEAD")
+        return wt
+
+    def commit_in(self, repo):
+        git(repo, "commit", "-q", "--allow-empty", "-m", "a helper's commit")
+
+    def added(self):
+        """what git itself writes for the files as they are, everything in the checkout added"""
+        git(self.repo, "add", "-A")
+        return git(self.repo, "write-tree")
+
+    def test_a_worktree_in_any_folder_never_changes_the_hash(self):
+        alone = self.hash()
+        for name in (".claude/worktrees/w", "top", "with a space/w 1", "caf\u00e9/\u6a39", "a\ttab"):
+            with self.subTest(name):
+                wt = self.linked(name)
+                self.assertEqual(self.hash(), alone)
+                write(wt, "a.txt", "the helper's\n")
+                git(wt, "commit", "-q", "-am", "work")
+                self.assertEqual(self.hash(), alone)
+                git(self.repo, "worktree", "remove", "--force", wt)
+                self.assertEqual(self.hash(), alone)
+
+    def test_a_file_of_the_checkout_beside_a_worktree_still_counts(self):
+        alone = self.hash()
+        self.linked("trees/w")
+        write(self.repo, "trees/notes.txt", "n\n")
+        with_notes = self.hash()
+        self.assertNotEqual(with_notes, alone)
+        write(self.repo, "a.txt", "two\n")
+        self.assertNotIn(self.hash(), (with_notes, alone))
+
+    def test_a_worktree_that_was_staged_with_the_files_does_not_count(self):
+        alone = self.hash()
+        wt = self.linked("w")
+        self.assertNotEqual(self.added(), alone)  # `git add -A` put it in the index
+        self.assertEqual(self.hash(), alone)
+        self.commit_in(wt)
+        self.assertEqual(self.hash(), alone)
+
+    def test_a_worktree_hashes_its_own_files_without_the_worktrees_in_it(self):
+        wt = self.linked("w")
+        write(wt, "a.txt", "changed in the worktree\n")
+        git(wt, "commit", "-q", "-am", "in worktree")
+        own = git(wt, "rev-parse", "HEAD^{tree}")
+        self.assertEqual(scenarios.tree_hash(wt), own)
+        self.commit_in(self.linked("deeper/v", repo=wt))
+        self.assertEqual(scenarios.tree_hash(wt), own)
+        self.assertEqual(self.hash(), git(self.repo, "rev-parse", "HEAD^{tree}"))
+
+    def test_plain_files_where_a_deleted_worktree_was_count(self):
+        alone = self.hash()
+        wt = self.linked("w")
+        shutil.rmtree(wt)  # not `git worktree remove`: git still lists it
+        self.assertEqual(self.hash(), alone)
+        os.mkdir(wt)
+        write(self.repo, "w/mine.txt", "m\n")
+        self.assertNotEqual(self.hash(), alone)
+        self.assertEqual(self.hash(), self.added())
+
+    def test_a_worktree_whose_git_file_names_a_relative_path_does_not_count(self):
+        alone = self.hash()
+        write(self.linked("sub/w"), ".git", "gitdir: ../../.git/worktrees/w\n")
+        self.assertEqual(self.hash(), alone)
+
+    def test_through_a_symlink_to_the_checkout_the_hash_is_the_same(self):
+        alone = self.hash()
+        self.linked("w")
+        with tempfile.TemporaryDirectory() as d:
+            link = os.path.join(d, "link")
+            symlink(self, self.repo, link)
+            self.assertEqual(scenarios.tree_hash(link), alone)
+            self.linked("by link", repo=link)
+            self.assertEqual((scenarios.tree_hash(link), self.hash()), (alone, alone))
+
+    def test_a_clone_inside_the_checkout_counts_beside_a_worktree(self):
+        clone = os.path.join(self.repo, "clone")
+        git(self.repo, "clone", "-q", self.repo, clone)
+        cloned = self.hash()
+        self.assertEqual(cloned, self.added())
+        self.linked("w")
+        self.assertEqual(self.hash(), cloned)
+        self.commit_in(clone)
+        self.assertNotEqual(self.hash(), cloned)
+
+    def test_a_worktree_of_another_repo_inside_the_checkout_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            other = os.path.join(os.path.realpath(d), "other")
+            git(self.repo, "clone", "-q", self.repo, other)
+            git(other, "worktree", "add", "-q", "--detach", os.path.join(self.repo, "theirs"))
+            self.assertEqual(self.hash(), self.added())
+            self.assertNotEqual(self.hash(), git(self.repo, "rev-parse", "HEAD^{tree}"))
+
+    def test_a_submodule_counts_beside_a_worktree(self):
+        with tempfile.TemporaryDirectory() as d:
+            other = os.path.join(os.path.realpath(d), "other")
+            git(self.repo, "clone", "-q", self.repo, other)
+            git(self.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", other, "sub")
+            git(self.repo, "commit", "-q", "-m", "a submodule")
+            clean = self.hash()
+            self.assertEqual(clean, git(self.repo, "rev-parse", "HEAD^{tree}"))
+            self.linked("w")
+            self.assertEqual(self.hash(), clean)
+            self.commit_in(os.path.join(self.repo, "sub"))
+            self.assertNotEqual(self.hash(), clean)
+
+    def test_an_index_git_cannot_list_is_exit_3_with_gits_reason(self):
+        real = subprocess.run
+
+        def run(argv, **kw):
+            if "-s" in argv:
+                return subprocess.CompletedProcess(argv, 128, b"", b"fatal: list died\n")
+            return real(argv, **kw)
+
+        err = io.StringIO()
+        with mock.patch.object(scenarios.subprocess, "run", run), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as stop:
+            self.hash()
+        self.assertEqual((stop.exception.code, err.getvalue()), (3, "cannot hash the working tree: fatal: list died\n"))
 
 
 class TestFind(unittest.TestCase):

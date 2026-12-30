@@ -149,6 +149,10 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Rust test names (#297): done: R1 and R4 ask cargo for a test by its full name, which the `mod` lines from the crate root to its file give; when none lead there (`#[path]`, a macro) the test did not run, and no other file's test passes for it; [CI doc](mech-review-ci.md#r1-and-r4-runner).
 
+- The branch a push updates (#328): done: `verified-commit.py` and `ekit mech-head` compare with it, not with the branch it was made from; a pass with `--pre-push` ends with the push command for the checked commit, never one from another branch to the remote's default branch, and no other outcome prints one; `--pushed` refuses a branch that is not pushed; [CI doc](mech-review-ci.md#developer-machine).
+
+- Inner worktrees (#327): done: a worktree of the repo inside the checkout, in any folder, is no part of the tree hash, so the checkout's passes outlive it and its commits; a clone and a submodule count by their commit; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)
@@ -167,7 +171,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 | Public interface | Call the public API, CLI or endpoint; assert observable output; never private helpers. |
 | One behaviour | One per test; several asserts on one result are fine. |
 | Spec-like name | Names the behaviour: `rejects_empty_title`, not `test_3` or `test_helper`. |
-| Deterministic | No wall clock, network, unseeded random or order dependence. |
+| Deterministic | No wall clock, network, unseeded random or order dependence. Wait for a signal (a file, a line of output, the end of a process) or count CPU time, never seconds on the clock; ekit's own suite checks this (`tests/clock.py`). |
 | Fast | Unit tests in milliseconds; justify a slow one in a comment. |
 | Mocks at boundaries | Mock network, clock, filesystem, process, paid APIs; never own modules. Prefer a fake (in-memory store). |
 | No logic | No `if`, loops or computed expectations; table rows (data) are fine. |

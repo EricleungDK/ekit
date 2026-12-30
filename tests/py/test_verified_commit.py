@@ -2,6 +2,9 @@
 
 main(argv) in this process. git runs for real on throwaway repos: a pushed branch is a bare remote, and a second clone
 of it moves the tip. Results are envelope files written by the test, as `mech-review.py all` prints them."""
+import argparse
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -121,6 +124,7 @@ class Pushed(Repos):
         subprocess.run(["git", "init", "-q", "--bare", fork], check=True)
         git(self.wt, "remote", "add", "fork", fork)
         git(self.wt, "push", "-q", "-u", "fork", "agent/x:review/x")
+        git(self.wt, "config", "push.default", "upstream")  # git push updates review/x: `simple` refuses to
         r = self.check(self.result(head), self.wt)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"remote tip of fork/review/x: {head}", r.stdout)
@@ -132,7 +136,119 @@ class Pushed(Repos):
         self.assertIn(f"the remote tip of fork/review/x {moved} is not", r.stdout)
 
 
+class PushTarget(Repos):
+    """#328: the branch compared is the one a push of this branch updates, not the one it was made from."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.wt, "fetch", "-q", "origin")
+        git(self.wt, "checkout", "-q", "-b", "fix", "origin/main")
+        self.assertEqual(git(self.wt, "config", "branch.fix.merge"), "refs/heads/main")
+        self.head = self.commit("work")
+
+    def push_elsewhere(self, branch, start):
+        """another clone pushes a commit on top of start to branch; this worktree does not see it"""
+        other = os.path.join(self.tmp, "other")
+        subprocess.run(["git", "clone", "-q", "-b", start, self.remote, other], check=True)
+        moved = self.commit("pushed elsewhere", repo=other)
+        git(other, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        return moved
+
+    def says(self, rc, words, *flags):
+        r = self.check(*flags, self.result(self.head), self.wt)
+        self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+        self.assertIn(words, r.stdout)
+
+    def test_not_pushed_passes_whether_main_has_moved_or_not(self):
+        for moved in (False, True):
+            if moved:
+                self.push_elsewhere("main", "main")
+            for flags in ((), ("--allow-behind",)):
+                with self.subTest(moved=moved, flags=flags):
+                    self.says(0, "; not pushed (origin has no fix)", *flags)
+
+    def test_a_commit_on_the_pushed_branch_that_this_clone_lacks_is_refused_naming_the_branch(self):
+        git(self.wt, "push", "-q", "origin", "fix")
+        moved = self.push_elsewhere("fix", "fix")
+        self.says(1, f"refused: the remote tip of origin/fix {moved} is not in this clone", "--allow-behind")
+        self.says(1, f"refused: the remote tip of origin/fix {moved} is not the result's head {self.head}")
+
+    def test_pushed_without_an_upstream_of_its_own_passes(self):
+        git(self.wt, "push", "-q", "origin", "fix")
+        self.says(0, f"and the remote tip of origin/fix: {self.head}")
+
+    def test_push_default_decides_between_the_same_name_and_the_upstream(self):
+        for value, compared in (("simple", "origin/fix"), ("current", "origin/fix"), ("matching", "origin/fix"),
+                                ("nothing", "origin/fix"), ("upstream", "origin/main"), ("tracking", "origin/main")):
+            with self.subTest(value=value):
+                git(self.wt, "config", "push.default", value)
+                git(self.wt, "push", "-q", "-f", "origin", f"{self.base}:refs/heads/fix")
+                self.says(1, f"refused: the remote tip of {compared} {self.base} is not")
+
+    def test_push_default_upstream_without_an_upstream_is_the_same_name(self):
+        git(self.wt, "config", "push.default", "upstream")
+        git(self.wt, "branch", "-q", "--unset-upstream")
+        self.says(0, "not pushed (origin has no fix)")
+
+    def test_another_push_remote_is_the_one_compared_never_the_upstreams_branch_there(self):
+        fork = os.path.join(self.tmp, "fork.git")
+        subprocess.run(["git", "init", "-q", "--bare", fork], check=True)
+        git(self.wt, "remote", "add", "fork", fork)
+        git(self.wt, "push", "-q", "fork", f"{self.base}:refs/heads/fix", f"{self.base}:refs/heads/main")
+        for default in ("simple", "upstream"):
+            git(self.wt, "config", "push.default", default)
+            for key in ("branch.fix.pushRemote", "remote.pushDefault"):
+                with self.subTest(default=default, key=key):
+                    git(self.wt, "config", key, "fork")
+                    self.says(1, f"refused: the remote tip of fork/fix {self.base} is not")
+                    git(self.wt, "config", "--unset", key)
+
+    def test_a_push_refspec_names_the_branch_compared(self):
+        git(self.wt, "config", "remote.origin.push", "refs/heads/*:refs/heads/me/*")
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/me/fix")
+        self.says(1, f"refused: the remote tip of origin/me/fix {self.base} is not")
+
+    def test_a_push_refspec_for_head_or_a_short_name_is_followed_as_git_push_follows_it(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix", f"{self.base}:refs/heads/review")
+        git(self.wt, "config", "push.default", "upstream")  # main: a refspec comes before it
+        rows = [(src + dst, "review" if dst else "fix")
+                for src in ("HEAD", "@", "+HEAD", "fix", "heads/fix", "refs/heads/fix")
+                for dst in ("", ":review", ":refs/heads/review")]
+        for refspec, compared in rows + [("refs/heads/main", "fix"), ("main:review", "fix")]:
+            with self.subTest(refspec=refspec):
+                git(self.wt, "config", "remote.origin.push", refspec)
+                self.says(1, f"refused: the remote tip of origin/{compared} {self.base} is not")
+
+    def test_the_refspec_that_names_this_branch_counts_among_several(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/review")
+        for refspec in ("main:other", "fix:review"):
+            git(self.wt, "config", "--add", "remote.origin.push", refspec)
+        self.says(1, f"refused: the remote tip of origin/review {self.base} is not")
+
+    def test_the_first_refspec_that_names_this_branch_counts(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix", f"{self.base}:refs/heads/review")
+        for refspec in ("HEAD", "fix:review"):  # git push updates both
+            git(self.wt, "config", "--add", "remote.origin.push", refspec)
+        self.says(1, f"refused: the remote tip of origin/fix {self.base} is not")
+
+    def test_the_only_remote_is_the_one_a_push_goes_to_whatever_its_name(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix")
+        git(self.wt, "branch", "-q", "--unset-upstream")
+        git(self.wt, "remote", "rename", "origin", "github")
+        self.says(1, f"refused: the remote tip of github/fix {self.base} is not")
+        git(self.wt, "remote", "add", "origin", self.remote)
+        self.says(1, f"refused: the remote tip of origin/fix {self.base} is not")
+
+
 class NotPushed(Repos):
+    def test_where_a_push_is_asked_for_it_is_a_refusal(self):
+        head = self.commit("work")
+        asked = argparse.Namespace(worktree=self.wt, expect=None, allow_behind=False)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertEqual(vc.compare(head, asked, vc.run_cmd, pushed=True), 1)  # as any refusal: 2 is no answer
+        self.assertEqual(said.getvalue(), f"refused: {head} is not pushed (origin has no agent/x)\n")
+
     def test_a_branch_the_remote_does_not_have_is_verified_on_the_worktree_head_alone(self):
         head = self.commit("work")
         r = self.check(self.result(head), self.wt)

@@ -1,0 +1,6 @@
+result = "No check: a script reads the absence of a complaint as a pass: decidable: whether silence means the test ran needs judgment; the test of tests/samples.py that fixed it guards this one"
+mistake = "samples.py read a missing R4 entry as a pass, so a setup whose new test the engine never ran counted as right"
+evidence = "review 1 of #324: two broken engines (tests lost, R4 skipped) ended with exit 0"
+rounds = ["6a9e629e8324824f0800e2921a3a6701c78ac147"]
+date = "2026-12-30"
+branch = "claude/ticket-324-rust-setups"
