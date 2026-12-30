@@ -1,0 +1,6 @@
+result = "Mistake: d3dbbba1421d945a8eb330d36f277559e1e83001: put example test functions under tests/ as .py files, so R4 took them for tests that cannot run; tests/fixtures/samples/ already avoids that with a suffix of its own"
+mistake = "put example test functions under tests/ as .py files, so R4 took them for tests that cannot run; tests/fixtures/samples/ already avoids that with a suffix of its own"
+evidence = ""
+rounds = ["d3dbbba1421d945a8eb330d36f277559e1e83001"]
+date = "2026-12-30"
+branch = "claude/ticket-325-clock-check"
