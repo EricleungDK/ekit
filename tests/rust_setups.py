@@ -27,20 +27,20 @@ def package(name, more="", keys=""):
     return f'[package]\nname = "{name}"\nversion = "0.1.0"\n{keys}edition = "2021"\n{more}'
 
 
-def test(name, sides=PASSING):
+def plain_test(name, sides=PASSING):
     return f"\n#[test]\nfn {name}() {{ assert_eq!({sides}); }}\n"
 
 
 def unit_test(name, sides=PASSING):
     """the test in the file's own `mod tests`: its name is tests::<name>, whichever file it is in"""
-    return f"\n#[cfg(test)]\nmod tests {{\n    #[allow(unused_imports)]\n    use super::*;{test(name, sides)}}}\n"
+    return f"\n#[cfg(test)]\nmod tests {{\n    #[allow(unused_imports)]\n    use super::*;{plain_test(name, sides)}}}\n"
 
 
 # One package, `shop`. The pull request changes what total() gives, and a test in tests/ fails without that change.
 TOTAL, NEW_TOTAL = (f"pub fn total(a: i32, b: i32) -> i32 {{ {result} }}\n" for result in ("a * b", "a * b + 1"))
 VAT = "pub fn vat(a: i32) -> i32 { a / 4 }\n"
 SHOP_LIB = "pub mod cart;\npub fn one() -> i32 { 1 }\n"
-OLD_TEST, NEW_TEST = (test(name, f"shop::cart::total(3, 4), {result}")
+OLD_TEST, NEW_TEST = (plain_test(name, f"shop::cart::total(3, 4), {result}")
                       for name, result in (("total_is_product", 12), ("total_adds_one", 13)))
 ADDS_ONE = unit_test("adds_one", "total(3, 4), 13")
 IS_TWO = "fn two() -> i32 { 2 }\nfn main() { two(); }\n" + unit_test("is_two", "two(), 2")
@@ -60,7 +60,7 @@ SHOP = [
          {}),
     shop("a test in a module inside the test module of src/cart.rs", {"src/cart.rs": TOTAL},
          {"src/cart.rs": NEW_TOTAL + "\n#[cfg(test)]\nmod tests {\n    mod deep {\n        use super::super::*;"
-                         + test("adds_one", "total(3, 4), 13") + "    }\n}\n"}, {}),
+                         + plain_test("adds_one", "total(3, 4), 13") + "    }\n}\n"}, {}),
     shop("the new test in src/cart.rs fails, one in src/lib.rs has its name and passes", {"src/cart.rs": TOTAL},
          {"src/cart.rs": NEW_TOTAL + unit_test("is_one", "total(3, 4), 99")}, {"src/cart.rs": FAILS}),
     shop("the changed test in src/lib.rs fails, the changed one in src/cart.rs has its name and passes",
@@ -69,7 +69,7 @@ SHOP = [
           "src/cart.rs": NEW_TOTAL + unit_test("is_one", "total(1, 1), 2")}, {"src/lib.rs": FAILS}),
     shop("a test in src/lib.rs, outside its test module", {"src/cart.rs": TOTAL},
          {"src/cart.rs": NEW_TOTAL,
-          "src/lib.rs": SHOP_LIB + unit_test("is_one", "one(), 1") + test("still_one", "one(), 1")}, {}),
+          "src/lib.rs": SHOP_LIB + unit_test("is_one", "one(), 1") + plain_test("still_one", "one(), 1")}, {}),
     shop("a test in src/main.rs", {"src/cart.rs": TOTAL, "src/main.rs": "fn main() {}\n"},
          {"src/cart.rs": NEW_TOTAL, "src/main.rs": IS_TWO}, {}),
     shop("a test in src/bin/tool.rs", {"src/cart.rs": TOTAL, "src/bin/tool.rs": "fn main() {}\n"},
@@ -103,7 +103,7 @@ TARGETS = [
          {"tests/orders_v2.rs": SAME_NAME_FAILS}, {"tests/orders_v2.rs": NOT_RUN}),
     # no `mod orders;` in tests/all.rs: cargo never builds the new file
     case("autotests is off, no test crate has the new file: its test fails, src/lib.rs has the name",
-         {"Cargo.toml": ONE_TEST_CRATE, "src/lib.rs": HAS_NAME, "tests/all.rs": test("a")},
+         {"Cargo.toml": ONE_TEST_CRATE, "src/lib.rs": HAS_NAME, "tests/all.rs": plain_test("a")},
          {"tests/orders.rs": SAME_NAME_FAILS}, {"tests/orders.rs": NOT_RUN}),
     case("autobins is off, src/bin/args.rs is a module of src/bin/tool.rs: its test fails, src/lib.rs has the name",
          {"Cargo.toml": ONE_BINARY, "src/lib.rs": HAS_NAME, "src/bin/tool.rs": "mod args;\nfn main() {}\n",
@@ -111,20 +111,20 @@ TARGETS = [
     # nobody turns the feature on, so cargo builds tests/v2 as an empty crate
     case("a test crate behind a feature that is off: its test fails, another test crate has the same full name",
          {"Cargo.toml": package("shop", "[features]\nv2 = []\n"), "src/lib.rs": "",
-          "tests/v1/main.rs": "mod cart;\n", "tests/v1/cart.rs": test("adds_one"),
+          "tests/v1/main.rs": "mod cart;\n", "tests/v1/cart.rs": plain_test("adds_one"),
           "tests/v2/main.rs": '#![cfg(feature = "v2")]\nmod cart;\n', "tests/v2/cart.rs": ""},
-         {"tests/v2/cart.rs": test("adds_one", FAILING)}, {"tests/v2/cart.rs": NOT_RUN}),
+         {"tests/v2/cart.rs": plain_test("adds_one", FAILING)}, {"tests/v2/cart.rs": NOT_RUN}),
     # the fixture is a package of its own, which no cargo command of this repo builds
     case("[package] has an exclude for tests/fixtures: a package in there gets a test, and one in tests/zz.rs fails",
          {"Cargo.toml": package("shop", "[workspace]\n", keys='exclude = ["tests/fixtures/*"]\n'),
           "src/lib.rs": HAS_NAME, "tests/fixtures/f/Cargo.toml": package("f"), "tests/fixtures/f/src/lib.rs": "",
           "tests/zz.rs": ""},
-         {"tests/fixtures/f/src/lib.rs": unit_test("fixture"), "tests/zz.rs": test("other", FAILING)},
+         {"tests/fixtures/f/src/lib.rs": unit_test("fixture"), "tests/zz.rs": plain_test("other", FAILING)},
          {"tests/fixtures/f/src/lib.rs": NOT_RUN, "tests/zz.rs": FAILS}),
     case("two test files listed on one line of Cargo.toml, `test = [{..}, {..}]`: a test in the first",
          {"Cargo.toml": 'test = [{ name = "qa", path = "qa/a.rs" }, { name = "qb", path = "qb/b.rs" }]\n'
                         + package("shop"), "src/lib.rs": "", "qa/a.rs": "", "qb/b.rs": ""},
-         {"qa/a.rs": test("r")}, {}),
+         {"qa/a.rs": plain_test("r")}, {}),
 ]
 
 # Several packages: crates/app and crates/api, each with a module `cart`. The pull request changes a test of app.
@@ -191,6 +191,6 @@ WORKSPACES = [
     case("the Cargo.toml of a member names a test file outside its own folder, ../../qa/app.rs: a test in it",
          {**without_root(), "qa/app.rs": "",
           "crates/app/Cargo.toml": package("app", '[[test]]\nname = "qa"\npath = "../../qa/app.rs"\n')},
-         {"qa/app.rs": test("r")}, {}),
+         {"qa/app.rs": plain_test("r")}, {}),
 ]
 CASES = SHOP + TARGETS + WORKSPACES
