@@ -207,6 +207,22 @@ class Records(VerifyCase):
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", "ekit")))
         self.assertEqual(self.gate("true")[0], 0)
 
+    def test_a_run_records_the_tree_of_the_head_it_started_on(self):
+        """the push gate counts a pass for a commit only when it ran on that commit's own files (#push-gate)"""
+        head = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD^{tree}"], capture_output=True,
+                              text=True).stdout.strip()
+        self.run_cmd("true")
+        with open(os.path.join(self.repo, ".git", "ekit", "verify.json")) as f:
+            (run,) = json.load(f)
+        self.assertEqual((run["tree"], run["head_tree"]), (head, head))
+        with open(os.path.join(self.repo, "b.txt"), "w") as f:
+            f.write("b\n")
+        self.run_cmd("true")
+        with open(os.path.join(self.repo, ".git", "ekit", "verify.json")) as f:
+            runs = json.load(f)
+        self.assertEqual([r["head_tree"] for r in runs], [head, head])
+        self.assertNotEqual(runs[1]["tree"], head)
+
     def test_file_that_is_not_a_record_list_reads_as_no_runs(self):
         path = os.path.join(self.repo, ".git", "ekit", "verify.json")
         os.makedirs(os.path.dirname(path))

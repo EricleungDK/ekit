@@ -154,12 +154,13 @@ def too_old(runs, new):
     return mine[:max(0, len(mine) + 1 - KEEP_TREES)] + gone[:-KEEP_TREES]
 
 
-def record(top, cmd, rc, shell=None, na=None):
+def record(top, cmd, rc, shell=None, na=None, head_tree=None):
     """Replaces the earlier run of `cmd` on the same tree (one record per tree, whichever worktree ran it); runs on
     other trees stay, KEEP_TREES per checkout and as many of all removed worktrees together: one's runs never push out
     another's. na: why it could not run here (rc None); such a run says nothing about the files, so a failed one on them
-    stays."""
-    run = {"cmd": cmd, "top": top, "tree": tree(top), "rc": rc, "shell": shell}
+    stays. head_tree: the tree of the commit HEAD was when the run started (the push gate counts a pass for a commit
+    only when it ran on that commit's own files: a command may judge the commit, as R2's --head HEAD does)."""
+    run = {"cmd": cmd, "top": top, "tree": tree(top), "rc": rc, "shell": shell, "head_tree": head_tree}
     if na:
         run["na"] = na
     runs = [r for r in runs_of(top) if (r["cmd"], r["tree"]) != (cmd, run["tree"]) or na and r["rc"]]
@@ -348,6 +349,7 @@ def cmd_run(top, words):
         keep_shell(top, cmd, sh)
         print(f"task-verify: `{cmd}` is n/a (env): {na}", file=sys.stderr)
         return 5
+    head_tree = git(top, "rev-parse", "-q", "--verify", "HEAD^{tree}") or None
     rc = subprocess.run(shells.command(exe, sh["name"], cmd), cwd=top, env=shells.env_for(exe, sh["name"])).returncode
     na = missing_runner(top, cmd, rc, exe, sh["name"])
     if na:
@@ -355,7 +357,8 @@ def cmd_run(top, words):
         keep_shell(top, cmd, sh)
         print(f"task-verify: `{cmd}` is n/a (env): {na}", file=sys.stderr)
         return 5
-    record(top, cmd, rc, sh["name"])  # hashed after the run: what the command left is what the hook will see
+    # hashed after the run: what the command left is what the hook will see
+    record(top, cmd, rc, sh["name"], head_tree=head_tree)
     keep_shell(top, cmd, sh)
     print(f"task-verify: `{cmd}` exited {rc} in {sh['name']}", file=sys.stderr)
     return rc

@@ -1,0 +1,6 @@
+result = "Mistake: 433d98c28cd4d634b80c3c0907b646f0a60a8c05: round 1's test for the stale-main finding kept a local main that the reviewer's repro did not have, so a fix that read refs passed it without fixing the repro, and hid a branch's mistake behind a moved main; a finding's test reproduces the reviewer's repro as given"
+mistake = "round 1's test for the stale-main finding kept a local main that the reviewer's repro did not have, so a fix that read refs passed it without fixing the repro, and hid a branch's mistake behind a moved main; a finding's test reproduces the reviewer's repro as given"
+evidence = ""
+rounds = ["433d98c28cd4d634b80c3c0907b646f0a60a8c05"]
+date = "2026-12-30"
+branch = "claude/project-thread-50rj6z-gate"
