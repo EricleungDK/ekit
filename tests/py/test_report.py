@@ -155,6 +155,16 @@ class ExtraAfterReview(unittest.TestCase):
         self.repo.fix("a mech entry", "mech: R2-41d0b3f2")
         self.assertEqual(self.repo.extras(), [])
 
+    def test_a_commit_that_names_only_its_finding_says_what_it_fixes(self):
+        """`ekit rounds` counts it for that finding; it is no fix round, so it needs no entry of the mistake log"""
+        self.repo.review()
+        self.repo.change("dashes per run\n\nfinding: a.py: two dashes", "app.txt")
+        sha = self.repo.change("one\n\nfinding:\nsee finding: a.py: two dashes", "app.txt")
+        r = self.repo.report()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([ln for ln in r.stdout.splitlines() if ln.startswith("Extra after review: ")],
+                         [f"Extra after review: {sha[:7]} one"])
+
     def test_extras_are_named_oldest_first_and_one_that_also_writes_the_log_is_one(self):
         self.repo.review()
         one = self.repo.change("one", "app.txt")

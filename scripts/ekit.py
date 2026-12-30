@@ -469,26 +469,28 @@ def branch_base(tv, top):
 
 
 ROUND_BODY = re.compile(r"(?:round|mech): \S.*")  # a fix round's body line, whole, as scripts/rounds.py reads it
+FIX_BODY = re.compile(r"(?:round|mech|finding): \S.*")  # a body line that says what the commit fixes
 OPEN = "Open mistake: "
 
 
-def commits(top, fixes, *which):
+def commits(top, line, carried, *which):
     """[(full sha, subject)] of the commits `git log <which>` gives, oldest first, whose body, the message less its
-    first line, carries a `round: <source>` or `mech: <id>` line; with fixes false, of those whose body carries none"""
+    first line, carries a line that matches the pattern line; with carried false, of those whose body carries none"""
     log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B", *which)
     found = []
     for record in filter(None, log.decode(errors="replace").split("\0")):
         sha, _, message = record.partition("\n")
         subject, _, body = message.partition("\n")
-        if any(ROUND_BODY.fullmatch(ln.strip()) for ln in body.splitlines()) == fixes:
+        if any(line.fullmatch(ln.strip()) for ln in body.splitlines()) == carried:
             found.append((sha, subject))
     return found
 
 
 def round_commits(tv, top):
-    """commits' pairs of the branch's fix rounds: those after branch_base (with none, every commit of HEAD)"""
+    """commits' pairs of the branch's fix rounds (a `round:` or `mech:` line): those after branch_base (with none, every
+    commit of HEAD)"""
     base = branch_base(tv, top)
-    return commits(top, True, f"{base}..HEAD" if base else "HEAD")
+    return commits(top, ROUND_BODY, True, f"{base}..HEAD" if base else "HEAD")
 
 
 def first_review(tv, top, branch):
@@ -506,10 +508,10 @@ def first_review(tv, top, branch):
 
 
 def extra_lines(tv, top):
-    """an `Extra after review:` line per commit after the branch's first reviewed head that says nothing it fixes: of
-    the branch's own line, no merge, and not of the mistake log alone"""
+    """an `Extra after review:` line per commit after the branch's first reviewed head that says nothing it fixes (no
+    `round:`, `mech:` or `finding:` line): of the branch's own line, no merge, and not of the mistake log alone"""
     _, first = first_review(tv, top, tv.git(top, "symbolic-ref", "--short", "HEAD"))
-    found = commits(top, False, "--first-parent", "--no-merges", f"{first}..HEAD", "--", ".",
+    found = commits(top, FIX_BODY, False, "--first-parent", "--no-merges", f"{first}..HEAD", "--", ".",
                     f":(exclude){LOG}") if first else []
     return [f"Extra after review: {sha[:7]} {subject}" for sha, subject in found]
 

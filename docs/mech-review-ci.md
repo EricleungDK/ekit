@@ -891,8 +891,8 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - After the entry lines it prints `Open mistake: <sha>: <line>` for each `Mistake:` entry new on the branch whose commit (the full sha its own `rounds` keeps) no result entry (one of the six result prefixes) lists in its `rounds`; those lines leave the exit code alone.
 - Extra work after the first review:
   - `ekit mech-head` with neither `--pre-push` nor `--pushed`, the call before a review, notes the head it verified (exit 0 or 1) for the branch, in `first-review/` beside task-verify's records, unless the branch has a noted head. One that is no ancestor of HEAD (a rebase) or that the default branch holds (a name used again after its merge) does not count, and a new one takes its place. A detached HEAD notes nothing; a store that cannot be written is said on stderr and changes neither the exit code nor stdout.
-  - `report` ends with `Extra after review: <short sha> <subject>` for each commit after that head whose body has no `round:` or `mech:` line. It follows the branch's own line (`git log --first-parent`), so what a merge brought in is not listed; nor is a merge, or a commit that touches `.ekit/mistakes/` alone.
-  - Those lines leave the exit code alone too. No noted head: no line. Extra work inside a commit that also carries a `round:` or `mech:` line is not seen.
+  - `report` ends with `Extra after review: <short sha> <subject>` for each commit after that head whose body has no `round:`, `mech:` or `finding:` line. It follows the branch's own line (`git log --first-parent`), so what a merge brought in is not listed; nor is a merge, or a commit that touches `.ekit/mistakes/` alone.
+  - Those lines leave the exit code alone too. No noted head: no line. Extra work inside a commit that also carries such a line is not seen.
 - The verify store's `rules.json` is no longer read or written.
 - mech-review reads an entry file as data: a PR changing only `.ekit/mistakes/` gets no R1 or R2 entry (R1 sees no production change; R2 no test).
 - No hooks: a skill's `entry.md` (copy of `ekit.FALLBACK`) names the plugin's `scripts/ekit.py`, else `$HOME/.ekit`'s.
