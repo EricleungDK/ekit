@@ -321,7 +321,7 @@ Three more scripts serve agents and the people who run them.
 **`scripts/verified-commit.py [--allow-behind] [--expect SHA] RESULT WORKTREE`** checks that a result describes the commit you are about to act on.
 
 - `RESULT` is the JSON `mech-review.py` prints (`-` reads stdin). Its `head` must be the worktree's HEAD and, when the branch is pushed, the tip of the branch that a push updates. The remote itself is asked (`git ls-remote`).
-- That branch has the same name on the remote git pushes to (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else the only remote or `origin`). It has another name only where git is set to push to one: by a `remote.<name>.push` refspec, or by `push.default` `upstream`. The branch it was made from does not count: `git checkout -b fix origin/main` makes `main` the upstream of `fix`, and `origin/fix` is still the one compared.
+- That branch has the same name on the remote git pushes to (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else the only remote or `origin`). It has another name only where git is set to push to one: by a `remote.<name>.push` refspec whose source is this branch, `HEAD` or a pattern, or, with no push refspec, by `push.default` `upstream`. The branch it was made from does not count: `git checkout -b fix origin/main` makes `main` the upstream of `fix`, and `origin/fix` is still the one compared.
 - A detached HEAD, a missing remote, or a branch the remote does not have counts as not pushed.
 - `--allow-behind` also accepts a remote tip that is an ancestor of the result's head: fixes checked but not pushed yet. A tip this clone does not have is refused: fetch and run it again.
 - `--expect SHA` (full or short) names the head of the review request, which must be the result's head too.
@@ -920,8 +920,10 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - With `--pre-push` (the call before a push) or `--pushed`, a verified head is then refused (exit 3) while the worktree holds an open mistake (an `Open mistake:` of `ekit report`; here the log is HEAD's: a result not committed closes none, and a `Mistake:` HEAD holds is open whatever the working tree did to it), each named as `refused: Open mistake: <sha>: <line>`;
     - through the entry its `[ekit] Next:` line says to run mistake-to-check on each, record its result with `rule-line --round <sha>`, commit it and run the call again.
   - The review request's call, with neither flag, never refuses for it.
+  - With `--pushed`, a branch that is not pushed is refused (exit 3): `refused: <sha> is not pushed (origin has no fix)`; also on a detached HEAD or without the remote. An upstream of another name is named in that line. (`verified-commit.py` itself passes such a branch.)
   - With `--pre-push`, exit 0 ends stderr with the push command for the checked commit and the branch it was compared with: `[ekit] Next: git push origin <full sha>:refs/heads/<branch>`.
     - No other outcome prints one: not a refusal, a fail entry, no result, or a call without `--pre-push`; nor a detached HEAD or a missing remote, where there is no branch to name.
+    - When that branch is the remote's default branch and the branch here has another name (`push.default` `upstream` on a branch made from `origin/main`), there is no command either: the last line says so, `mech-head: no push command: a push of fix would update main, the default branch of origin`. The remote is asked for its default branch; when it cannot be asked there is no command, and when it names none, `main` and `master` count as it.
     - mech-head pushes nothing itself.
   - Through the entry, exit 1, 2 (no result), 3 and 4 each add an `[ekit] Next:` line:
     - the fail entries go back with the review's must-fix findings;

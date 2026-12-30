@@ -205,6 +205,23 @@ class PushTarget(Repos):
         git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/me/fix")
         self.says(1, f"refused: the remote tip of origin/me/fix {self.base} is not")
 
+    def test_a_push_refspec_for_head_or_a_short_name_is_followed_as_git_push_follows_it(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix", f"{self.base}:refs/heads/review")
+        git(self.wt, "config", "push.default", "upstream")  # main: a refspec comes before it
+        rows = [(src + dst, "review" if dst else "fix")
+                for src in ("HEAD", "@", "+HEAD", "fix", "heads/fix", "refs/heads/fix")
+                for dst in ("", ":review", ":refs/heads/review")]
+        for refspec, compared in rows + [("refs/heads/main", "fix"), ("main:review", "fix")]:
+            with self.subTest(refspec=refspec):
+                git(self.wt, "config", "remote.origin.push", refspec)
+                self.says(1, f"refused: the remote tip of origin/{compared} {self.base} is not")
+
+    def test_the_refspec_that_names_this_branch_counts_among_several(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/review")
+        for refspec in ("main:other", "fix:review"):
+            git(self.wt, "config", "--add", "remote.origin.push", refspec)
+        self.says(1, f"refused: the remote tip of origin/review {self.base} is not")
+
     def test_the_only_remote_is_the_one_a_push_goes_to_whatever_its_name(self):
         git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix")
         git(self.wt, "branch", "-q", "--unset-upstream")

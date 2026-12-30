@@ -259,6 +259,37 @@ class ThePush(Repo):
         self.assertIn("and the remote tip of origin/claude/x", r.stderr)
 
 
+class AfterThePush(Repo):
+    """#328: --pushed is the call after a push, so a branch the remote does not have is refused, with why."""
+
+    def refused(self, why):
+        r = self.run_it("--pushed")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(r.stderr, f"refused: {self.head} is not pushed ({why})\n")
+
+    def test_a_branch_never_pushed_is_refused(self):
+        self.refused("origin has no claude/x")
+
+    def test_an_upstream_of_another_name_is_named(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x:review")
+        self.refused("origin has no claude/x; the upstream of claude/x is origin/review")
+
+    def test_an_upstream_of_the_same_name_is_not_named_again(self):
+        git(self.wt, "push", "-q", "-u", "origin", "claude/x")
+        git(self.wt, "push", "-q", "origin", ":claude/x")
+        self.refused("origin has no claude/x")
+
+    def test_a_detached_head_is_refused(self):
+        git(self.wt, "push", "-q", "origin", "claude/x")
+        git(self.wt, "checkout", "-q", "--detach")
+        self.refused("detached HEAD")
+
+    def test_a_repo_without_the_remote_is_refused(self):
+        git(self.wt, "remote", "remove", "origin")
+        self.refused("no remote origin")
+
+
 class ThePushCommand(Repo):
     """#328: a pass before a push ends with the command that pushes the checked commit; nothing else prints one."""
 
@@ -310,6 +341,49 @@ class ThePushCommand(Repo):
     def test_it_names_the_branch_the_push_is_set_to(self):
         git(self.wt, "config", "remote.origin.push", "refs/heads/*:refs/heads/me/*")
         self.assertEqual(self.command(), f"git push origin {self.head}:refs/heads/me/fix")
+
+    def test_a_push_refspec_for_head_names_the_branch(self):
+        git(self.wt, "config", "remote.origin.push", "HEAD:refs/heads/review")
+        self.assertEqual(self.command(), f"git push origin {self.head}:refs/heads/review")
+
+    def test_a_push_of_another_branch_to_the_default_branch_gets_no_command_and_says_why(self):
+        git(self.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        git(self.wt, "config", "push.default", "upstream")
+        r = self.none(0, "--pre-push")
+        self.assertIn("the remote tip of origin/main", r.stderr)  # still the branch compared
+        self.assertEqual(r.stderr.splitlines()[-1], "mech-head: no push command: a push of fix would update main, the "
+                                                    "default branch of origin")
+
+    def test_a_remote_that_names_no_default_branch_gets_no_command_for_main_or_master(self):
+        git(self.remote, "symbolic-ref", "HEAD", "refs/heads/none")
+        for there, given in (("main", False), ("master", False), ("review", True)):
+            with self.subTest(there=there):
+                git(self.wt, "config", "remote.origin.push", f"HEAD:refs/heads/{there}")
+                if given:
+                    self.assertEqual(self.command(), f"git push origin {self.head}:refs/heads/{there}")
+                    continue
+                r = self.none(0, "--pre-push")
+                self.assertEqual(r.stderr.splitlines()[-1], "mech-head: no push command: a push of fix would update "
+                                                            f"{there}, and origin names no default branch")
+
+    def test_the_default_branch_itself_gets_its_command(self):
+        git(self.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        git(self.wt, "checkout", "-q", "main")
+        git(self.wt, "merge", "-q", "--ff-only", "claude/x")
+        self.assertEqual(self.command(), f"git push origin {self.head}:refs/heads/main")
+
+    def test_a_default_branch_that_cannot_be_asked_for_gets_no_command(self):
+        git(self.wt, "config", "push.default", "upstream")
+        real = subprocess.run
+
+        def run(argv, *args, **kw):
+            if "--symref" in argv:
+                return subprocess.CompletedProcess(argv, 128, "", "gone")
+            return real(argv, *args, **kw)
+        with mock.patch("subprocess.run", run):
+            r = self.none(0, "--pre-push")
+        self.assertEqual(r.stderr.splitlines()[-1], "mech-head: no push command: a push of fix would update main, and "
+                                                    "origin did not say whether that is its default branch (gone)")
 
     def test_its_words_are_quoted_for_a_shell(self):
         self.on_branch("fix;$x")

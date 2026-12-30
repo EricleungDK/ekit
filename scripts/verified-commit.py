@@ -62,19 +62,35 @@ def result_head(path):
 def push_target(git):
     """(remote, ref) that a push of the worktree's branch updates; (None, why) on a detached HEAD or with no such
     remote. The upstream need not be it: a branch made from origin/main has main there (#328). git names the push remote
-    and, with a remote.<name>.push refspec, the ref (`@{push}` gives no answer for a branch never pushed). Else
+    (`@{push}` gives no answer for a branch never pushed). The ref is what a remote.<name>.push refspec gives, else
     push.default decides: `upstream` is the upstream's ref, any other value the branch's own name."""
     rc, branch, _ = git("symbolic-ref", "-q", "HEAD")
     if rc != 0:
         return None, "detached HEAD"
     _, remote, _ = git("for-each-ref", "--format=%(push:remotename)", branch)
-    _, ref, _ = git("for-each-ref", "--format=%(push:remoteref)", branch)
     _, names, _ = git("remote")
     remotes = names.split()
     remote = remote or (remotes[0] if len(remotes) == 1 else "origin")  # git's own default
     if remote not in remotes:
         return None, f"no remote {remote}"
-    return remote, ref or upstream_ref(git, branch.removeprefix("refs/heads/"), remote) or branch
+    ref = refspec_ref(git, branch, remote) or upstream_ref(git, branch.removeprefix("refs/heads/"), remote)
+    return remote, ref or branch
+
+
+def refspec_ref(git, branch, remote):
+    """the ref that remote's push refspecs send branch to, "" with none configured. git's format names it only for a
+    source written in full (a pattern, refs/heads/<branch>) and a destination in full. HEAD, a short name and a short
+    destination are read here; no destination, or no refspec for this branch, is the branch's own name."""
+    _, ref, _ = git("for-each-ref", "--format=%(push:remoteref)", branch)
+    if ref.startswith("refs/"):
+        return ref
+    name = branch.removeprefix("refs/heads/")
+    _, specs, _ = git("config", "--get-all", f"remote.{remote}.push")
+    for spec in specs.splitlines():
+        src, _, dst = spec.removeprefix("+").partition(":")
+        if src in ("HEAD", "@", name, f"heads/{name}", branch):
+            return dst if dst.startswith("refs/") else f"refs/heads/{dst or name}"
+    return ref or (branch if specs else "")
 
 
 def upstream_ref(git, branch, remote):
@@ -102,6 +118,17 @@ def remote_tip(git):
     return (name, tips[0]) if tips else (f"{remote} has no {short}", None)
 
 
+def other_upstream(git):
+    """words that name the branch's upstream when that has another name than the branch, else "": where someone who
+    pushed with `git push -u origin fix:review` looks for the commit"""
+    _, branch, _ = git("symbolic-ref", "-q", "HEAD")
+    name = branch.removeprefix("refs/heads/")
+    _, ref, _ = git("config", f"branch.{name}.merge")
+    if ref in ("", branch):
+        return ""
+    return f"; the upstream of {name} is {git('config', f'branch.{name}.remote')[1]}/{ref.removeprefix('refs/heads/')}"
+
+
 def git_in(worktree, run):
     """git(*args) in worktree: (exit code, stdout, stderr), both stripped"""
 
@@ -117,8 +144,9 @@ def verify(a, run):
 
 
 def compare(head, a, run):
-    """verify for a result whose head is known: a.worktree, a.expect and a.allow_behind as main's flags. Prints the
-    verdict line; exit 0 or 1 as main's, a Refusal for no answer."""
+    """verify for a result whose head is known: a.worktree, a.expect and a.allow_behind as main's flags; a.pushed: a
+    branch that is not pushed is refused (mech-head --pushed). Prints the verdict line; exit 0 or 1 as main's, a Refusal
+    for no answer."""
     git = git_in(a.worktree, run)
     rc, wt_head, err = git("rev-parse", "--verify", "HEAD")
     if rc != 0:
@@ -136,6 +164,9 @@ def compare(head, a, run):
         print(f"refused: the worktree's head {wt_head} is not the result's head {head}")
         return 1
     name, tip = remote_tip(git)
+    if tip is None and a.pushed:
+        print(f"refused: {head} is not pushed ({name}{other_upstream(git)})")
+        return 1
     if tip is None:
         print(f"verified: {head} is {is_}; not pushed ({name})")
         return 0
@@ -165,6 +196,7 @@ def main(argv, run=run_cmd):
                    help="the remote tip may be an ancestor of the result's head (fixes not pushed yet)")
     p.add_argument("--expect", metavar="SHA",
                    help="the head the review request names: it must be the result's head too (#78)")
+    p.set_defaults(pushed=False)  # here "not pushed" is a pass
     a = p.parse_args(argv)
     try:
         return verify(a, run)
