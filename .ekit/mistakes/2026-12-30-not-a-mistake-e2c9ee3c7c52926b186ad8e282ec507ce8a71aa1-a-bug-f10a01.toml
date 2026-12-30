@@ -1,0 +1,6 @@
+result = "Not a mistake: e2c9ee3c7c52926b186ad8e282ec507ce8a71aa1: a bug of the round-2 design (--no-merges dropped an entry first committed in the branch's own merge commit), named as a trade-off in its report; review found it, no step was skipped"
+mistake = "a bug of the round-2 design (--no-merges dropped an entry first committed in the branch's own merge commit), named as a trade-off in its report; review found it, no step was skipped"
+evidence = ""
+rounds = ["e2c9ee3c7c52926b186ad8e282ec507ce8a71aa1"]
+date = "2026-12-30"
+branch = "claude/project-thread-50rj6z-gate"
