@@ -95,10 +95,11 @@ def alternates(objects):
 
 def shared_dir(gd):
     """The git dir all checkouts of a repo share, from the git dir `gd` of one of them, as bytes: a linked worktree's
-    names it in its `commondir` file; the main checkout's, which has none, is the shared one itself."""
+    names it in its `commondir` file; the main checkout's, which has none, is the shared one itself. Whitespace at
+    the end is git's newline alone: git writes `../..` here, and names a worktree's git dir with none at its end."""
     try:
         with open(os.path.join(gd, b"commondir"), "rb") as f:
-            return os.path.join(gd, f.read().rstrip(b"\r\n"))
+            return os.path.join(gd, f.read().rstrip())
     except OSError:
         return gd
 
@@ -109,7 +110,7 @@ def linked_at(path, shared):
     spelling of the path will do, and a worktree that was deleted or moved by hand is judged by what is there now."""
     try:
         with open(os.path.join(path, b".git"), "rb") as f:
-            gd = os.path.join(path, f.read().rstrip(b"\r\n")[len(b"gitdir: "):])
+            gd = os.path.join(path, f.read().rstrip()[len(b"gitdir: "):])
         return os.path.samefile(shared_dir(gd), shared)
     except OSError:
         return False

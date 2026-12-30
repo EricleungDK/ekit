@@ -201,6 +201,13 @@ class TestTreeHash(TreeHashCase):
             self.hash()
         self.assertEqual((stop.exception.code, err.getvalue()), (3, "cannot hash the working tree: fatal: add died\n"))
 
+    def test_a_repo_with_no_commit_inside_is_left_out_and_the_other_files_count(self):
+        """git cannot add it, for any user, root too: a file no one but its owner may read would not stop root"""
+        write(self.repo, "z.txt", "after it\n")
+        without = self.hash()
+        git(self.repo, "init", "-q", "unborn")
+        self.assertEqual(self.hash(), without)
+
     def test_a_git_killed_by_a_signal_is_exit_3_at_each_step(self):
         real = subprocess.run
         write(self.repo, "m.pyc", "b\n")  # so that update-index runs too
@@ -331,7 +338,7 @@ class TestTreeHashInnerWorktrees(TreeHashCase):
 
     def test_a_worktree_in_any_folder_never_changes_the_hash(self):
         alone = self.hash()
-        for name in (".claude/worktrees/w", "top", "with a space/w 1", "caf\u00e9/\u6a39"):
+        for name in (".claude/worktrees/w", "top", "with a space/w 1", "caf\u00e9/\u6a39", "a\ttab"):
             with self.subTest(name):
                 wt = self.linked(name)
                 self.assertEqual(self.hash(), alone)
