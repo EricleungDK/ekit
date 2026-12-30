@@ -253,6 +253,12 @@ class NextStep(unittest.TestCase):
             (call, 3, "refused: the worktree's head x is not the result's head y", refused),
             (call + ["--pushed"], 3, "refused: the remote tip of origin/x y is not the result's head z",
              refused + " Until it passes, no push counts as verified."),
+            ([*call, "--pushed"], 3, f"refused: {'a' * 40} is not pushed (origin has no fix; the upstream of fix is "
+                                     "origin/main)\n",
+             "the branch is not pushed, as the line above says. Run this call with `--pre-push` in place of "
+             "`--pushed`: a pass ends with the push command, or says why there is none. Push with it, then run this "
+             "call again. A detached HEAD or a missing remote gets no command: check the branch out or add the remote "
+             "first. Until this call passes, no push counts as verified."),
             (call, 4, "refused: cannot ask origin for x's tip: offline",
              "the check could not tell which commit this is: the line above says why (a remote that cannot be asked, a "
              "head that names no commit, a path that is no git worktree). Fix that and run the same call again; until "

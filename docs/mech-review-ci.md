@@ -915,7 +915,7 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - Its result goes to stdout only for the named head:
     - exit 0 (no fail entry) or 1 (a fail entry);
     - 2 no result;
-    - 3 refused (another commit, both named);
+    - 3 refused (another commit, both named; with `--pushed` also a branch that is not pushed; or an open mistake, below);
     - 4 cannot tell (the head names no commit, no git worktree, a remote that cannot be asked); on 3 and 4 nothing on stdout.
   - With `--pre-push` (the call before a push) or `--pushed`, a verified head is then refused (exit 3) while the worktree holds an open mistake (an `Open mistake:` of `ekit report`; here the log is HEAD's: a result not committed closes none, and a `Mistake:` HEAD holds is open whatever the working tree did to it), each named as `refused: Open mistake: <sha>: <line>`;
     - through the entry its `[ekit] Next:` line says to run mistake-to-check on each, record its result with `rule-line --round <sha>`, commit it and run the call again.
@@ -928,7 +928,8 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - Through the entry, exit 1, 2 (no result), 3 and 4 each add an `[ekit] Next:` line:
     - the fail entries go back with the review's must-fix findings;
     - no result names each case (one call per planned stack; a project auto cannot settle is never picked; a stack without mech checks is verification debt);
-    - a refusal means no review and goes back to the agent;
+    - a refusal for another commit means no review and goes back to the agent;
+    - a refusal for a branch that is not pushed says to push it, with the command the `--pre-push` call ends with, and to run the call again;
     - a check that could not be made is fixed and rerun, never sent to the agent.
   - orchestrate-agent runs it for every review request and push, and lists none of its exit codes.
 

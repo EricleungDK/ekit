@@ -271,6 +271,12 @@ class AfterThePush(Repo):
     def test_a_branch_never_pushed_is_refused(self):
         self.refused("origin has no claude/x")
 
+    def test_through_the_entry_the_next_line_says_to_push(self):
+        r = _kit.run_cli(["mech-head", "--repo", self.wt, "--base", self.base, "--head", self.head, "--pushed"],
+                         main=ekit.main)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("[ekit] Next: the branch is not pushed, as the line above says.", r.stderr)
+
     def test_an_upstream_of_another_name_is_named(self):
         git(self.wt, "push", "-q", "-u", "origin", "claude/x:review")
         self.refused("origin has no claude/x; the upstream of claude/x is origin/review")
