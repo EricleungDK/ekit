@@ -1500,6 +1500,16 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
     return again, atext, _run_stopped(again, atext, ends)
 
 
+def _or_gone(ask, gone, run, unproved, ended):
+    """ended ((rc, text, stop) of a `mutmut run`, as _rerun_clean gives it), or gone in place of its stop when mutmut is
+    not installed: asked when nothing before the run showed that mutmut starts (unproved) and its end does not either."""
+    rc, text, _ = ended
+    if unproved and ask.missing(sure=not (_listed(rc, text) or MUTATING in text)):
+        run.clear()  # as when it was asked first
+        return rc, text, gone
+    return ended
+
+
 def _run_stopped(rc, text, normal_ends, shard=None, tests=None):
     """(check, entries) when a `mutmut run` ended with nothing to read, else None. normal_ends: the messages an exit 1
     may carry and still be a result (the LIST_ONLY step ends on mutmut's no-match error). tests (a list: the R3 check's
@@ -1967,6 +1977,12 @@ def load_stats(src, crate, key, paths=()):
     return None
 
 
+def _handed(tracked, crate, paths, version):
+    """true when mutmut's files in crate list the mutants of paths before mutmut ran there: the baseline's, put there by
+    load_stats. Not when the repo tracks a `mutants` (tracked): the files may be its own."""
+    return not tracked and mutmut_results.printed(crate, paths, version)
+
+
 def _no_constant(name):
     raise ValueError(f"{name} in mutmut's stats")
 
@@ -2109,18 +2125,20 @@ class Mutmut:
             t0 = time.monotonic()
             base = shlex.split(cmd)
             paths = [_crate_path(project_dir, f) for f in files]
+            tracked = os.path.lexists(os.path.join(crate, "mutants"))
             if stats_in is not None:
                 run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
-            # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
-            rc, text, stop = _rerun_clean(runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget,
-                                          t0, t0, shard, run, "the listing's")
+            # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches.
+            # Not run when the baseline's files say what it would: step 2 does the rest of it again anyway (#341)
+            handed = _handed(tracked, crate, paths, version)
+            ended = (1, NO_MATCH, None) if handed else _rerun_clean(
+                runner, base + ["run", LIST_ONLY], crate, budget, (EARLY, NO_MATCH), budget, t0, t0, shard, run,
+                "the listing's")
             if shard:  # a shard's fixed cost: its listing, with the stats run in it when none was handed over (#130)
                 run["listing_s"] = round(time.monotonic() - t0, 2)
-            if ask.missing(sure=not _listed(rc, text)):
-                run.clear()  # as when it was asked first
-                return gone
+            rc, text, stop = _or_gone(ask, gone, run, True, ended)
             if stop:
                 return stop
             ranks = MutantFiles(crate, paths)  # each mutant's edit: its risk
@@ -2157,8 +2175,9 @@ class Mutmut:
                 filters = touched if len(own) == len(inside) else [_glob_escape(n) for n in own]
                 now = None if budget is None else time.monotonic()
                 left = None if budget is None else max(1.0, budget - (now - t0))
-                rc, text, stop = _rerun_clean(runner, base + ["run"] + filters, crate, left, (EARLY,), budget, t0, now,
-                                              shard, run, "the mutants run's")
+                rc, text, stop = _or_gone(ask, gone, run, handed, _rerun_clean(
+                    runner, base + ["run"] + filters, crate, left, (EARLY,), budget, t0, now, shard, run,
+                    "the mutants run's"))
                 if stop:
                     return stop
             wall = time.monotonic() - t0
