@@ -149,6 +149,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Rust test names (#297): done: R1 and R4 ask cargo for a test by its full name, which the `mod` lines from the crate root to its file give; when none lead there (`#[path]`, a macro) the test did not run, and no other file's test passes for it; [CI doc](mech-review-ci.md#r1-and-r4-runner).
 
+- R3 vitest run (#321): done: a mutant's vitest run stops at the first failed test, with vitest 1.0.0 or newer and no Stryker config of the repo's own; every other run goes to its end as before; [CI doc](mech-review-ci.md#typescript-r3-stryker).
+
 ## Contents
 
 1. [Good test](#1-good-test)

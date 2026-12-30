@@ -740,7 +740,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 ### TypeScript R3 (Stryker)
 
 - Stryker 10.0.0 breaks only changed lines and runs your tests. `Killed` is caught. `Survived` and `NoCoverage` (no test reaches the mutant) are MISSED. `Timeout`, `CompileError`, `RuntimeError`, `Ignored` and `Pending` are neither. Class methods are mutated like other lines.
-- **vitest without a Stryker config:** the whole suite runs for each mutant.
+- **vitest without a Stryker config:** each mutant gets a run of the whole suite, which stops at the first failed test (vitest 1.0.0 and newer; an older one runs to the end).
 - **jest without a Stryker config:** Stryker's jest plugin runs, for each mutant, only the tests that reach it.
 - **Your own Stryker config** (`stryker.conf.*`, `stryker.config.*`) is kept, the test runner included. ekit sets only the lines to mutate, the reporter and the timeout, on the command line, which wins over the file. The report must stay at Stryker's default place, `reports/mutation/mutation.json`; if you move it (`jsonReporter.fileName`), R3 is `n/a (env)`. So is a missing or unreadable report.
 - `mutant-timeout` sets Stryker's `timeoutMS`: 120 seconds when you leave it empty.
@@ -754,7 +754,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 **What to do when TypeScript's R3 is [`partial`](#partial) on a budget hit**, in this order:
 
 1. Make the PR smaller: fewer changed lines, fewer mutants. The total in the note says how many there are.
-2. Make the suite faster. With vitest it runs once per mutant, so its time multiplied by the number of mutants in a shard must fit `mutation-budget`.
+2. Make the suite faster. With vitest it runs once per mutant, up to the first failed test, so its time multiplied by the number of mutants in a shard should fit `mutation-budget`.
 3. Raise `mutation-budget` last, or lower `max-mutants`, so that the riskiest mutants finish and give a result.
 
 ### Limits
@@ -770,7 +770,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 - **Outcomes.** A filter that runs nothing reads `none`, never a pass, even at exit 0. A file that does not load reads `build`.
 - **Lines.** Each run of changed lines becomes a `--mutate file:start-end` range. Stryker mutates only what is fully inside a range, so the MISSED list is the diff. A mutant outside is counted in the note and is not a fail.
 - **Stryker's version.** When `mutants-cmd` is the absolute path of a Stryker 10.0.0 installed by npm, as the workflow passes it, ekit reads the version from that install. It starts `stryker --version` for any other command, and when nothing else shows that Stryker starts: no listing, no line to run, no test runner or no report. No version there makes R3 `n/a (env)`.
-- **vitest config.** ekit writes a temporary `stryker.conf.json` into the worktree, never into your checkout. It runs `npx --no-install vitest run` per mutant with `coverageAnalysis: off`. Stryker's vitest plugin (`@stryker-mutator/vitest-runner` 10.0.0) is not used, because on vitest 5.0.5 it completes no test nested in `describe` (4.1.12 works).
+- **vitest config.** ekit writes a temporary `stryker.conf.json` into the worktree, never into your checkout. It runs `npx --no-install vitest run --bail 1` per mutant with `coverageAnalysis: off`: Stryker reads the exit code alone, and the first failed test has settled it. `--bail 1` is left out when `node_modules/vitest/package.json` names a version below 1.0.0 or none, since vitest 0.30 ends with an error on it. Stryker's vitest plugin (`@stryker-mutator/vitest-runner` 10.0.0) is not used, because on vitest 5.0.5 it completes no test nested in `describe` (4.1.12 works).
 - **jest** runs with `--testRunner jest`: the plugin, with coverage per test, checked on nested `describe`s.
 - **Not covered** is read from the report: `coveredBy` set, `testsCompleted` 0 and status `Survived` mean that the runner did not run the tests.
 - **Budget.** When the report is missing on a budget hit, the total is the number of mutants listed before the run ([R3 cap, risk order and shards](#r3-cap-risk-order-and-shards)), or the one in Stryker's log when there was no listing.

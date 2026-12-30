@@ -41,7 +41,7 @@ from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
-from .stack import PY_TEST_FILE, ts_runner
+from .stack import PY_TEST_FILE, installed_version, ts_runner
 
 DEFAULT_CMD = "cargo mutants"
 PROBE_TIMEOUT = 120  # seconds for `cargo mutants --version`
@@ -2291,6 +2291,19 @@ VITEST_STRYKER_CONFIG = {"testRunner": "command", "commandRunner": {"command": "
                          "thresholds": {"break": None}}
 
 
+VITEST_BAILS = re.compile(r"[1-9]\d*\.\d")  # 1.0.0 and newer take --bail; 0.30 ends with an error on it
+
+
+def vitest_config(crate):
+    """the temp config for the vitest installed in crate: a mutant's run stops at its first failed test (#321). Stryker's
+    command runner reads the exit code alone, and that test has settled it. A vitest not known to take --bail runs its
+    whole suite."""
+    config = dict(VITEST_STRYKER_CONFIG)
+    if VITEST_BAILS.match(installed_version(crate, "vitest")):
+        config["commandRunner"] = {"command": config["commandRunner"]["command"] + " --bail 1"}
+    return config
+
+
 def _write_stryker_config(crate, config):
     """the temp config in the worktree's crate dir (the caller's checkout is never written; the repo has no config)."""
     with open(os.path.join(crate, "stryker.conf.json"), "w", encoding="utf-8") as f:
@@ -2650,7 +2663,7 @@ class Stryker:
                                        str((STRYKER_TIMEOUT if mutant_timeout is None else mutant_timeout) * 1000)]
             if config is None:
                 if runner_name == "vitest":
-                    _write_stryker_config(crate, VITEST_STRYKER_CONFIG)
+                    _write_stryker_config(crate, vitest_config(crate))
                 else:
                     argv += ["--testRunner", runner_name]
             t0 = time.monotonic()
