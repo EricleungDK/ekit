@@ -1,0 +1,6 @@
+result = "No check: put example test functions under tests/ as .py files, so ekit took them for tests: worth its upkeep: R4 of ekit mech-head already fails on it before the review, and a suffix of its own is the fix"
+mistake = "put example test functions under tests/ as .py files, so ekit took them for tests: worth its upkeep: R4 of ekit mech-head already fails on it before the review, and a suffix of its own is the fix"
+evidence = "ekit mech-head on a2f463f9: R4-61068f0d fail, tests/fixtures/clock/267_after.py does not build at head"
+rounds = ["d3dbbba1421d945a8eb330d36f277559e1e83001"]
+date = "2026-12-30"
+branch = "claude/ticket-325-clock-check"
