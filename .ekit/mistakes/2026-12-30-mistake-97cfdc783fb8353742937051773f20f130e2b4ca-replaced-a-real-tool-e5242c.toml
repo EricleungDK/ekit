@@ -1,0 +1,6 @@
+result = "Mistake: 97cfdc783fb8353742937051773f20f130e2b4ca: replaced a real tool in tests with a stand-in on another path than CI's machine takes, so two breaks main caught went unseen; a stand-in answers as the tool does on CI."
+mistake = "replaced a real tool in tests with a stand-in on another path than CI's machine takes, so two breaks main caught went unseen; a stand-in answers as the tool does on CI."
+evidence = ""
+rounds = ["97cfdc783fb8353742937051773f20f130e2b4ca"]
+date = "2026-12-30"
+branch = "claude/loop-329-stand-in-gh"

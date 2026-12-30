@@ -1,0 +1,6 @@
+result = "No check: replaced a real tool in tests with a stand-in that answers otherwise than the tool does on CI: decidable: whether a stand-in's words and exit codes match the real tool's needs the tool's own answer and a judgment; breaks tried on main and branch are what finds it"
+mistake = "replaced a real tool in tests with a stand-in that answers otherwise than the tool does on CI: decidable: whether a stand-in's words and exit codes match the real tool's needs the tool's own answer and a judgment; breaks tried on main and branch are what finds it"
+evidence = "breaks tried by the two reviews of PR #330, at a988f333 and 1af90f9"
+rounds = ["97cfdc783fb8353742937051773f20f130e2b4ca", "a9eaddb3da1f54bd27a0675f0c7924e80e8024c7"]
+date = "2026-12-30"
+branch = "claude/loop-329-stand-in-gh"

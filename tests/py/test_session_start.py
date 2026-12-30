@@ -18,6 +18,22 @@ ss = _kit.load("session-start")
 launcher = _kit.load("launcher")
 
 
+def stand_in_gh(tmp):
+    """(a folder in tmp with a `gh` that refuses at once, with the words and exit codes of the real one with no sign-in,
+    and the file it writes what it is asked to). The machine's own can ask GitHub over the network at each session start
+    (#329)."""
+    folder = os.path.join(tmp, "bin")
+    os.mkdir(folder)
+    with open(os.path.join(folder, "gh"), "w") as f:
+        f.write('#!/bin/sh\necho "$@" >>"${0%/*}/asked"\nif [ "$1" = auth ]; then\n'
+                '  echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2\n  exit 1\nfi\n'
+                'echo "To get started with GitHub CLI, please run:  gh auth login" >&2\n'
+                'echo "Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token." >&2\n'
+                'exit 4\n')
+    os.chmod(f.name, 0o755)
+    return folder, os.path.join(folder, "asked")
+
+
 class Context(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -25,8 +41,9 @@ class Context(unittest.TestCase):
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
         os.mkdir(self.repo)
         subprocess.run(["git", "init", "-q", self.repo], check=True)
+        gh, self.asked = stand_in_gh(os.path.realpath(tmp.name))
         env = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(tmp.name), "state"),
-                                           "EKIT_PY": "py -3"})
+                                           "EKIT_PY": "py -3", "PATH": gh + os.pathsep + os.environ["PATH"]})
         env.start()
         self.addCleanup(env.stop)
         self.addCleanup(self.join_left_running)  # first out, before the tmp dir and the env go: on a failure too
@@ -65,6 +82,12 @@ class Context(unittest.TestCase):
         ctx = self.context()
         self.assertIn(f"[ekit] Preflight (this env):\nos: {_kit.load('preflight').os_name()}", ctx)
         self.assertNotIn("â", ctx)  # UTF-8 read as cp1252 on Windows
+
+    def test_the_gh_a_session_start_asks_is_the_stand_in(self):  # #329
+        ctx = self.context()
+        with open(self.asked) as f:
+            self.assertEqual(f.read(), "auth status\napi rate_limit\n")
+        self.assertIn("\n⚠ gh: not authed → user runs: ! gh auth login\n", ctx)
 
     def test_the_always_on_rules_stay(self):
         ctx = self.context()
