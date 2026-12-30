@@ -9,10 +9,11 @@ A place is one of four, in the test itself or in a string of it (code or shell t
   ACTS      in a string: a sleep of 1 second or more, and something after it: `sleep 3; echo late`. One of STILL seconds
             or more is a stub that stands still until it is stopped: what comes after it never runs
   WAITS     in the test itself: `sleep(1)` or longer
-  SHORT     in the test itself: under a second as the time limit of wait, join, communicate or a subprocess.run. The
+  SHORT     in the test itself: under a second as the time limit of a call named as in LIMITED, whoever's it is. The
             source does not say what is waited for: a thread or an event counts as a process does
-Not a place: a wait inside a `while` loop (it waits until something has happened), CPU time (time.process_time), the age
-of a file (`time.time() - 7200`: no moment is taken off), a limit or a sleep that is not written as a number.
+Not a place: a wait in a loop that waits until something has happened (`while`, or a `for` with a `break` or `return`),
+CPU time (time.process_time), the age of a file (`time.time() - 7200`: no moment is taken off), a limit or a sleep that
+is not written as a number.
 """
 import ast
 import glob
@@ -35,8 +36,10 @@ MINUS = re.compile(rf"({READ}|[\w.]+)\s*-\s*([\w.]+)")
 SLEEP = re.compile(r"\bsleep(?:\(\s*|[ \t]+)(\d+(?:\.\d+)?)\b(?:\s*\))?")
 # what follows a sleep: a separator (after a comment, if any), then no closing bracket, quote or word
 THEN = re.compile(r"[ \t]*(?:#[^\n]*)?(?:;|&&|\n)\s*(?!(?:done|fi|esac)\b)[^\s)}\]'\"`;]")
-WHILE = re.compile(r"\b(?:while|until)\b(?!.*\bdone\b)")
+LOOP = re.compile(r"\b(?:while|until|for)\b(?!.*;\s*done\b)")  # the head of a loop its line does not end
+INNER = re.compile(r"\n([ \t]*)(?:while|until|for)\b.*(?:\n\1[ \t]+.*)*")  # a loop in a loop's block, all its lines
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+LOOPS = (ast.While, ast.For, ast.AsyncFor)
 # the calls that take a time limit, and its position among their arguments
 LIMITED = {"wait": 0, "join": 0, "communicate": 1, "run": None, "check_call": None, "check_output": None}
 
@@ -56,15 +59,27 @@ def holder(node):
     return ast.unparse(node.value if isinstance(node, ast.Subscript) else node)
 
 
+def ends_early(loop):
+    """whether it waits until something has happened: a while, or a for with a break or return of its own"""
+    left = [(node, True) for node in loop.body]
+    while left:
+        node, own = left.pop()
+        if isinstance(node, ast.Return) or own and isinstance(node, ast.Break):
+            return True
+        if not isinstance(node, FUNCTIONS):
+            left += [(child, own and not isinstance(node, LOOPS)) for child in ast.iter_child_nodes(node)]
+    return isinstance(loop, ast.While)
+
+
 def walk(tree):
-    """[(node, whether a while loop of its own function is around it)], but for docstrings, and for the pieces of an
+    """[(node, whether such a loop of its own function is around it)], but for docstrings, and for the pieces of an
     f-string, which in_text gets as one text"""
     out, left = [], [(tree, False)]
     while left:
         node, loop = item = left.pop()
         out.append(item)
         skip = ast.Constant if isinstance(node, (ast.Expr, ast.JoinedStr)) else ()
-        loop = isinstance(node, ast.While) or loop and not isinstance(node, FUNCTIONS)
+        loop = isinstance(node, LOOPS) and ends_early(node) or loop and not isinstance(node, FUNCTIONS)
         for field in node._fields:
             child = getattr(node, field, None)
             for one in child if isinstance(child, list) else (child,):
@@ -92,17 +107,28 @@ def moments(nodes):
     return names
 
 
-def in_while(text, at):
-    """whether text[at] is in a while loop: on the loop's own line, or in the block indented under it"""
-    *above, line = text[:at].split("\n")
-    if WHILE.search(line):
+def until_something(text, head, at, end):
+    """whether the loop with this head, whose block goes on from text[at] to the first match of end, waits until
+    something has happened: a while or until, or a for with a break or return of its own"""
+    stop = re.compile(end).search(text, at)
+    block = text[head.end():stop.start() if stop else len(text)]
+    return (head[0] != "for" or re.search(r"\breturn\b", block) is not None
+            or re.search(r"\bbreak\b", INNER.sub("", block)) is not None)
+
+
+def in_loop(text, at):
+    """whether text[at] is in such a loop: on the loop's own line, or in the block indented under it"""
+    start = text.rfind("\n", 0, at) + 1
+    indent = re.compile(r"[ \t]*").match(text, start).end() - start
+    head = LOOP.search(text, start, at)
+    if head and until_something(text, head, at, rf";\s*done\b|\n[ \t]{{0,{indent}}}(?=\S)"):
         return True
-    indent = len(line) - len(line.lstrip())
-    for line in reversed(above):
-        if line.strip() and len(line) - len(line.lstrip()) < indent:
-            if WHILE.match(line.lstrip()):
+    for line in reversed(list(re.finditer(r"^([ \t]*)(?=\S).*", text[:start], re.M))):
+        if len(line[1]) < indent:
+            indent = len(line[1])
+            head = LOOP.match(text, line.end(1), line.end())
+            if head and until_something(text, head, line.end(), rf"\n[ \t]{{0,{indent}}}(?=\S)"):
                 return True
-            indent = len(line) - len(line.lstrip())
     return False
 
 
@@ -112,7 +138,7 @@ def in_text(text):
     out = [(m, MEASURES) for m in (MINUS.finditer(text) if given else ())
            if m[2] in given and (m[1] in given or re.fullmatch(READ, m[1]))]
     return out + [(m, ACTS) for m in SLEEP.finditer(text)
-                  if 1 <= float(m[1]) < STILL and THEN.match(text, m.end()) and not in_while(text, m.start())]
+                  if 1 <= float(m[1]) < STILL and THEN.match(text, m.end()) and not in_loop(text, m.start())]
 
 
 def in_call(call):

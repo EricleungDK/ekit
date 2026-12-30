@@ -2,7 +2,8 @@
 what a place is). Such a test turns red on a slow machine, although the code is fine: 5 of the 6 red Mac runs from 26
 to 29 December 2026 (#325). A number only goes down, with the place it counted.
 
-The examples are in tests/fixtures/clock/, not here: text here counts as this file's own."""
+The examples are in tests/fixtures/clock/, not here: text here counts as this file's own. They do not end in .py: ekit
+would take their test functions for tests and run them."""
 import os
 import re
 import shutil
@@ -46,7 +47,7 @@ class Suite(unittest.TestCase):
 
 class Rule(unittest.TestCase):
     def test_each_form_counts_or_not_as_the_examples_say(self):
-        source = example("rule.py")
+        source = example("rule.example")
         said = [(n, getattr(clock, kind)) for n, line in enumerate(source.split("\n"), 1)
                 for kind in re.findall(r"[A-Z]+", line.rpartition("  # ")[2] if "  # " in line else "")]
         self.assertEqual(clock.places(source), said)
@@ -55,8 +56,8 @@ class Rule(unittest.TestCase):
         for issue, was in (("267", [clock.MEASURES]), ("293", [clock.MEASURES] * 2), ("307", [clock.SHORT]),
                            ("309", [clock.ACTS] * 2)):
             with self.subTest(issue=issue):
-                self.assertEqual([kind for _, kind in clock.places(example(f"{issue}_before.py"))], was)
-                self.assertEqual(clock.places(example(f"{issue}_after.py")), [])
+                self.assertEqual([kind for _, kind in clock.places(example(f"{issue}_before.example"))], was)
+                self.assertEqual(clock.places(example(f"{issue}_after.example")), [])
 
     def test_a_stub_stands_still_for_as_long_as_the_kit_says(self):
         self.assertEqual(clock.STILL, _kit.LONG)
@@ -67,7 +68,7 @@ class Complaints(unittest.TestCase):
         """the complaints about a suite of one file with one place, in a folder of tests/py/"""
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, "tests", "py", "sub"))
-            shutil.copy(os.path.join(EXAMPLES, "307_before.py"),
+            shutil.copy(os.path.join(EXAMPLES, "307_before.example"),
                         os.path.join(root, "tests", "py", "sub", "test_new.py"))
             return clock.complaints(clock.suite(root), numbers)
 

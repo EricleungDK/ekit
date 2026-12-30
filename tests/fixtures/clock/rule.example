@@ -64,9 +64,59 @@ ends = "echo out; sleep 5"
 ends = "(sleep 5) & wait"
 short = "sleep 0.2; echo soon"
 ends = "for i in 1 2 3; do echo $i; sleep 1; done"
+shell = "for i in 1 2 3; do sleep 1; echo $i; done"  # ACTS
+shell = "for i in $(seq 30); do [ -e go ] && break; sleep 0.1; done; sleep 2; echo there"  # ACTS
+shell = "for i in 1 2 3; do sleep 1; echo $i; done; while :; do [ -e go ] && break; done"  # ACTS
 stands_still = "sleep 30; echo never"
 waits_for_a_file = "until [ -e go ]; do sleep 1; done; echo there"
 waits_for_a_file = "while ! [ -e go ]; do sleep 1; echo not yet; done"
+waits_for_a_file = "for i in $(seq 30); do sleep 1; [ -e go ] && break; done; echo there"
+waits_for_a_file = """
+for i in $(seq 30); do
+  sleep 1
+  [ -e go ] && break
+done
+echo there
+"""
+waits_for_a_file = """
+for i in $(seq 30); do
+  for f in *; do cat $f; done
+  sleep 1
+  [ -e go ] && break
+done
+while ! [ -e go ]; do
+  poll
+done
+sleep 1  # ACTS
+echo there
+"""
+waits_in_python = """
+while not done: time.sleep(1); look()
+for _ in range(30):
+    if done:
+        break
+    time.sleep(1)
+for _ in range(30):
+    time.sleep(1)
+    if done:
+        break
+for one in all:
+    time.sleep(1)  # ACTS
+    for other in one:
+        if other:
+            break
+for one in all:
+    time.sleep(1)  # ACTS
+    start(one)
+while busy():
+    if done: break
+def ready():
+    for _ in range(30):
+        time.sleep(1)
+        for one in all:
+            if there(one):
+                return True
+"""
 
 time.sleep(1)  # WAITS
 sleep(2.5)  # WAITS
@@ -75,6 +125,30 @@ while busy():
 
     def slow():
         time.sleep(5)  # WAITS
+for _ in range(30):
+    if os.path.exists(go):
+        break
+    time.sleep(1)
+for one in all:
+    time.sleep(1)  # WAITS
+    for other in one:
+        if other:
+            break
+for one in all:
+    time.sleep(1)  # WAITS
+
+    def stop():
+        return
+
+
+def ready():
+    for _ in range(30):
+        for one in all:
+            if there(one):
+                return True
+        time.sleep(1)
+
+
 time.sleep(0.5)
 time.sleep(secs)
 
@@ -85,6 +159,12 @@ thread.join(.9)  # SHORT
 subprocess.run(["x"], timeout=0.5)  # SHORT
 while proc.poll() is None:
     thread.join(0.05)
+for _ in range(100):
+    if done.wait(0.1):
+        break
+for thread in threads:
+    thread.join(0.1)  # SHORT
+parser_cmd.run(argv, timeout=0.2)  # SHORT
 proc.wait()
 proc.wait(timeout=0)
 proc.wait(timeout=1)
