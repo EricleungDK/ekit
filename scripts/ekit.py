@@ -220,6 +220,11 @@ def mech_head_step(c):  # #184: orchestrate-agent lists no exit code of mech-hea
         return (f"run the mistake-to-check skill on each open mistake above, record its result with `{c.entry} "
                 f"rule-line --repo {c.repo} --round <sha> '<result>'`, commit it (a result not committed does not count), "
                 f"then run this again. Until it passes, no push.")
+    if c.rc == 3 and " is not pushed (" in c.said:  # printed with --pushed only
+        return ("the branch is not pushed, as the line above says. Run this call with `--pre-push` in place of "
+                "`--pushed`: a pass ends with the push command, or says why there is none. Push with it, then run this "
+                "call again. A detached HEAD or a missing remote gets no command: check the branch out or add the "
+                "remote first. Until this call passes, no push counts as verified.")
     if c.rc == 3:
         pushed = " Until it passes, no push counts as verified." if "--pushed" in c.args else ""
         return ("the result is not the named head's: no review. Send the refusal line above, verbatim, to the agent "
