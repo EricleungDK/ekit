@@ -1,0 +1,6 @@
+result = "Mistake: 542206d1ca67626ac06a3e7a170c5388ba712faa: named a helper in a file under tests/ `test`, so the engine and pytest collect it as a test and call it without its arguments: R4 failed"
+mistake = "named a helper in a file under tests/ `test`, so the engine and pytest collect it as a test and call it without its arguments: R4 failed"
+evidence = ""
+rounds = ["542206d1ca67626ac06a3e7a170c5388ba712faa"]
+date = "2026-12-30"
+branch = "claude/ticket-324-rust-setups"
