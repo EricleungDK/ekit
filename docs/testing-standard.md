@@ -153,6 +153,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Extra work after the first review (#326): done: `ekit rounds` ends a `continue` with the keys to send and says that any other remark goes into the finish report; `ekit mech-head` notes the branch's first verified head, and `ekit report` prints an `Extra after review:` line for each later commit of the branch's own line without a `round:`, `mech:` or `finding:` line, merges and commits of the mistake log alone aside; extra work inside a fix commit is not seen; [CI doc](mech-review-ci.md#developer-machine).
 
+- Inner worktrees (#327): done: a worktree of the repo inside the checkout, in any folder, is no part of the tree hash, so the checkout's passes outlive it and its commits; a clone and a submodule count by their commit; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)
@@ -171,7 +173,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 | Public interface | Call the public API, CLI or endpoint; assert observable output; never private helpers. |
 | One behaviour | One per test; several asserts on one result are fine. |
 | Spec-like name | Names the behaviour: `rejects_empty_title`, not `test_3` or `test_helper`. |
-| Deterministic | No wall clock, network, unseeded random or order dependence. |
+| Deterministic | No wall clock, network, unseeded random or order dependence. Wait for a signal (a file, a line of output, the end of a process) or count CPU time, never seconds on the clock; ekit's own suite checks this (`tests/clock.py`). |
 | Fast | Unit tests in milliseconds; justify a slow one in a comment. |
 | Mocks at boundaries | Mock network, clock, filesystem, process, paid APIs; never own modules. Prefer a fake (in-memory store). |
 | No logic | No `if`, loops or computed expectations; table rows (data) are fine. |

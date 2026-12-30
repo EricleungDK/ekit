@@ -7,6 +7,7 @@ records one. Verify commands: a pass counts for the tree it ran on; a command de
 All in-process: scenarios.main, task-verify's main and ci-local's main (its scenarios step runs the real runner)."""
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -20,6 +21,8 @@ from scripts import scenarios
 
 tv = _kit.load("task-verify")
 ci = _kit.load("ci-local")
+fg = _kit.load("finish-gate")
+ekit = _kit.load("ekit")
 
 PASSES, FAILS = "pass\n", "raise SystemExit(1)\n"  # run.py bodies
 
@@ -236,6 +239,61 @@ class VerifyPerTree(Case):
         for argv in (("covers", "--", "true"), ("covers", "x", "--"), ("covers", "x", "true")):
             with self.subTest(argv=argv):
                 self.assertEqual(self.call(*argv)[0], 2)
+
+
+class InnerWorktree(Case):
+    """#327: the main checkout's passes, of its scenarios and of its verify command, while a helper works in a worktree
+    inside it: they count until a file of the main checkout changes, for every command that asks."""
+
+    def setUp(self):
+        super().setUp()
+        state = mock.patch.object(fg, "STATE", os.path.join(self.base, "state"))
+        state.start()
+        self.addCleanup(state.stop)
+        self.scenario("login", PASSES)
+        self.commit()
+        self.assertEqual(self.cli("run")[0], 0)
+        self.verify("declare", "--", "true")
+        self.assertEqual(self.verify("run", "--", "true"), 0)
+
+    def verify(self, *argv):
+        with mock.patch("sys.argv", ["task-verify.py", "--repo", self.repo, *argv]):
+            return self.quiet(tv.main)[0]
+
+    def quiet(self, call, *args):
+        """(exit code, stdout) of one in-process call"""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = call(*args)
+        return rc or 0, out.getvalue()
+
+    def stop(self, session):
+        """(1 when the Stop gate blocks a done report of an armed session, else 0)"""
+        def hook(*flags, **payload):
+            stdin = io.StringIO(json.dumps({"session_id": session, "cwd": self.repo, **payload}))
+            with mock.patch("sys.stdin", stdin), mock.patch("sys.argv", ["finish-gate.py", *flags]):
+                return self.quiet(fg.main)[1]
+        hook("--arm", prompt="/ekit:orchestrate-agent do x")
+        return int('"block"' in hook(hook_event_name="Stop", last_assistant_message="## Finish: done\n"))
+
+    def answers(self, when):
+        return {"scenarios check": self.cli("check")[0], "task-verify check": self.verify("check"),
+                "task-verify finish": self.verify("finish"),
+                "ekit report": self.quiet(ekit.main, ["report", "--repo", self.repo])[0], "Stop gate": self.stop(when)}
+
+    def test_the_passes_count_until_a_file_of_the_main_checkout_changes(self):
+        good, outdated = dict.fromkeys(self.answers("before"), 0), dict.fromkeys(self.answers("before"), 1)
+        wt = os.path.join(self.repo, ".claude", "worktrees", "w")
+        git(self.repo, "worktree", "add", "-q", "-b", "helper", wt)
+        self.assertEqual(self.answers("added"), good)
+        write(wt, "app.txt", "the helper's\n")
+        self.commit(wt)
+        self.assertEqual(self.answers("committed"), good)
+        write(self.repo, "app.txt", "v2\n")
+        self.assertEqual(self.answers("changed"), outdated)
+        write(self.repo, "app.txt", "v1\n")
+        git(self.repo, "worktree", "remove", "--force", wt)
+        self.assertEqual(self.answers("removed"), good)
 
 
 class FinishSkillNamesTheBackingRun(unittest.TestCase):
