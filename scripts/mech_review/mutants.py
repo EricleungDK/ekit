@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
 from .gitio import Die, added_lines, git
@@ -1500,6 +1501,15 @@ def _rerun_clean(runner, argv, crate, timeout, ends, budget, t0, start, shard, r
     return again, atext, _run_stopped(again, atext, ends)
 
 
+def _or_gone(ask, gone, run, rc, text, stop):
+    """stop, of a shard's own `mutmut run` that ended with rc and text, or gone when mutmut is not installed: that is asked
+    when no listing showed that mutmut starts (run, _answered) and this end does not either."""
+    if run.get("unproved") and ask.missing(sure=not (_listed(rc, text) or MUTATING in text)):
+        run.clear()  # as when it was asked first
+        return gone
+    return stop
+
+
 def _run_stopped(rc, text, normal_ends, shard=None, tests=None):
     """(check, entries) when a `mutmut run` ended with nothing to read, else None. normal_ends: the messages an exit 1
     may carry and still be a result (the LIST_ONLY step ends on mutmut's no-match error). tests (a list: the R3 check's
@@ -1970,6 +1980,21 @@ def load_stats(src, crate, key, paths=()):
     return None
 
 
+def _answered(runner, run, src, crate, paths, version):
+    """runner; one that answers the listing (LIST_ONLY) itself, as mutmut ends it, when load_stats put the stats of src in
+    crate (run's note says so) with the mutated files of all paths, and the listing they are from left all else as it was
+    (save_stats). run then says that nothing has shown yet that mutmut starts."""
+    if run["note"] != stats_note(None) or not json.loads(Path(src, STATS_KEY).read_bytes()).get("untouched") or \
+            not mutmut_results.printed(crate, paths, version):
+        return runner
+    run["unproved"] = True
+
+    def answer(argv, cwd, limit):
+        return (1, NO_MATCH) if argv[-1] == LIST_ONLY else runner(argv, cwd, limit)
+    answer.real = getattr(runner, "real", None)
+    return answer
+
+
 def _no_constant(name):
     raise ValueError(f"{name} in mutmut's stats")
 
@@ -2073,8 +2098,9 @@ class Mutmut:
         """stats_in (#130): the baseline's stats dir; used when its key is this run's, else mutmut runs its own stats
         run, and either way every note after the handoff says which (stats_note). A shard (`shard` set) reports the
         seconds of its listing step (step 1, which holds mutmut's stats run when it has no stats handed over, and the
-        retry of a clean run that failed, #155) as timing.listing_s, on every result after that step ran. Step 2's own
-        start (the clean run of the shard's mutants' tests, mutmut's forced-fail check) is not in it."""
+        retry of a clean run that failed, #155) as timing.listing_s, on every result after that step ran; about 0 when the
+        baseline's files say what it would (#341). Step 2's own start (the clean run of the shard's mutants' tests,
+        mutmut's forced-fail check) is not in it."""
         run = {}  # what step 1 said: the handoff's note, the listing's seconds; a clean run's retry (#155)
         check, ents = self._check(rv, cmd, budget_min, shard, runner, max_mutants, stats_in, run)
         if "note" in run:
@@ -2114,6 +2140,7 @@ class Mutmut:
             paths = [_crate_path(project_dir, f) for f in files]
             if stats_in is not None:
                 run["note"] = stats_note(load_stats(stats_in, crate, stats_key(rv, crate, version, runner, cmd), paths))
+                runner = _answered(runner, run, stats_in, crate, paths, version)  # step 1 may be done (#341)
             sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
             # step 1: mutmut writes its mutants and records which tests reach which function; LIST_ONLY names no mutant,
             # so none runs. mutmut mutates whole files: the names tell which mutants sit in a function the diff touches
@@ -2162,6 +2189,7 @@ class Mutmut:
                 left = None if budget is None else max(1.0, budget - (now - t0))
                 rc, text, stop = _rerun_clean(runner, base + ["run"] + filters, crate, left, (EARLY,), budget, t0, now,
                                               shard, run, "the mutants run's")
+                stop = _or_gone(ask, gone, run, rc, text, stop)
                 if stop:
                     return stop
             wall = time.monotonic() - t0

@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from test_mutmut_run import ADD1, SUB1, SUB2, DiffOfSub
-from scripts.mech_review import mutants, mutmut_version
+from scripts.mech_review import mutants, mutated_files, mutmut_version
 from scripts.mech_review.gitio import Review, merge_base
 from scripts.mech_review.stack import ADAPTERS
 
@@ -18,7 +18,8 @@ GONE = ("mutmut not installed (env): `{}` not runnable; install mutmut 3.8.1 (py
 VERSION = "mutmut, version 3.8.1\n"
 METADATA = "Metadata-Version: 2.4\nName: mutmut\nVersion: 3.8.1\nSummary: mutation testing for Python 3\n"
 PROGRAM = "import sys\nfrom mutmut.__main__ import cli\nif __name__ == '__main__':\n    sys.exit(cli())\n"
-# a mutmut whose mutants are all killed. It logs each of its own starts. STUB_LISTING: how its listing ends;
+# a mutmut whose mutants are all killed. It logs each of its own starts. STUB_LISTING: how its listing ends; STUB_OWN: how
+# its run of a shard's own mutants does;
 # STUB_BROKEN: what every start prints before it ends with STUB_BROKEN_RC
 MUTMUT = """import json, os, sys
 
@@ -44,6 +45,9 @@ def cli():
         return 1
     with open("mutants/mutmut-stats.json", "w") as f:
         json.dump(json.loads(env["STUB_STATS"]), f)
+    if not listing and env.get("STUB_OWN"):
+        print(env["STUB_OWN"])
+        return 1
     print("Filtered for specific mutants, but nothing matches" if listing else "done")
     return int(listing)
 
@@ -206,6 +210,41 @@ class Runs(Venv, DiffOfSub):
         (check, _, _), verbs = self.r3_with(None, shard="0/1", stats_in=out)
         self.assertEqual((check["status"], verbs), ("pass", ["run", "run"]))
         self.assertTrue(check["note"].endswith(mutants.stats_note(None)), check["note"])
+
+    def handed(self, **env):
+        """R3 of a shard given the baseline's stats and calc.py's three files: it lists nothing (#341), so its own run is
+        the first to start mutmut"""
+        out = os.path.join(os.path.dirname(self.top), "stats")
+        self.started(lambda: mutants.baseline(self.review(), None, 5, stats_out=out))
+        crate = os.path.join(os.path.dirname(self.top), "crate")
+        holds = {**dict.fromkeys(("hash_by_function_name", "type_check_error_by_key", "durations_by_key",
+                                  "estimated_durations_by_key"), {}), "exit_code_by_key": {SUB1: None, SUB2: None}}
+        for kind, text in (("", "mutated"), (".meta", json.dumps(holds)), (".spans", "{}")):
+            write(os.path.join(crate, "mutants", "calc.py" + kind), text)
+        key = os.path.join(out, mutants.STATS_KEY)
+        with open(key) as f:
+            theirs = json.load(f)
+        write(key, json.dumps(dict(theirs, merge_base=self.review().mb, untouched=True,
+                                   mutated=mutated_files.pack(crate, ["calc.py"]))))
+        return self.r3_with(None, shard="0/1", stats_in=out, **env)
+
+    def test_an_own_run_that_does_not_show_that_mutmut_starts_asks_after_it(self):
+        (check, entries, timing), verbs = self.handed()  # the stand-in prints `done`, not mutmut's words
+        self.assertEqual((verbs, check["status"], entries), (["run", "--version"], "pass", []))
+        self.assertEqual(timing, ["listing_s", "wall_s"])
+
+    def test_an_own_run_that_ends_as_mutmut_ends_one_asks_nothing(self):
+        (check, _, _), verbs = self.handed(STUB_OWN=mutants.EARLY)
+        self.assertEqual((verbs, check["status"]), (["run"], "pass"))
+        (check, _, _), verbs = self.handed(STUB_OWN="Failed to run clean test")
+        self.assertEqual((verbs, check["status"]), (["run", "run"], "fail"))
+
+    def test_a_mutmut_that_does_not_start_in_a_shards_own_run_is_missing(self):
+        for env in ({"STUB_BROKEN": "ImportError: libcst"}, {"STUB_BROKEN": "3.8.1", "STUB_BROKEN_RC": "0"},
+                    {"STUB_BROKEN": "mutmut, version 3.8.1", "STUB_BROKEN_RC": "2"}):
+            with self.subTest(env=env):
+                self.assertEqual(self.handed(**env), (({"status": "n/a", "note": GONE.format("mutmut")}, [], []),
+                                                      ["run", "--version"]))
 
     def test_the_question_has_its_own_time_limit_and_its_command_is_split(self):
         for step in (mutants.run, mutants.baseline):

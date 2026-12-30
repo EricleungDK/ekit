@@ -155,6 +155,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - Inner worktrees (#327): done: a worktree of the repo inside the checkout, in any folder, is no part of the tree hash, so the checkout's passes outlive it and its commits; a clone and a submodule count by their commit; [CI doc](mech-review-ci.md#developer-machine).
 
+- R3 python shard's listing (#341): done: a shard that got the baseline's stats and every changed file's mutated files reads the mutants' names from them and starts mutmut once, for its own mutants; without any of them, or when the suite writes into the checkout, it lists first, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
+
 ## Contents
 
 1. [Good test](#1-good-test)
