@@ -9,7 +9,7 @@ caller (the workflow under .github/workflows that `uses:` mech-review.yml: its s
 protected-paths and agent-branch-prefix inputs, the workflow's defaults for an input it leaves out or with no caller),
 runs `mech-review all` on BASE..SHA with the worktree's branch as --head-branch, then checks the result is the commit
 under review as `verified-commit.py --expect SHA` does: SHA, the result's head and the worktree's head are one commit,
-and the branch's tip on its remote is that commit or (without --pushed) behind it. A flag given here replaces the
+and the tip of the branch a push updates is that commit or (without --pushed) behind it. A flag given here replaces the
 caller's value for that flag; any other word goes to `mech-review all` as given (--r0, --linked-issue, --test-cmd).
 `stack: auto` is settled as the workflow's stack job settles it (`mech-review resolve`); a stack plan with several
 stacks to run is refused, each one named with the flags of its own call.
@@ -20,8 +20,10 @@ A call before a push (--pre-push) or after it (--pushed) is then refused while t
 (ekit.py's `open_mistakes`; `ekit report` prints them as `Open mistake:` lines and counts uncommitted results too). The
 review request's call never is.
 
-stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the stack flags used, then
-the verdict line.
+stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the verdict line, then the
+stack flags used; on exit 0 with --pre-push the last line is the command that pushes the checked commit to the branch
+the verdict compared with (#328; none on a detached HEAD or without that remote). No other outcome prints one, and
+mech-head itself pushes nothing: the push is a command of its own, which the user's permission settings see.
 exit: 0 verified, no fail entry; 1 verified, a fail entry (send the entries back); 2 no result (usage, a stack that
 cannot be settled, mech-review gave none); 3 refused: SHA is not the worktree's head or the remote tip is not it (both
 named), or a push while a mistake is open (each named); 4 cannot tell: SHA names no commit, the path is no git
@@ -148,6 +150,18 @@ def verdict(vc, head, a):
             return UNTOLD
 
 
+def push_command(vc, a, head):
+    """the command that pushes head to the branch the verdict compared with; "" without --pre-push, on a detached HEAD
+    or without that remote"""
+    remote, ref = vc.push_target(vc.git_in(a.repo, vc.run_cmd)) if a.pre_push else (None, "")
+    return shlex.join(["git", "push", remote, f"{head}:{ref}"]) if remote else ""
+
+
+def say_push(command, rc):
+    if command and rc == 0:
+        ekit.say_next(command)
+
+
 def main(argv):
     a, rest = parse(argv)
     vc = verified_commit()
@@ -158,6 +172,7 @@ def main(argv):
     same = verdict(vc, head, a)
     if same:
         return same
+    push = push_command(vc, a, head)  # read beside the verdict: the worktree may switch branches while the checks run
     if a.pre_push or a.pushed:
         tv = ekit.script("task-verify")
         top = ekit.checkout_of(tv, a.repo)
@@ -197,6 +212,7 @@ def main(argv):
         print(f"refused: the result's head {result.get('head')} is not the named head {head}", file=sys.stderr)
         return REFUSED
     print(out, end="")
+    say_push(push, rc)
     return rc
 
 

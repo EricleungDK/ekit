@@ -4,9 +4,10 @@
 usage: python3 -I scripts/verified-commit.py [--allow-behind] [--expect SHA] RESULT WORKTREE
 
 RESULT is a mech-review result envelope (the JSON `mech-review.py all` prints; `-` reads stdin). Its `head` must equal
-the worktree's HEAD and, when the branch is pushed, the branch's tip on its remote (its upstream, else origin/<branch>),
-asked of the remote with `git ls-remote`, never read from a remote-tracking ref that may be stale. A branch the remote
-does not have, a detached HEAD or a repo with no such remote is not pushed: the worktree's head alone decides.
+the worktree's HEAD and, when the branch is pushed, the tip of the branch that a push updates (`push_target`: the same
+name on the push remote, unless git is set to push to another), asked of the remote with `git ls-remote`, never read
+from a remote-tracking ref that may be stale. A branch the remote does not have, a detached HEAD or a repo with no such
+remote is not pushed: the worktree's head alone decides.
 --allow-behind: the remote tip may also be an ancestor of the result's head (fixes verified and not pushed yet: the push
 to come fast-forwards it to the verified commit); a tip that is not, or that this clone does not have, is still refused.
 --expect SHA: the head the review request names (a full or short SHA, resolved in the worktree) must be the result's
@@ -58,25 +59,57 @@ def result_head(path):
     return head
 
 
-def remote_tip(git):
-    """(name, tip) of the worktree's branch on its remote: tip None when it is not pushed (detached HEAD, no such remote,
-    the remote has no such branch). The remote itself is asked; a refusal when it cannot be."""
-    rc, branch, _ = git("symbolic-ref", "--short", "-q", "HEAD")
+def push_target(git):
+    """(remote, ref) that a push of the worktree's branch updates; (None, why) on a detached HEAD or with no such
+    remote. The upstream need not be it: a branch made from origin/main has main there (#328). git names the push remote
+    and, with a remote.<name>.push refspec, the ref (`@{push}` gives no answer for a branch never pushed). Else
+    push.default decides: `upstream` is the upstream's ref, any other value the branch's own name."""
+    rc, branch, _ = git("symbolic-ref", "-q", "HEAD")
     if rc != 0:
-        return "detached HEAD", None
-    _, remote, _ = git("config", f"branch.{branch}.remote")
-    _, ref, _ = git("config", f"branch.{branch}.merge")
-    remote, ref = remote or "origin", ref or f"refs/heads/{branch}"
+        return None, "detached HEAD"
+    _, remote, _ = git("for-each-ref", "--format=%(push:remotename)", branch)
+    _, ref, _ = git("for-each-ref", "--format=%(push:remoteref)", branch)
+    _, names, _ = git("remote")
+    remotes = names.split()
+    remote = remote or (remotes[0] if len(remotes) == 1 else "origin")  # git's own default
+    if remote not in remotes:
+        return None, f"no remote {remote}"
+    return remote, ref or upstream_ref(git, branch.removeprefix("refs/heads/"), remote) or branch
+
+
+def upstream_ref(git, branch, remote):
+    """the upstream's ref when push.default sends the branch's push to it, else ""; a push to a remote that is not the
+    upstream's never goes there"""
+    _, default, _ = git("config", "push.default")
+    _, upstream, _ = git("config", f"branch.{branch}.remote")
+    if default not in ("upstream", "tracking") or upstream != remote:
+        return ""
+    return git("config", f"branch.{branch}.merge")[1]
+
+
+def remote_tip(git):
+    """(name, tip) of the branch a push updates: tip None when it is not pushed (no push_target, or the remote has no
+    such branch). The remote itself is asked; a refusal when it cannot be."""
+    remote, ref = push_target(git)
+    if remote is None:
+        return ref, None
     short = ref.removeprefix("refs/heads/")
     name = f"{remote}/{short}"
-    _, remotes, _ = git("remote")
-    if remote not in remotes.split():
-        return f"no remote {remote}", None
     rc, out, err = git("ls-remote", remote, ref)
     if rc != 0:
         raise Refusal(f"cannot ask {remote} for {short}'s tip: {err}")
     tips = [line.split("\t")[0] for line in out.splitlines() if line.endswith("\t" + ref)]
     return (name, tips[0]) if tips else (f"{remote} has no {short}", None)
+
+
+def git_in(worktree, run):
+    """git(*args) in worktree: (exit code, stdout, stderr), both stripped"""
+
+    def git(*args):
+        rc, out, err = run(["git", "--no-optional-locks", "-C", worktree, *args])
+        return rc, out.strip(), err.strip()
+
+    return git
 
 
 def verify(a, run):
@@ -86,11 +119,7 @@ def verify(a, run):
 def compare(head, a, run):
     """verify for a result whose head is known: a.worktree, a.expect and a.allow_behind as main's flags. Prints the
     verdict line; exit 0 or 1 as main's, a Refusal for no answer."""
-
-    def git(*args):
-        rc, out, err = run(["git", "--no-optional-locks", "-C", a.worktree, *args])
-        return rc, out.strip(), err.strip()
-
+    git = git_in(a.worktree, run)
     rc, wt_head, err = git("rev-parse", "--verify", "HEAD")
     if rc != 0:
         raise Refusal(f"{a.worktree} is not a git worktree ({err})")

@@ -320,7 +320,8 @@ Three more scripts serve agents and the people who run them.
 
 **`scripts/verified-commit.py [--allow-behind] [--expect SHA] RESULT WORKTREE`** checks that a result describes the commit you are about to act on.
 
-- `RESULT` is the JSON `mech-review.py` prints (`-` reads stdin). Its `head` must be the worktree's HEAD and, when the branch is pushed, the tip of the branch on the remote. The remote itself is asked (`git ls-remote`), for the upstream or else `origin/<branch>`.
+- `RESULT` is the JSON `mech-review.py` prints (`-` reads stdin). Its `head` must be the worktree's HEAD and, when the branch is pushed, the tip of the branch that a push updates. The remote itself is asked (`git ls-remote`).
+- That branch has the same name on the remote git pushes to (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else the only remote or `origin`). It has another name only where git is set to push to one: by a `remote.<name>.push` refspec, or by `push.default` `upstream`. The branch it was made from does not count: `git checkout -b fix origin/main` makes `main` the upstream of `fix`, and `origin/fix` is still the one compared.
 - A detached HEAD, a missing remote, or a branch the remote does not have counts as not pushed.
 - `--allow-behind` also accepts a remote tip that is an ancestor of the result's head: fixes checked but not pushed yet. A tip this clone does not have is refused: fetch and run it again.
 - `--expect SHA` (full or short) names the head of the review request, which must be the result's head too.
@@ -908,7 +909,7 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - `ekit mech-head --repo <worktree> --base <base> --head <sha> [--pre-push | --pushed]`
     - reads the stack flags from the repo's mech-review caller (the first `.github/workflows/*.yml` whose `uses:` line calls `mech-review.yml`, an adopter's `owner/repo/...@ref` or ekit's own `./...`: its `stack`, `project-dir`, `test-paths`, `protected-paths` and `agent-branch-prefix`; the workflow's defaults for an input it leaves out, or with no caller),
     - settles `stack: auto` as `mech-review resolve` does (a plan with several stacks to run: exit 2, each stack named with the flags of its own call),
-    - checks the head first, as `verified-commit.py --expect <sha>` does (`--allow-behind` unless `--pushed`), so a stale head is refused before any check runs,
+    - checks the head first, as `verified-commit.py --expect <sha>` does (`--allow-behind` unless `--pushed`), so a stale head is refused before any check runs; the remote tip is that of the branch a push updates, not of the branch it was made from,
     - then names the flags on stderr (`mech-head: stack flags: ...`) and runs `mech-review all` with the worktree's branch as `--head-branch`.
   - A flag given replaces the caller's value for that flag; other words go to `all` as given.
   - Its result goes to stdout only for the named head:
@@ -919,6 +920,9 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - With `--pre-push` (the call before a push) or `--pushed`, a verified head is then refused (exit 3) while the worktree holds an open mistake (an `Open mistake:` of `ekit report`; here the log is HEAD's: a result not committed closes none, and a `Mistake:` HEAD holds is open whatever the working tree did to it), each named as `refused: Open mistake: <sha>: <line>`;
     - through the entry its `[ekit] Next:` line says to run mistake-to-check on each, record its result with `rule-line --round <sha>`, commit it and run the call again.
   - The review request's call, with neither flag, never refuses for it.
+  - With `--pre-push`, exit 0 ends stderr with the push command for the checked commit and the branch it was compared with: `[ekit] Next: git push origin <full sha>:refs/heads/<branch>`.
+    - No other outcome prints one: not a refusal, a fail entry, no result, or a call without `--pre-push`; nor a detached HEAD or a missing remote, where there is no branch to name.
+    - mech-head pushes nothing itself.
   - Through the entry, exit 1, 2 (no result), 3 and 4 each add an `[ekit] Next:` line:
     - the fail entries go back with the review's must-fix findings;
     - no result names each case (one call per planned stack; a project auto cannot settle is never picked; a stack without mech checks is verification debt);

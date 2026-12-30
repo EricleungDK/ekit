@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -256,6 +257,85 @@ class ThePush(Repo):
         r = self.run_it("--pushed")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("and the remote tip of origin/claude/x", r.stderr)
+
+
+class ThePushCommand(Repo):
+    """#328: a pass before a push ends with the command that pushes the checked commit; nothing else prints one."""
+
+    NEXT = "[ekit] Next: "
+
+    def setUp(self):
+        super().setUp()
+        git(self.wt, "fetch", "-q", "origin")
+        self.on_branch("fix")
+
+    def on_branch(self, name):
+        git(self.wt, "checkout", "-q", "-b", name, "origin/main")  # its upstream is main
+        git(self.wt, "merge", "-q", "--ff-only", "claude/x")
+
+    def tip(self, branch):
+        return git(self.wt, "ls-remote", "origin", f"refs/heads/{branch}").split("\t")[0]
+
+    def move(self, branch):
+        """another clone pushes a commit on top of main to branch"""
+        other = os.path.join(self.tmp, "other")
+        subprocess.run(["git", "clone", "-q", "-b", "main", self.remote, other], check=True)
+        git(other, "commit", "-q", "--allow-empty", "-m", "pushed elsewhere")
+        git(other, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        return git(other, "rev-parse", "HEAD")
+
+    def command(self, *flags):
+        r = self.run_it("--pre-push", *flags)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["head"], self.head)
+        self.assertEqual(r.stderr.count(self.NEXT), 1, r.stderr)
+        return r.stderr.splitlines()[-1].removeprefix(self.NEXT)
+
+    def none(self, rc, *flags, head=None):
+        r = self.run_it(*flags, head=head)
+        self.assertEqual(r.returncode, rc, r.stderr)
+        self.assertNotIn(self.NEXT, r.stderr)
+        self.assertNotIn("git push", r.stderr)
+        return r
+
+    def test_it_pushes_the_checked_commit_alone_to_its_own_branch(self):
+        moved = self.move("main")
+        command = self.command()
+        self.assertEqual(command, f"git push origin {self.head}:refs/heads/fix")
+        self.assertEqual(self.tip("fix"), "")  # mech-head pushed nothing
+        self.change(3, "after the check")
+        git(self.wt, *shlex.split(command)[1:])
+        self.assertEqual((self.tip("fix"), self.tip("main")), (self.head, moved))
+
+    def test_it_names_the_branch_the_push_is_set_to(self):
+        git(self.wt, "config", "remote.origin.push", "refs/heads/*:refs/heads/me/*")
+        self.assertEqual(self.command(), f"git push origin {self.head}:refs/heads/me/fix")
+
+    def test_its_words_are_quoted_for_a_shell(self):
+        self.on_branch("fix;$x")
+        self.assertEqual(self.command(), f"git push origin '{self.head}:refs/heads/fix;$x'")
+
+    def test_a_refusal_prints_none_and_names_the_branch(self):
+        moved = self.move("fix")
+        r = self.none(3, "--pre-push")
+        self.assertIn(f"refused: the remote tip of origin/fix {moved} is not in this clone", r.stderr)
+
+    def test_a_fail_entry_and_no_result_print_none(self):
+        self.on_branch("claude/fix")  # an agent's branch: its R1 finding is a fail entry
+        self.none(1, "--pre-push", "--test-paths", "elsewhere/**")
+        self.none(2, "--pre-push", "--no-such-flag")
+
+    def test_a_call_without_pre_push_prints_none(self):
+        self.none(0)
+        git(self.wt, "push", "-q", "origin", "fix")
+        self.none(0, "--pushed")
+
+    def test_a_push_with_no_branch_or_no_remote_to_name_prints_none(self):
+        git(self.wt, "checkout", "-q", "--detach")
+        self.none(0, "--pre-push")
+        git(self.wt, "checkout", "-q", "fix")
+        git(self.wt, "remote", "remove", "origin")
+        self.none(0, "--pre-push")
 
 
 class TheFlags(Repo):
