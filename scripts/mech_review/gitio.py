@@ -159,6 +159,26 @@ def batch(repo, wanted):
     return got if at == len(out) else {}
 
 
+def _alone(repo, rev, path):
+    """file_at in two git calls, one for the kind and one for the content: for what `batch` leaves out."""
+    try:
+        kind = git(repo, "cat-file", "-t", f"{rev}:{path}").strip()
+    except Die:
+        return None
+    return blob(repo, rev, path).encode(errors="surrogateescape") if kind == "blob" else None
+
+
+def files_at(repo, rev, paths):
+    """{path: the file's bytes at rev, None when it is not a file there}, in one git call"""
+    got = batch(repo, [(rev, p) for p in paths])
+    return {p: got[rev, p] if (rev, p) in got else _alone(repo, rev, p) for p in paths}
+
+
+def file_at(repo, rev, path):
+    """the file's bytes at rev, or None when it is not a file there"""
+    return files_at(repo, rev, [path])[path]
+
+
 def blob_reader(repo, wanted):
     """`blob` for this repo, as read(rev, path): wanted [(rev, path)] are read here, in one git call. One of them that
     is no file is no error here: it is `blob`'s, once it is asked for."""

@@ -658,14 +658,7 @@ def _looser(base, head, label, where):
     return out
 
 
-def _blob(repo, sha, path):
-    """the file's bytes at sha, or None when it is not a file there."""
-    try:
-        if gitio.git(repo, "cat-file", "-t", f"{sha}:{path}").strip() != "blob":
-            return None
-    except gitio.Die:
-        return None
-    return gitio.blob(repo, sha, path).encode("utf-8", "surrogateescape")
+_blob = gitio.file_at
 
 
 def _toml(raw):
@@ -845,19 +838,22 @@ def _with_limits(body):
     return out
 
 
+def _workflow_texts(repo, sha):
+    """{path: text} of the workflow files at sha, read in one git call; none when git cannot list them"""
+    try:
+        names = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", sha, WORKFLOWS).split("\0")
+    except gitio.Die:
+        return {}
+    found = gitio.files_at(repo, sha, [p for p in names if p.endswith((".yml", ".yaml"))])
+    return {p: (raw or b"").decode(errors="replace") for p, raw in found.items()}
+
+
 def _workflow_items(repo, mb, head):
     """[(workflow path, [item])]: the loosened caller limits of mb..head, fail closed. Only workflow files that differ between the two sides and
     mention mech-review.yml on either side are read; per job, a limit missing on a side reads its default. A file the
     reader cannot read with certainty, a file or caller job with no partner on the other side, or a changed value that
     is not a whole number: one item naming the file (a person compares it)."""
-    def files(sha):
-        try:
-            names = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", sha, "--", WORKFLOWS).split("\0")
-        except gitio.Die:
-            return {}
-        return {p: (_blob(repo, sha, p) or b"").decode("utf-8", "replace") for p in names if p.endswith((".yml", ".yaml"))}
-
-    b_files, h_files = files(mb), files(head)
+    b_files, h_files = _workflow_texts(repo, mb), _workflow_texts(repo, head)
     out = []
     for p in sorted(set(b_files) | set(h_files)):
         b, h = b_files.get(p), h_files.get(p)

@@ -1,5 +1,6 @@
 """The files R2 reads from git, and an adapter file with its R0 fixtures, come in one git call however many they are
-(#248), and read as they did one by one: gitio.batch, gitio.blob_reader, and the checks that use them."""
+(#248), and read as they did one by one: gitio.batch, gitio.blob_reader, and the checks that use them. So does a file
+read alone, such as the stack plan (#336): gitio.file_at, gitio.files_at."""
 import os
 import random
 import shutil
@@ -10,7 +11,7 @@ import zlib
 from unittest import mock
 
 import _kit
-from scripts.mech_review import gitio, stack_plan
+from scripts.mech_review import gitio, r0, stack_plan
 from scripts.mech_review.parser_cmd import ParserError
 from scripts.mech_review.r2 import r2
 from scripts.mech_review.stack import PythonAdapter
@@ -119,6 +120,25 @@ class Read(Repo):
         with open(at, "wb") as f:
             f.write(raw)
 
+    def test_a_file_is_read_alone_in_one_call(self):
+        sha = self.commit({"a": b"\xffone\r\n", "d/b": b"b", "sub": (SUBMODULE, None), "link": (LINK, b"a")})
+        for path, data in (("a", b"\xffone\r\n"), ("link", b"a"), ("gone", None), ("d", None), ("sub", None)):
+            with self.subTest(path):
+                self.assertEqual(self.reads(gitio.file_at, self.repo, sha, path), (data, [["--batch"]]))
+
+    def test_a_file_whose_name_is_not_one_line_is_read_by_its_kind_and_content(self):
+        """a folder and a file that is not there are no file, however they are asked for"""
+        sha = self.commit({"a\nb": b"\xffbreak", "d\n/in": b"in", "c": b"c"})
+        got = gitio.files_at(self.repo, sha, ["a\nb", "c", "d\n", "gone\n", "gone"])
+        self.assertEqual(got, {"a\nb": b"\xffbreak", "c": b"c", "d\n": None, "gone\n": None, "gone": None})
+
+    def test_a_damaged_file_read_alone_is_an_error_and_not_a_missing_file(self):
+        noise = random.Random(336).randbytes(9000)
+        sha = self.commit({"a": b"a", "bad": noise})
+        self.rewrite(sha, "bad", zlib.compress(b"blob 9000\0" + noise)[:5000])
+        with self.assertRaises(gitio.Die):
+            gitio.file_at(self.repo, sha, "bad")
+
     def test_a_damaged_object_is_the_error_of_its_own_file_alone(self):
         noise = random.Random(248).randbytes(9000)  # no shorter once compressed: the cut leaves its header whole
         sha = self.commit({"a": b"a", "bad": noise, "z": b"z"})
@@ -219,6 +239,36 @@ class Checks(Repo):
                     wrote[os.path.relpath(os.path.join(top, name), dest).replace(os.sep, "/")] = f.read()
         self.assertEqual(wrote, files)
         self.assertEqual(made, [["--batch"]])
+
+    def test_the_plan_and_the_adapter_file_it_names_are_one_call_each(self):
+        plan = '[[stack]]\nname = "jvm"\nfolder = "."\nadapter = ".ekit/adapters/maven.toml"\n' \
+               'status = "current"\n'
+        files, _ = self.adapter_repo()
+        sha = self.commit({**files, stack_plan.PATH: plan.encode()})
+        got, made = self.reads(stack_plan.at, self.repo, sha)
+        self.assertEqual([(e.name, e.adapter.name) for e in got.entries], [("jvm", "maven")])
+        self.assertEqual(made, [["--batch"]] * 2)
+
+    def test_all_workflow_files_of_a_side_are_one_call(self):
+        def caller(limit):
+            return (f"jobs:\n  mech:\n    uses: EricleungDK/ekit/.github/workflows/mech-review.yml@v0\n    with:\n"
+                    f"      max-mutants: {limit}\n").encode()
+
+        folder = ".github/workflows/"
+        rest = {f"{folder}{n}": b"jobs: {}\n" for n in ("b.yaml", "c.yml", "notes.txt")}
+        base = self.commit({**rest, f"{folder}a.yml": caller(60)})
+        head = self.commit({**rest, f"{folder}a.yml": caller(50)}, base)
+        got, made = self.reads(r0._workflow_items, self.repo, base, head)
+        self.assertEqual(got, [(f"{folder}a.yml", [f"`max-mutants` 60 -> 50 in {folder}a.yml, job `mech`"])])
+        self.assertEqual(made, [["--batch"]] * 2)
+
+    def test_the_workflow_files_are_the_yaml_files_of_their_folder(self):
+        folder = ".github/workflows/"
+        sha = self.commit({f"{folder}a.yml": b"\xffa", f"{folder}in/b.yaml": b"b", f"{folder}c.txt": b"c",
+                           f"{folder}sub.yml": (SUBMODULE, None), "d.yml": b"d"})
+        self.assertEqual(r0._workflow_texts(self.repo, sha),
+                         {f"{folder}a.yml": "\ufffda", f"{folder}in/b.yaml": "b", f"{folder}sub.yml": ""})
+        self.assertEqual(r0._workflow_texts(self.repo, "1" * 40), {})  # a commit git does not have
 
     def test_a_fixture_git_cannot_be_asked_for_by_line_is_written_too(self):
         path = ".ekit/adapters/x.toml"

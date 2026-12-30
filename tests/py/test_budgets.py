@@ -37,7 +37,7 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/mutants.py retry_survivors": 41,
             "scripts/mech_review/mutants.py verdict": 27,
             "scripts/mech_review/mutation_tool.py read_pit": 22,
-            "scripts/mech_review/r0.py _workflow_items": 30,
+            "scripts/mech_review/r0.py _workflow_items": 26,
             "scripts/mech_review/r0.py editing": 62,
             "scripts/mech_review/r0.py static": 54,
             "scripts/mech_review/r0_runtime.py census": 28,
