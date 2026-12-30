@@ -18,6 +18,19 @@ ss = _kit.load("session-start")
 launcher = _kit.load("launcher")
 
 
+def stand_in_gh(tmp):
+    """(a folder in tmp with a signed-in `gh` that answers at once, the file it writes what it is asked to). The
+    machine's own asks GitHub over the network at each session start (#329). What preflight makes of gh's answers is
+    test_preflight.py's."""
+    folder = os.path.join(tmp, "bin")
+    os.mkdir(folder)
+    asked = os.path.join(folder, "asked")
+    with open(os.path.join(folder, "gh"), "w") as f:
+        f.write(f"#!/bin/sh\necho \"$@\" >>'{asked}'\n")
+    os.chmod(f.name, 0o755)
+    return folder, asked
+
+
 class Context(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -25,8 +38,9 @@ class Context(unittest.TestCase):
         self.repo = os.path.join(os.path.realpath(tmp.name), "repo")
         os.mkdir(self.repo)
         subprocess.run(["git", "init", "-q", self.repo], check=True)
+        gh, self.asked = stand_in_gh(os.path.realpath(tmp.name))
         env = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(tmp.name), "state"),
-                                           "EKIT_PY": "py -3"})
+                                           "EKIT_PY": "py -3", "PATH": gh + os.pathsep + os.environ["PATH"]})
         env.start()
         self.addCleanup(env.stop)
         self.addCleanup(self.join_left_running)  # first out, before the tmp dir and the env go: on a failure too
@@ -65,6 +79,12 @@ class Context(unittest.TestCase):
         ctx = self.context()
         self.assertIn(f"[ekit] Preflight (this env):\nos: {_kit.load('preflight').os_name()}", ctx)
         self.assertNotIn("â", ctx)  # UTF-8 read as cp1252 on Windows
+
+    def test_the_gh_a_session_start_asks_is_the_stand_in(self):  # #329
+        ctx = self.context()
+        with open(self.asked) as f:
+            self.assertEqual(f.read(), "auth status\n")
+        self.assertNotIn("gh: not authed", ctx)
 
     def test_the_always_on_rules_stay(self):
         ctx = self.context()
