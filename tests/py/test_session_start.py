@@ -19,16 +19,14 @@ launcher = _kit.load("launcher")
 
 
 def stand_in_gh(tmp):
-    """(a folder in tmp with a signed-in `gh` that answers at once, the file it writes what it is asked to). The
-    machine's own asks GitHub over the network at each session start (#329). What preflight makes of gh's answers is
-    test_preflight.py's."""
+    """(a folder in tmp with a `gh` that refuses at once, as one with no sign-in does, and the file it writes what it is
+    asked to). The machine's own can ask GitHub over the network at each session start (#329)."""
     folder = os.path.join(tmp, "bin")
     os.mkdir(folder)
-    asked = os.path.join(folder, "asked")
     with open(os.path.join(folder, "gh"), "w") as f:
-        f.write(f"#!/bin/sh\necho \"$@\" >>'{asked}'\n")
+        f.write('#!/bin/sh\necho "$@" >>"${0%/*}/asked"\nexit 1\n')
     os.chmod(f.name, 0o755)
-    return folder, asked
+    return folder, os.path.join(folder, "asked")
 
 
 class Context(unittest.TestCase):
@@ -83,8 +81,8 @@ class Context(unittest.TestCase):
     def test_the_gh_a_session_start_asks_is_the_stand_in(self):  # #329
         ctx = self.context()
         with open(self.asked) as f:
-            self.assertEqual(f.read(), "auth status\n")
-        self.assertNotIn("gh: not authed", ctx)
+            self.assertEqual(f.read(), "auth status\napi rate_limit\n")
+        self.assertIn("\n⚠ gh: not authed → user runs: ! gh auth login\n", ctx)
 
     def test_the_always_on_rules_stay(self):
         ctx = self.context()
