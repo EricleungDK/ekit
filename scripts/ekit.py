@@ -552,10 +552,21 @@ def rule_args(args):
 
 
 def instances(top):
-    """{entry path from the top: entry} of the log's unresolved instance entries (#221): a `No check:` line naming an
-    instance, with no `resolved_by` yet; no symlink, which a citation would write through"""
-    return {f"{LOG}/{n}": e for n, e in entries(top).items() if not os.path.islink(os.path.join(top, LOG, n))
-            and e["result"].startswith("No check: ") and "an instance" in e["result"].lower() and "resolved_by" not in e}
+    """{entry path from the top: entry} of the log's past mistakes a repeat may match (#221), with no `resolved_by` yet:
+    each `No check:` line, whatever stopped it, and each `Mistake: <sha>:` round line whose commit no result entry's
+    rounds name (an open mistake); no symlink, which a citation would write through"""
+    held = entries(top)
+    cited = [r for e in held.values() if e["result"].startswith(RESULTS) for r in rounds_of(e)]
+
+    def past(e):
+        m = ROUND_LINE.fullmatch(e["result"])
+        if not (m and e["result"].startswith("Mistake: ")):
+            return e["result"].startswith("No check: ")
+        sha = next((r for r in rounds_of(e) if r.startswith(m.group(1).lower())), m.group(1).lower())
+        return not any(r.startswith(sha) for r in cited)
+
+    return {f"{LOG}/{n}": e for n, e in held.items() if not os.path.islink(os.path.join(top, LOG, n))
+            and "resolved_by" not in e and past(e)}
 
 
 def plain(held):
@@ -608,7 +619,7 @@ def rule_line(args):
     one mistake-log entry file for a mistake-to-check result line or a round line, for the agent to commit. `mistake`
     defaults to the line's text; a round line's own sha is its first round; each round is kept as its commit's full sha.
     The same line already in an entry of the working tree writes nothing, or adds each round it lacks to it when that
-    entry is new on the branch. ENTRY, an unresolved instance entry as `rule-line --seen` prints it, is kept as `second_example`; a `Rule added:` or `Made impossible:` line citing it
+    entry is new on the branch. ENTRY, an entry as `rule-line --seen` prints it, is kept as `second_example`; a `Rule added:` or `Made impossible:` line citing it
     writes itself into ENTRY as `resolved_by`."""
     opts, line = rule_args(args) or (None, "")
     seen = opts and opts["--seen"]
@@ -654,7 +665,7 @@ def rule_line(args):
     cited = from_top(top, opts["--second-example"][-1]) if opts["--second-example"] else None
     open_ones = instances(top)
     if cited is not None and not (cited in open_ones and plain(open_ones[cited])):
-        print(f"ekit: nothing recorded, `{cited}` is no unresolved instance entry of {LOG} in rule-line's form "
+        print(f"ekit: nothing recorded, `{cited}` is no entry of {LOG} that --seen lists, in rule-line's form "
               "(strings and lists of strings)", file=sys.stderr)
         say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
                  "none of the same mistake: record the line without `--second-example`.")
