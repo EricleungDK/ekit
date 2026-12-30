@@ -569,6 +569,36 @@ def instances(top):
             and "resolved_by" not in e and past(e)}
 
 
+def own_round(tv, top, cited, rounds, line):
+    """True when the cited entry is of the mistake the line handles: it names one of the line's commits (its rounds, or
+    the incident a `from <sha>` names), or is the `Mistake:` line of one"""
+    incident = re.search(r"\bfrom ([0-9a-fA-F]{4,64})\b", line)
+    own = set(rounds)
+    if incident:  # a sha that names no commit is no incident of this repo
+        own |= {tv.git(top, "rev-parse", "--verify", incident.group(1) + "^{commit}")} - {""}
+    m = ROUND_LINE.fullmatch(cited["result"])
+    shas = rounds_of(cited) + ([m.group(1).lower()] if m and cited["result"].startswith("Mistake: ") else [])
+    return any(c and r.startswith(c.lower()) for c in shas for r in own)
+
+
+def citable(tv, top, cited, open_ones, rounds, line):
+    """True when the line may cite the entry at cited as its second example: one --seen lists (open_ones), in rule-line's
+    form, of another round than the line's own (own_round); else False, said"""
+    if not (cited in open_ones and plain(open_ones[cited])):
+        print(f"ekit: nothing recorded, `{cited}` is no entry of {LOG} that --seen lists, in rule-line's form "
+              "(strings and lists of strings)", file=sys.stderr)
+        say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
+                 "none of the same mistake: record the line without `--second-example`.")
+        return False
+    if own_round(tv, top, open_ones[cited], rounds, line):
+        print(f"ekit: nothing recorded, `{cited}` is the entry of this mistake's own round, no second example of it",
+              file=sys.stderr)
+        say_next("cite a past entry of the same mistake from another round, as `--seen` lists it; none: record the "
+                 "line without `--second-example`.")
+        return False
+    return True
+
+
 def plain(held):
     """True when toml_value writes the entry back as it read: bare keys, each value a string or a list of strings"""
     return all(re.fullmatch(r"[A-Za-z0-9_-]+", k) and (isinstance(v, str) or strings(v)) for k, v in held.items())
@@ -664,11 +694,7 @@ def rule_line(args):
         return write_entries(top, {(f"{LOG}/{name}", "w"): {**held, "rounds": rounds_of(held) + more}}, line)
     cited = from_top(top, opts["--second-example"][-1]) if opts["--second-example"] else None
     open_ones = instances(top)
-    if cited is not None and not (cited in open_ones and plain(open_ones[cited])):
-        print(f"ekit: nothing recorded, `{cited}` is no entry of {LOG} that --seen lists, in rule-line's form "
-              "(strings and lists of strings)", file=sys.stderr)
-        say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
-                 "none of the same mistake: record the line without `--second-example`.")
+    if cited is not None and not citable(tv, top, cited, open_ones, rounds, line):
         return 2
     date, branch = datetime.date.today().isoformat(), tv.git(top, "symbolic-ref", "--short", "HEAD")
     fields = {"result": line, "mistake": (opts["--mistake"] or [text])[-1],

@@ -144,11 +144,13 @@ class SecondExample(unittest.TestCase):
 
     def test_any_entry_seen_lists_is_cited_and_a_rule_resolves_it(self):
         """a `No check:` closed for any reason, or an open `Mistake:` line, is a repeat's second example"""
-        fix = self.repo.git("rev-parse", "HEAD")
+        past_fix = self.repo.git("rev-parse", "HEAD")
+        self.repo.write("app.txt", "v2\n")
+        fix = self.repo.commit("the repeat's fix")
         for n, past in enumerate(("No check: b: decidable: it needs judgment",
                                   "No check: c: worth its upkeep: R3 of ci-local already fails on it",
                                   "No check: d: environment: ci-local runs what CI runs",
-                                  f"Mistake: {fix}: pushed before running the local check")):
+                                  f"Mistake: {past_fix}: pushed before running the local check")):
             for line in (f"Rule added: r{n} (.ekit/pre-push.toml), from {fix[:7]}", f"Made impossible: m{n}: one command"):
                 with self.subTest(past=past, line=line):
                     for n in self.repo.entries():
@@ -163,6 +165,34 @@ class SecondExample(unittest.TestCase):
                     self.assertIn(f'second_example = "{path}"\n', self.repo.read(new))
                     self.assertEqual(self.repo.read(name), before + f"resolved_by = {_q(line)}\n")
                     self.assertEqual(seen(self.repo).stdout, "")
+
+    def test_the_mistake_being_handled_is_not_its_own_second_example(self):
+        """the entry of this mistake's own round (its Mistake: line, or an entry naming that round) is no repeat of it:
+        cited, the mistake would pass question 2 alone"""
+        self.repo.write("app.txt", "v2\n")
+        sha = self.repo.commit("fix x")
+
+        def refused(path, *words):
+            held, texts = self.repo.entries(), {n: self.repo.read(n) for n in self.repo.entries()}
+            r = record(self.repo, "--second-example", path, *words)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn(f"ekit: nothing recorded, `{path}` is the entry of this mistake's own round", r.stderr)
+            self.assertIn("[ekit] Next: cite a past entry of the same mistake from another round", r.stderr)
+            self.assertEqual(self.repo.entries(), held)
+            self.assertEqual({n: self.repo.read(n) for n in held}, texts)
+
+        self.assertEqual(record(self.repo, f"Mistake: {sha[:8]}: pushed without running the local suite").returncode, 0)
+        [mis] = [f"{LOG}/{n}" for n in self.repo.entries() if n != self.cited]
+        for words in ([f"Rule added: local-suite (.ekit/pre-push.toml), from {sha[:7]}"],
+                      ["--round", sha, "Made impossible: x: one command"],
+                      ["Rule added: local-suite (.ekit/pre-push.toml), from " + sha]):
+            with self.subTest(path=mis, words=words):
+                refused(mis, *words)
+        os.remove(os.path.join(self.repo.top, mis))
+        self.assertEqual(record(self.repo, "--round", sha, "No check: y: decidable: it needs judgment").returncode, 0)
+        [nocheck] = [f"{LOG}/{n}" for n in self.repo.entries() if n != self.cited]
+        with self.subTest(path=nocheck):
+            refused(nocheck, "--round", sha[:10], "Rule added: s (x), from #9")
 
     def test_a_missing_not_a_mistake_or_resolved_entry_is_refused(self):
         sha = self.repo.git("rev-parse", "HEAD")

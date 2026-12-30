@@ -219,6 +219,7 @@ class TestRepeats(unittest.TestCase):
         q2 = s[s.index("**A class**"):s.index("**Visible at check time**")]
         self.assertIn("past mistakes not yet resolved (each `No check:` entry, whatever stopped it, and each `Mistake:` "
                       "round line no result cites)", q2)
+        self.assertIn("The entry of this mistake's own round (its `Mistake:` line) is not its second example.", q2)
 
     def test_a_repeat_caught_only_after_the_push_moves_its_check_before_the_push(self):
         s = flat(section(skill(), "1. Filter"))
