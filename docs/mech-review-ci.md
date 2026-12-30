@@ -855,6 +855,10 @@ Finish gate arming:
 One verify workflow for every agent (Claude Code, Codex, Copilot, Cursor, a person): `task-verify.py declare -- <cmd>`, `run -- <cmd>`, then `finish` before a done report.
 
 - Commands belong to the checkout's branch, kept in the repo's common git dir (a detached HEAD: its worktree; a branch made from it starts with none); passes stay tied to the tree hash.
+- The tree hash is of the checkout's files as they are, committed or not. `check`, `finish`, `ekit report`, `scenarios.py check` and the Stop gate all compare it:
+  - tracked and untracked files count; files git ignores and untracked Python bytecode (`.pyc`, `.pyo`) do not;
+  - the repo's own worktrees inside the checkout, such as those in `.claude/worktrees/`, do not count, whatever their folder: adding one, committing in it or removing it leaves the checkout's passes valid (#327);
+  - a clone inside the checkout and a submodule count by the commit they are at: a new commit there changes the hash, an uncommitted edit there does not.
 - Commands kept under a session id (ekit 0.5) stay in the store unread; `--session`, `check SESSION` and `--hook` are accepted and ignored.
 - `finish` asks `finish-gate.done_verdict` (scenarios, then `check`), the Stop gate's own question: exit 0 with the backing lines, 1 with what to do.
 - `finish --hook` is that check as a stop hook (payload on stdin; Claude Code's and Copilot's field names; a stop whose last message is not a `## Finish: done` report, or with `stop_hook_active`, passes; no last message counts as a done claim; a refusal is `{"decision": "block", "reason": ...}`); `hooks/copilot/ekit.json` registers it on Copilot CLI's `agentStop`.

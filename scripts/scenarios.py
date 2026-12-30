@@ -93,10 +93,42 @@ def alternates(objects):
     return os.pathsep.join(x for x in (objects, os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")) if x)
 
 
+def shared_dir(gd):
+    """The git dir all checkouts of a repo share, from the git dir `gd` of one of them, as bytes: a linked worktree's
+    names it in its `commondir` file; the main checkout's, which has none, is the shared one itself. Whitespace at
+    the end is git's newline alone: git writes `../..` here, and names a worktree's git dir with none at its end."""
+    try:
+        with open(os.path.join(gd, b"commondir"), "rb") as f:
+            return os.path.join(gd, f.read().rstrip())
+    except OSError:
+        return gd
+
+
+def linked_at(path, shared):
+    """Whether a linked worktree of the repo with the git dir `shared` is at `path`, by its `.git` file: a clone has a
+    directory there, and a submodule or another repo's worktree leads to another git dir. Read from the files, so any
+    spelling of the path will do, and a worktree that was deleted or moved by hand is judged by what is there now."""
+    try:
+        with open(os.path.join(path, b".git"), "rb") as f:
+            gd = os.path.join(path, f.read().rstrip()[len(b"gitdir: "):])
+        return os.path.samefile(shared_dir(gd), shared)
+    except OSError:
+        return False
+
+
+def inner_worktrees(entries, top, gd):
+    """The paths of the repo's own worktrees among the index `entries` of its checkout at `top`, whose git dir is `gd`:
+    `git add -A` records each repo inside the checkout as one entry of mode 160000, its HEAD commit."""
+    shared = shared_dir(os.fsencode(gd))
+    repos = [e.partition(b"\t")[2] for e in entries.split(b"\0") if e.startswith(b"160000 ")]
+    return [p for p in repos if linked_at(os.path.join(os.fsencode(top), p), shared)]
+
+
 def tree_hash(repo):
     """Content id of the working tree: the git tree `git add -A` would write (tracked + untracked, ignore rules
-    honoured, untracked Python bytecode left out), whichever dir of the repo it is asked from. A commit, amend or
-    rebase that keeps the files keeps the hash, so a PASS survives the commit that follows it. Read-only for the repo: a copy of its index and a throwaway object dir take the writes, and the repo's
+    honoured, untracked Python bytecode and the repo's own worktrees inside it left out), whichever dir of the repo it
+    is asked from. A commit, amend or rebase that keeps the files keeps the hash, so a PASS survives the commit that
+    follows it. Read-only for the repo: a copy of its index and a throwaway object dir take the writes, and the repo's
     own objects are read through an alternate. Files git cannot add (unreadable, fifo, socket, device) are left out."""
     gd = git(repo, "rev-parse", "--absolute-git-dir").strip()
     if not os.path.isdir(gd):
@@ -119,24 +151,19 @@ def tree_hash(repo):
         genv.update(GIT_INDEX_FILE=index, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=alternates(objects))
         top = git(repo, "rev-parse", "--show-toplevel").strip() or repo
 
-        def run(*args, **kw):
-            return subprocess.run(["git", "-C", top, *args], env=genv, capture_output=True, **kw)
+        def run(*args, allowed=(0,), **kw):
+            r = subprocess.run(["git", "-C", top, *args], env=genv, capture_output=True, **kw)
+            if r.returncode not in allowed:  # a negative one: a signal ended git
+                cannot_hash(r)
+            return r.stdout
 
         untracked = run("ls-files", "-z", "-o", "--exclude-standard")  # before the add: what is untracked now
-        if untracked.returncode:
-            cannot_hash(untracked)
-        r = run("add", "-A", "--ignore-errors")
-        if r.returncode > 1:  # 1: some files could not be added (--ignore-errors left them out); more: git died
-            cannot_hash(r)
-        cache = [p for p in untracked.stdout.split(b"\0") if p.endswith(BYTECODE)]
-        if cache:
-            r = run("update-index", "--force-remove", "-z", "--stdin", input=b"\0".join(cache) + b"\0")
-            if r.returncode:
-                cannot_hash(r)
-        r = run("write-tree")
-        if r.returncode:
-            cannot_hash(r)
-        return r.stdout.decode().strip()
+        run("add", "-A", "--ignore-errors", allowed=(0, 1))  # 1: some files could not be added, and are left out
+        out = [p for p in untracked.split(b"\0") if p.endswith(BYTECODE)]
+        out += inner_worktrees(run("ls-files", "-z", "-s"), top, gd)
+        if out:
+            run("update-index", "--force-remove", "-z", "--stdin", input=b"\0".join(out) + b"\0")
+        return run("write-tree").decode().strip()
 
 
 def repo_state(repo):

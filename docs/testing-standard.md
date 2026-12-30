@@ -151,6 +151,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - The branch a push updates (#328): done: `verified-commit.py` and `ekit mech-head` compare with it, not with the branch it was made from; a pass with `--pre-push` ends with the push command for the checked commit, never one from another branch to the remote's default branch, and no other outcome prints one; `--pushed` refuses a branch that is not pushed; [CI doc](mech-review-ci.md#developer-machine).
 
+- Inner worktrees (#327): done: a worktree of the repo inside the checkout, in any folder, is no part of the tree hash, so the checkout's passes outlive it and its commits; a clone and a submodule count by their commit; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)
