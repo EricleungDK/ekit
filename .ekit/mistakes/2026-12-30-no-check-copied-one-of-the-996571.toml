@@ -1,0 +1,6 @@
+result = "No check: copied one of the two lines a real tool prints into its stand-in: a class: one instance of the stand-in mistake already logged for this branch; the stand-in was compared with the real gh byte for byte after it"
+mistake = "copied one of the two lines a real tool prints into its stand-in: a class: one instance of the stand-in mistake already logged for this branch; the stand-in was compared with the real gh byte for byte after it"
+evidence = "break 11 of the review of PR #330 at e0f30003"
+rounds = ["2937de5feae9a47980b037f3f028492f5d756477"]
+date = "2026-12-30"
+branch = "claude/loop-329-stand-in-gh"
