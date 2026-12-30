@@ -420,6 +420,28 @@ class StaleDefaultBranch(Gate):
         git(self.repo, "branch", "-f", "main", "feat")
         self.assertIn("Open mistake: " + "e" * 40, self.refused("git push"))
 
+    def test_a_mistake_first_committed_in_the_branch_s_merge_commit_is_the_branch_s(self):
+        git(self.repo, "checkout", "-q", "main")
+        write(os.path.join(self.repo, LOG, "2026-12-30-mistake-cccc.toml"), mistake_entry("c" * 40, "main's second"))
+        self.commit("main's second mistake")
+        git(self.repo, "checkout", "-q", "feat")
+        write(os.path.join(self.repo, LOG, "2026-12-30-mistake-bbbb.toml"), mistake_entry("b" * 40, "swept one"))
+        git(self.repo, "merge", "-q", "--no-commit", "--no-ff", "main")
+        self.commit("Merge main")
+        git(self.repo, "branch", "-q", "-D", "main")
+        err = self.refused("git push")
+        self.assertIn("Open mistake: " + "b" * 40, err)
+        self.assertNotIn("Open mistake: " + "c" * 40, err)
+        self.assertNotIn(f"Open mistake: {MISTAKE_SHA}", err)
+
+    def test_a_rebased_branch_s_own_mistake_is_refused(self):
+        git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+        self.own_mistake("a" * 40, "before the rebase")
+        git(self.repo, "rebase", "-q", "main")
+        git(self.repo, "branch", "-q", "-D", "main")
+        err = self.refused("git push")
+        self.assertIn("Open mistake: " + "a" * 40, err)
+
     def test_a_branch_that_merged_main_twice_is_refused_for_its_own_mistake_alone(self):
         self.own_mistake("d" * 40, "between the merges")
         git(self.repo, "checkout", "-q", "main")

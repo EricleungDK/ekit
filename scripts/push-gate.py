@@ -11,9 +11,9 @@ and `git -C <dir>` as the shell would move it.
 Refused (exit 2, the reason on stderr, as Claude Code's PreToolUse protocol reads a block) while, at that checkout:
 - a `Mistake:` entry of the mistake log (.ekit/mistakes), new on the branch, is open: no mistake-to-check result
   committed at HEAD cites it (ekit.py's open_mistakes, as `ekit mech-head --pre-push` asks it). A result not committed
-  closes none. A `Mistake:` entry is the branch's only when a commit of HEAD's first-parent chain since the merge-base
-  added it (merges left out), or HEAD does not hold it yet: one a merge of main brought in is main's, however stale
-  origin/main is here.
+  closes none. A `Mistake:` entry that a merge on HEAD's first-parent chain since the merge-base brought in through
+  another parent (main's entries, through a merge of main) is not the branch's, however stale origin/main is here; one
+  only the merge result holds, or one HEAD does not hold yet, is.
 - the repo's `.ekit/pre-push.toml`, as HEAD holds it, names a command with no passing `task-verify run` on the files
   at HEAD (HEAD's tree; task-verify's records and its `covers` declarations), or does not read. A pass counts only
   when HEAD was a commit of those same files when it ran (task-verify's `head_tree`): a command may judge the commit
@@ -325,24 +325,26 @@ def pre_push(tv, top, entry):
     return lines, steps
 
 
-def first_parent_added(top, base):
-    """the names of the mistake log's files that a commit of HEAD's first-parent chain since base added, merges left
-    out: what a merge brings in (main's entries, through its second parent) is not the branch's work"""
-    out = ekit.git_bytes(top, "log", "--first-parent", "--no-merges", "--diff-filter=A", "--name-only", "-z",
-                         "--format=", f"{base}..HEAD", "--", ekit.LOG)
-    paths = (os.fsdecode(p).strip("\n") for p in out.split(b"\0"))
-    return {p.rpartition("/")[2] for p in paths if p.rpartition("/")[0] == ekit.LOG}
+def merged_in(top, base):
+    """the names of the mistake log's files that a parent other than the first of a merge on HEAD's first-parent chain
+    since base holds: what such a merge brought in (main's entries) is not the branch's work. One ls-tree per parent"""
+    names = set()
+    for row in ekit.git_bytes(top, "rev-list", "--first-parent", "--merges", "--parents", f"{base}..HEAD").split(b"\n"):
+        for parent in row.split()[2:]:
+            names |= set(ekit.log_at(top, os.fsdecode(parent)))
+    return names
 
 
 def branch_mistakes(tv, top):
-    """ekit.open_mistakes, its `Mistake:` entries narrowed to the branch's own: those a commit of HEAD's first-parent
-    chain since the merge-base added, and those HEAD does not hold yet. No ref is read for it: a remote one may be
-    stale, a local one moved. With no default branch, every entry stays, as open_mistakes has it"""
+    """ekit.open_mistakes, its `Mistake:` entries narrowed to the branch's own: of HEAD's and the working tree's, those
+    that no merge on HEAD's first-parent chain since the merge-base brought in through another parent (the merge-base's
+    own open_mistakes leaves out). An entry only the merge result holds stays the branch's. No ref is read for it: a
+    remote one may be stale, a local one moved. With no default branch, every entry stays, as open_mistakes has it"""
     tree, head = ekit.entries(top), ekit.entries(top, at_head=True)
     base = ekit.branch_base(tv, top)
     if base:
-        own = first_parent_added(top, base) | (set(tree) - set(head))
-        tree, head = ({n: e for n, e in d.items() if n in own or not e["result"].startswith("Mistake: ")}
+        mains = merged_in(top, base)
+        tree, head = ({n: e for n, e in d.items() if n not in mains or not e["result"].startswith("Mistake: ")}
                       for d in (tree, head))
     return ekit.open_mistakes(tv, top, tree, head)
 
