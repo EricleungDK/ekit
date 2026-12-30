@@ -19,12 +19,15 @@ launcher = _kit.load("launcher")
 
 
 def stand_in_gh(tmp):
-    """(a folder in tmp with a `gh` that refuses at once, as one with no sign-in does, and the file it writes what it is
-    asked to). The machine's own can ask GitHub over the network at each session start (#329)."""
+    """(a folder in tmp with a `gh` that refuses at once, with the words and exit codes of the real one with no sign-in,
+    and the file it writes what it is asked to). The machine's own can ask GitHub over the network at each session start
+    (#329)."""
     folder = os.path.join(tmp, "bin")
     os.mkdir(folder)
     with open(os.path.join(folder, "gh"), "w") as f:
-        f.write('#!/bin/sh\necho "$@" >>"${0%/*}/asked"\nexit 1\n')
+        f.write('#!/bin/sh\necho "$@" >>"${0%/*}/asked"\nif [ "$1" = auth ]; then\n'
+                '  echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2\n  exit 1\nfi\n'
+                'echo "To get started with GitHub CLI, please run:  gh auth login" >&2\nexit 4\n')
     os.chmod(f.name, 0o755)
     return folder, os.path.join(folder, "asked")
 
