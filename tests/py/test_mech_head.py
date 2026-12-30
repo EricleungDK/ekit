@@ -428,6 +428,63 @@ class ThePushCommand(Repo):
         self.ends_with_the_flags(self.none(0, "--pre-push"))
 
 
+class TheFirstReview(Repo):
+    """#326: the call before a review notes the branch's first verified head; `ekit report` names the commits after"""
+
+    def setUp(self):
+        super().setUp()
+        state = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(self.tmp, "state")})
+        state.start()
+        self.addCleanup(state.stop)
+
+    def extras(self):
+        """the subjects `ekit report` names as extra"""
+        out = _kit.run_cli(["report", "--repo", self.wt], main=ekit.main).stdout
+        return [ln.split(" ", 4)[4] for ln in out.splitlines() if ln.startswith("Extra after review: ")]
+
+    def test_the_first_verified_head_stays_the_mark(self):
+        self.assertEqual(self.run_it().returncode, 0)
+        self.assertEqual(self.run_it(head=self.change(3, "extra one")).returncode, 0)
+        self.change(4, "extra two")
+        self.assertEqual(self.extras(), ["extra one", "extra two"])
+
+    def test_a_head_with_a_fail_entry_is_reviewed_too(self):
+        self.assertEqual(self.run_it("--protected-paths", "m.py").returncode, 1)
+        self.change(3, "extra")
+        self.assertEqual(self.extras(), ["extra"])
+
+    def test_a_call_around_a_push_a_refusal_and_no_result_note_nothing(self):
+        self.assertEqual(self.run_it("--pre-push").returncode, 0)
+        git(self.wt, "push", "-q", "origin", "claude/x")
+        self.assertEqual(self.run_it("--pushed").returncode, 0)
+        self.assertEqual(self.run_it(head=self.base).returncode, 3)
+        self.assertEqual(self.run_it("--no-such-flag").returncode, 2)
+        self.change(3, "more work")
+        self.assertEqual(self.extras(), [])
+
+    def test_a_detached_head_notes_nothing(self):
+        git(self.wt, "checkout", "-q", "--detach")
+        self.assertEqual(self.run_it().returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state")))
+
+    def test_a_rebased_branch_gets_a_new_mark(self):
+        self.run_it()
+        git(self.wt, "commit", "-q", "--amend", "-m", "work, reworded")
+        self.assertEqual(self.run_it(head=git(self.wt, "rev-parse", "HEAD")).returncode, 0)
+        self.change(3, "extra")
+        self.assertEqual(self.extras(), ["extra"])
+
+    def test_a_store_that_cannot_be_written_is_said_and_changes_nothing_else(self):
+        plain = self.run_it()
+        write(os.path.join(self.tmp, "file"), "")
+        with mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(self.tmp, "file")}):
+            r = self.run_it()
+        self.assertEqual((r.returncode, r.stdout), (0, plain.stdout))
+        self.assertRegex(r.stderr.replace(plain.stderr, ""),  # the OS words the reason
+                         r"\Amech-head: the first reviewed head is not noted \(.+\): `ekit report` will name no commit "
+                         r"after it\n\Z")
+
+
 class TheFlags(Repo):
     def test_a_flag_given_replaces_the_callers_value_and_other_words_go_to_all(self):
         r = self.run_it("--test-paths", "checks/**", "--linked-issue", "7")

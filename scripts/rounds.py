@@ -16,7 +16,8 @@ HEAD unless given). Per key, the earlier commits naming it: 2 or more → stop (
 4th round). stop beats redesign, redesign beats continue.
 
 stdout: the one word. stderr: one evidence line per key (mech ids, then findings), then one for the source: the count
-and the short SHAs, oldest first, e.g. `mech: R2-41d0b3f2: 2 fix commits (a1b2c3d, e4f5a6b): stop, failure 3`.
+and the short SHAs, oldest first, e.g. `mech: R2-41d0b3f2: 2 fix commits (a1b2c3d, e4f5a6b): stop, failure 3`. With
+`continue`, one last line: the keys asked about are what to send, any other remark goes into the finish report (#326).
 exit: 0 with a verdict; 2, nothing on stdout, on a usage error (an empty key, one with a line break), a repo that is
 not a git repo, a base or head that names no commit, a head that shares no history with the base, or a range that
 holds no commit (the head is the base or behind it: most often the wrong branch checked out, so pass --head). A base
@@ -81,6 +82,22 @@ def source_line(line, found):
     return verdict, f"{line}: {n} round{'' if n == 1 else 's'}{listed}: {verdict}, round {n + 1}"
 
 
+def to_send(keys):
+    """the last line of a round that may run: these keys (`<kind>: <key>`) are the whole of it"""
+    what = f"{'; '.join(keys)}, and nothing else" if keys else "only what has a key (`mech: <id>`, `finding: <key>`)"
+    return f"rounds: send {what}: any other remark, however small, goes into the finish report"
+
+
+def answer(checks, keys):
+    """prints the evidence of checks, [(verdict, evidence line)], the line on what to send, and the strongest verdict"""
+    for _, evidence in checks:
+        print(evidence, file=sys.stderr)
+    verdict = max((v for v, _ in checks), key=VERDICTS.index)
+    if verdict == "continue":
+        print(to_send(keys), file=sys.stderr)
+    print(verdict)
+
+
 def bad_range(a, base, head):
     """Why a.base..a.head, whose commits are base and head, is not the branch judged; None when it is."""
     if not base:
@@ -122,15 +139,13 @@ def main(argv):
     if commits is None:
         return refuse(f"git log {a.base}..{a.head} failed in {a.repo}: pass --head <the branch or SHA judged>")
     checks = []
-    for kind, key in keys:
-        line = f"{kind}: {key}"
+    asked = [f"{kind}: {key}" for kind, key in keys]
+    for line in asked:
         checks.append(key_line(line, holding(commits, line)))
     if a.source:
         line = f"round: {a.source}"
         checks.append(source_line(line, holding(commits, line)))
-    for _, evidence in checks:
-        print(evidence, file=sys.stderr)
-    print(max((v for v, _ in checks), key=VERDICTS.index))
+    answer(checks, asked)
     return 0
 
 

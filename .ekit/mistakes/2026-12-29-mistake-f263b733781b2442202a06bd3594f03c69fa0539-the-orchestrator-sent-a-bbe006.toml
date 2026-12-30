@@ -1,0 +1,6 @@
+result = "Mistake: f263b733781b2442202a06bd3594f03c69fa0539: the orchestrator sent a reviewer's remark as work after round 1 (drop removed worktrees' runs first), though the review relay keeps such remarks for the report; a failed run could be forgotten again"
+mistake = "the orchestrator sent a reviewer's remark as work after round 1 (drop removed worktrees' runs first), though the review relay keeps such remarks for the report; a failed run could be forgotten again"
+evidence = "second review of #298: at the limit of 20 runs, 3 wrong answers of 3 (repro298b.sh)"
+rounds = ["f263b733781b2442202a06bd3594f03c69fa0539"]
+date = "2026-12-29"
+branch = "claude/ticket-298-own-files"

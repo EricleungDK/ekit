@@ -15,6 +15,9 @@ import _kit
 rounds = _kit.load("rounds")
 ekit = _kit.load("ekit")
 
+REST = "any other remark, however small, goes into the finish report"  # the end of a `continue`'s last line (#326)
+KEYLESS = f"rounds: send only what has a key (`mech: <id>`, `finding: <key>`): {REST}\n"
+
 
 class Repo:
     """a repo with one commit on main and a branch `unit` cut from it with one work commit; base is main's commit"""
@@ -119,7 +122,8 @@ class Verdict(unittest.TestCase):
         r = repo.rounds("--source", "ci", "--mech", "R2-41d0b3f2")
         self.assertEqual((r.returncode, r.stdout), (0, "continue\n"), r.stderr)
         self.assertEqual(r.stderr.splitlines(), ["mech: R2-41d0b3f2: no fix commit: continue",
-                                                 "round: ci: 0 rounds: continue, round 1"])
+                                                 "round: ci: 0 rounds: continue, round 1",
+                                                 f"rounds: send mech: R2-41d0b3f2, and nothing else: {REST}"])
 
     def test_a_message_with_no_blank_line_after_the_subject_still_counts(self):
         """`git commit -m "fix<newline>mech: <id>"`: git's %s holds the whole first paragraph, %b nothing"""
@@ -199,10 +203,31 @@ class Evidence(unittest.TestCase):
     def test_a_source_with_no_round_or_one_round(self):
         repo = Repo(self)
         r = repo.rounds("--source", "ci")
-        self.assertEqual((r.stdout, r.stderr), ("continue\n", "round: ci: 0 rounds: continue, round 1\n"))
+        self.assertEqual((r.stdout, r.stderr), ("continue\n", "round: ci: 0 rounds: continue, round 1\n" + KEYLESS))
         sha = repo.commit("fix", "round: ci", "mech: R3-7c2e91aa")
         r = repo.rounds("--source", "ci")
-        self.assertEqual((r.stdout, r.stderr), ("continue\n", f"round: ci: 1 round ({sha}): continue, round 2\n"))
+        self.assertEqual((r.stdout, r.stderr),
+                         ("continue\n", f"round: ci: 1 round ({sha}): continue, round 2\n" + KEYLESS))
+
+    def test_a_round_that_may_run_ends_with_the_keys_to_send(self):
+        """#326: two remarks sent as small extras each brought in a new bug"""
+        repo = Repo(self)
+        r = repo.rounds("--source", "review", "--finding", " slug.py: two dashes ", "--mech", "R2-41d0b3f2",
+                        "--finding", "slug.py: upper case")
+        self.assertEqual(r.stdout, "continue\n")
+        self.assertEqual(r.stderr.splitlines()[-2:], [
+            "round: review: 0 rounds: continue, round 1",
+            "rounds: send mech: R2-41d0b3f2; finding: slug.py: two dashes; finding: slug.py: upper case, and nothing "
+            f"else: {REST}"])
+
+    def test_a_round_that_may_not_run_names_nothing_to_send(self):
+        repo = Repo(self)
+        for verdict in ("redesign", "stop"):
+            repo.commit("fix", "round: ci", "mech: R3-7c2e91aa")
+            with self.subTest(verdict=verdict):
+                r = repo.rounds("--source", "ci", "--mech", "R3-7c2e91aa", "--mech", "R3-00000000")
+                self.assertEqual(r.stdout, verdict + "\n")
+                self.assertTrue(r.stderr.splitlines()[-1].startswith("round: ci: "), r.stderr)
 
 
 class Refusals(unittest.TestCase):

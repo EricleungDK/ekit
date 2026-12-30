@@ -1,0 +1,6 @@
+result = "Rule added: extra-after-review (ekit rounds names what to send, ekit report names later commits that fix nothing), from f263b733"
+mistake = "the orchestrator sent a reviewer's remark as work, twice in one day, though the review relay keeps such remarks for the report"
+evidence = "second reviews of #297 and #298 on 29 December 2026"
+rounds = ["a7da050ce1ede668834449c0cefb10872c24f94c", "f263b733781b2442202a06bd3594f03c69fa0539"]
+date = "2026-12-30"
+branch = "claude/ticket-326-extra-work"

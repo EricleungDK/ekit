@@ -1,0 +1,6 @@
+result = "Not a mistake: 8b2bd1098111d34fdb3ae85cb0f604e5597b173a: a bug of the task: the extra check took over the fix-round pattern of the report, which leaves finding lines out"
+mistake = "a bug of the task: the extra check took over the fix-round pattern of the report, which leaves finding lines out"
+evidence = ""
+rounds = ["8b2bd1098111d34fdb3ae85cb0f604e5597b173a"]
+date = "2026-12-30"
+branch = "claude/ticket-326-extra-work"

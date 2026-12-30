@@ -19,7 +19,8 @@ The head is checked first, so a stale one is refused before any check runs; the 
 A call before a push (--pre-push) or after it (--pushed) is then refused while the worktree holds an open mistake
 (#220): a `Mistake:` entry of the mistake log, new on the branch, that no mistake-to-check result committed at HEAD cites
 (ekit.py's `open_mistakes`; `ekit report` prints them as `Open mistake:` lines and counts uncommitted results too). The
-review request's call never is.
+review request's call never is; it notes the branch's first verified head in task-verify's store, for the `Extra after
+review:` lines of `ekit report` (#326).
 
 stdout: the result (the JSON `mech-review all` prints), only for a verified commit. stderr: the verdict line, then the
 stack flags used; on exit 0 with --pre-push the last line is the command that pushes the checked commit to the branch
@@ -189,6 +190,22 @@ def say_push(line, rc):
         print(line, file=sys.stderr)
 
 
+def note_first(a, branch, head):
+    """notes head as the first one a review of branch was asked for, unless the branch has one; `ekit report` names the
+    commits after it that say nothing they fix (#326). Not for a call around a push, nor on a detached HEAD."""
+    if a.pre_push or a.pushed or not branch:
+        return
+    tv = ekit.script("task-verify")
+    path, first = ekit.first_review(tv, ekit.checkout_of(tv, a.repo), branch)
+    if first:
+        return
+    try:
+        tv.save(path, head)
+    except OSError as e:
+        print(f"mech-head: the first reviewed head is not noted ({e.strerror}): `ekit report` will name no commit "
+              "after it", file=sys.stderr)
+
+
 def main(argv):
     a, rest = parse(argv)
     vc = verified_commit()
@@ -239,6 +256,7 @@ def main(argv):
         print(f"refused: the result's head {result.get('head')} is not the named head {head}", file=sys.stderr)
         return REFUSED
     print(out, end="")
+    note_first(a, branch, head)
     say_push(push, rc)
     return rc
 
