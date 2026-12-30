@@ -33,8 +33,8 @@ def pack(crate, paths):
 
 
 def beside(top, crate):
-    """what the checkout top holds beside the `mutants` in crate: {path: None for a folder, a file's time and size}. When
-    it cannot all be read (a file that goes away meanwhile, a folder the suite closed), something equal to nothing else."""
+    """what the checkout top holds beside the `mutants` in crate: {path: None for a folder, a file's time and size}.
+    Something equal to nothing else when it cannot all be read: a file went away meanwhile, the suite closed a folder."""
     def failed(error):
         raise error
 

@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
 from .gitio import Die, added_lines, git
@@ -1944,10 +1945,9 @@ def save_stats(crate, key, out, paths, untouched):
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(src, os.path.join(out, STATS_FILE))
     mutated = mutated_files.pack(crate, paths)
+    key["untouched"] = untouched
     if not mutated:
-        del key["merge_base"]
-    elif untouched:
-        key["untouched"] = True
+        del key["merge_base"], key["untouched"]
     with open(os.path.join(out, STATS_KEY), "w", encoding="utf-8") as f:
         json.dump(dict(key, mutated=mutated) if mutated else key, f)
 
@@ -1989,8 +1989,7 @@ def _handed(tracked, src, crate, paths, version):
     when the repo tracks a `mutants` (tracked): the files may be its own."""
     if tracked or not mutmut_results.printed(crate, paths, version):
         return False
-    with open(os.path.join(src, STATS_KEY), encoding="utf-8") as f:  # load_stats has read it: it is a table
-        return "untouched" in json.load(f)
+    return json.loads(Path(src, STATS_KEY).read_bytes()).get("untouched")  # load_stats has read it: it is a table
 
 
 def _no_constant(name):
