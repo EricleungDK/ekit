@@ -372,7 +372,7 @@ def parser_hold(repo, mb, adapter, adapter_path):
             head = _toml(f.read())
     except OSError as e:
         return f"{rel} does not read: {e}"
-    return _parser_same(rel, _toml(gitio.file_at(repo, mb, rel)), head)
+    return _parser_same(rel, _toml(_blob(repo, mb, rel)), head)
 
 
 def _parser_same(rel, base, head):
@@ -390,7 +390,7 @@ def head_parser_hold(repo, mb, adapter, path, raw):
     [parser] or the base branch's file has the same one, else why its command may not run."""
     if getattr(adapter, "parser", None) is None:
         return None
-    return _parser_same(path, _toml(gitio.file_at(repo, mb, path)), _toml(raw))
+    return _parser_same(path, _toml(_blob(repo, mb, path)), _toml(raw))
 
 
 PARSER_KEYS = ("command", "installer", "package", "version")
@@ -548,7 +548,7 @@ def head_copy(repo, mb, head, stack, path, root):
         return None
     stack_plan.write_adapter(repo, head, path, root)
     out = {"adapter": None, "fixtures": adapter_fixtures(os.path.join(root, *path.split("/"))),
-           "raw": gitio.file_at(repo, head, path), "sole": adapter_only(paths, path)}
+           "raw": _blob(repo, head, path), "sole": adapter_only(paths, path)}
     if out["raw"] is None:
         return dict(out, error=f"the PR deletes {path}")
     try:
@@ -658,6 +658,9 @@ def _looser(base, head, label, where):
     return out
 
 
+_blob = gitio.file_at
+
+
 def _toml(raw):
     """the table a TOML file's bytes hold, or None (no file, not TOML: the drift check names a bad plan)."""
     if raw is None:
@@ -674,7 +677,7 @@ def _adapter_side(repo, sha, ref):
     sha. A built-in or a file that is not there reads linux, the defaults and no tool."""
     if not isinstance(ref, str) or ref in BUILTIN_STACKS or not ("/" in ref or ref.endswith(".toml")):
         return "linux", {}, None, None, None
-    raw = gitio.file_at(repo, sha, ref)
+    raw = _blob(repo, sha, ref)
     if raw is None:
         return "linux", {}, ref, None, None
     try:
@@ -838,11 +841,11 @@ def _with_limits(body):
 def _workflow_texts(repo, sha):
     """{path: text} of the workflow files at sha, read in one git call; none when git cannot list them"""
     try:
-        names = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", sha, "--", WORKFLOWS).split("\0")
+        names = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", sha, WORKFLOWS).split("\0")
     except gitio.Die:
         return {}
     found = gitio.files_at(repo, sha, [p for p in names if p.endswith((".yml", ".yaml"))])
-    return {p: (raw or b"").decode("utf-8", "replace") for p, raw in found.items()}
+    return {p: (raw or b"").decode(errors="replace") for p, raw in found.items()}
 
 
 def _workflow_items(repo, mb, head):
@@ -912,7 +915,7 @@ def accepted(raw):
 def _accepted_items(repo, mb, head):
     """[item] for each name the PR adds to the accepted list (accepting is a person's call); one item when the head's
     list does not read."""
-    b_raw, h_raw = gitio.file_at(repo, mb, ACCEPTED), gitio.file_at(repo, head, ACCEPTED)
+    b_raw, h_raw = _blob(repo, mb, ACCEPTED), _blob(repo, head, ACCEPTED)
     if b_raw == h_raw:
         return []
     h, why = accepted(h_raw)
@@ -952,11 +955,11 @@ def editing(repo, mb, head, adapter_paths=()):
             why.append(reason)
 
     if importlib.util.find_spec("tomllib") is None:  # the plan and adapter files are TOML
-        changed = [p for p in [PLAN, *adapter_paths] if gitio.file_at(repo, mb, p) != gitio.file_at(repo, head, p)]
+        changed = [p for p in [PLAN, *adapter_paths] if _blob(repo, mb, p) != _blob(repo, head, p)]
         add([f"{p} changed and cannot be read here (needs python 3.11+ for TOML)" for p in changed], PLAN,
             "a plan or adapter file changed and cannot be read here")
     else:
-        plans = {side: _toml(gitio.file_at(repo, sha, PLAN)) for side, sha in (("base", mb), ("head", head))}
+        plans = {side: _toml(_blob(repo, sha, PLAN)) for side, sha in (("base", mb), ("head", head))}
         if plans["base"] is not None and plans["head"] is not None:
             b_ign = [_norm(x) for x in plans["base"].get("ignore") or [] if isinstance(x, str)]
             add([f"`ignore` gains `{g}` in {PLAN}" for g in dict.fromkeys(

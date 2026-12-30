@@ -165,7 +165,7 @@ def _alone(repo, rev, path):
         kind = git(repo, "cat-file", "-t", f"{rev}:{path}").strip()
     except Die:
         return None
-    return blob(repo, rev, path).encode("utf-8", "surrogateescape") if kind == "blob" else None
+    return blob(repo, rev, path).encode(errors="surrogateescape") if kind == "blob" else None
 
 
 def files_at(repo, rev, paths):
