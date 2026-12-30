@@ -151,6 +151,8 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - The branch a push updates (#328): done: `verified-commit.py` and `ekit mech-head` compare with it, not with the branch it was made from; a pass with `--pre-push` ends with the push command for the checked commit, never one from another branch to the remote's default branch, and no other outcome prints one; `--pushed` refuses a branch that is not pushed; [CI doc](mech-review-ci.md#developer-machine).
 
+- Extra work after the first review (#326): done: `ekit rounds` ends a `continue` with the keys to send and says that any other remark goes into the finish report; `ekit mech-head` notes the branch's first verified head, and `ekit report` prints an `Extra after review:` line for each later commit of the branch's own line without a `round:` or `mech:` line, merges and commits of the mistake log alone aside; extra work inside a fix commit is not seen; [CI doc](mech-review-ci.md#developer-machine).
+
 ## Contents
 
 1. [Good test](#1-good-test)

@@ -339,7 +339,7 @@ rounds.py --repo <checkout> --base <base> [--head <head>] [--source review|taste
 - It reads the commit messages in `<base>..<head>` (`HEAD` unless given). A fix round is one commit whose body has the line `round: <source>` and one line per thing it fixes: `mech: <id>` for an entry, `finding: <key>` for a review finding (its file and a short title) or a failed taste run (its scenario id).
 - A commit with only a `mech: <id>` line still counts for that id. The body is the message without its first line, and a line counts only as a whole, spaces around it aside.
 - It prints one word. For each key: no earlier commit gives `continue`, one gives `redesign`, two or more give `stop`. A source with 3 rounds gives `stop`. The strongest word wins.
-- The evidence (counts and short SHAs) goes to stderr, one line per key and one for the source.
+- The evidence (counts and short SHAs) goes to stderr, one line per key and one for the source. With `continue`, one more line ends it: `rounds: send <the keys asked about>, and nothing else: any other remark, however small, goes into the finish report`. With `--source` and no key it says to send only what has a key.
 - Exit 0 with a word, 2 without one: an empty key or one with a line break, a path that is no git repo, a base or head that names no commit, no shared history, or a range without commits. The last mostly means that the wrong branch is checked out: pass `--head`. A base branch that has moved on is no problem.
 
 ### How it works: the jobs and the comment
@@ -889,6 +889,10 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - it is covered when an entry of the working tree's log lists its full sha in `rounds`.
   - `report` exits 1 while one is not, naming each on stderr (short sha and subject), with no `Backed by:` line and an `[ekit] Next:` line (record `Mistake: <sha>: …`, `Not a mistake: <sha>: …` or a result with `--round <sha>`, commit it, run the report again, a rebased round's entry for its new sha; with a failing verify command too, both).
   - After the entry lines it prints `Open mistake: <sha>: <line>` for each `Mistake:` entry new on the branch whose commit (the full sha its own `rounds` keeps) no result entry (one of the six result prefixes) lists in its `rounds`; those lines leave the exit code alone.
+- Extra work after the first review:
+  - `ekit mech-head` with neither `--pre-push` nor `--pushed`, the call before a review, notes the head it verified (exit 0 or 1) for the branch, in `first-review/` beside task-verify's records, unless the branch has a noted head. One that is no ancestor of HEAD (a rebase) or that the default branch holds (a name used again after its merge) does not count, and a new one takes its place. A detached HEAD notes nothing; a store that cannot be written is said on stderr and changes neither the exit code nor stdout.
+  - `report` ends with `Extra after review: <short sha> <subject>` for each commit after that head whose body has no `round:` or `mech:` line. It follows the branch's own line (`git log --first-parent`), so what a merge brought in is not listed; nor is a merge, or a commit that touches `.ekit/mistakes/` alone.
+  - Those lines leave the exit code alone too. No noted head: no line. Extra work inside a commit that also carries a `round:` or `mech:` line is not seen.
 - The verify store's `rules.json` is no longer read or written.
 - mech-review reads an entry file as data: a PR changing only `.ekit/mistakes/` gets no R1 or R2 entry (R1 sees no production change; R2 no test).
 - No hooks: a skill's `entry.md` (copy of `ekit.FALLBACK`) names the plugin's `scripts/ekit.py`, else `$HOME/.ekit`'s.

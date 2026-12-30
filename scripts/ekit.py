@@ -467,19 +467,46 @@ ROUND_BODY = re.compile(r"(?:round|mech): \S.*")  # a fix round's body line, who
 OPEN = "Open mistake: "
 
 
-def round_commits(tv, top):
-    """[(full sha, subject)] of the branch's fix-round commits, oldest first: those after branch_base (with none, every
-    commit of HEAD) whose body, the message less its first line, carries a `round: <source>` or `mech: <id>` line"""
-    base = branch_base(tv, top)
-    log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B",
-                    f"{base}..HEAD" if base else "HEAD").decode(errors="replace")
+def commits(top, fixes, *which):
+    """[(full sha, subject)] of the commits `git log <which>` gives, oldest first, whose body, the message less its
+    first line, carries a `round: <source>` or `mech: <id>` line; with fixes false, of those whose body carries none"""
+    log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B", *which)
     found = []
-    for record in log.split("\0"):
+    for record in filter(None, log.decode(errors="replace").split("\0")):
         sha, _, message = record.partition("\n")
         subject, _, body = message.partition("\n")
-        if any(ROUND_BODY.fullmatch(ln.strip()) for ln in body.splitlines()):
+        if any(ROUND_BODY.fullmatch(ln.strip()) for ln in body.splitlines()) == fixes:
             found.append((sha, subject))
     return found
+
+
+def round_commits(tv, top):
+    """commits' pairs of the branch's fix rounds: those after branch_base (with none, every commit of HEAD)"""
+    base = branch_base(tv, top)
+    return commits(top, True, f"{base}..HEAD" if base else "HEAD")
+
+
+def first_review(tv, top, branch):
+    """(the file that notes the first head a review of branch was asked for (#326), that head): mech-head writes it, in
+    task-verify's store, a file per branch, since the units of one repo are checked at the same time. The head is ""
+    with none noted, and for one that is no commit of this branch: no ancestor of HEAD (a rebase), or on the default
+    branch already (a name used again after its merge)"""
+    path = os.path.join(tv.store(top), "first-review", hashlib.sha256(branch.encode(errors="replace")).hexdigest())
+    sha, base = tv.load(path, str), branch_base(tv, top)
+
+    def holds(tip):
+        return tv.git(top, "merge-base", sha, tip) == sha
+
+    return path, sha if sha and holds("HEAD") and not (base and holds(base)) else ""
+
+
+def extra_lines(tv, top):
+    """an `Extra after review:` line per commit after the branch's first reviewed head that says nothing it fixes: of
+    the branch's own line, no merge, and not of the mistake log alone"""
+    _, first = first_review(tv, top, tv.git(top, "symbolic-ref", "--short", "HEAD"))
+    found = commits(top, False, "--first-parent", "--no-merges", f"{first}..HEAD", "--", ".",
+                    f":(exclude){LOG}") if first else []
+    return [f"Extra after review: {sha[:7]} {subject}" for sha, subject in found]
 
 
 def open_mistakes(tv, top, tree, head=None):
@@ -644,7 +671,8 @@ def rule_line(args):
 def report(args):
     """`report [--repo DIR]`: the finish report's lines for the checkout, in the template's order: the features line,
     `Backed by:` (the scenarios' fresh PASS, then each verify command's backing run), `Env:`, the recorded rule lines,
-    an `Open mistake:` line per open mistake (open_mistakes; it leaves the exit code alone). Exit 0 when a done report
+    an `Open mistake:` line per open mistake (open_mistakes), an `Extra after review:` line per commit after the first
+    review that says nothing it fixes (extra_lines); these two leave the exit code alone. Exit 0 when a done report
     may be given; 1 when not (a verify command that has not passed, or a fix round no entry covers: round_commits),
     the reasons on stderr and no `Backed by:` line (the features, Env and rule lines still print, for a blocked
     report); 2 for a call that is refused."""
@@ -674,6 +702,7 @@ def report(args):
     lines.append(script("preflight").env_line())
     lines += [e["result"] for e in new_entries(tv, top, held).values()]
     lines += [f"{OPEN}{sha}: {text}" for sha, text in open_mistakes(tv, top, held)]
+    lines += extra_lines(tv, top)
     print("\n".join(lines))
     if rc == 0 and not uncovered:
         return 0
