@@ -2,11 +2,16 @@
 source "$EKIT_REPO/.ekit/scenarios/lib.sh"
 source "$EKIT_PARENT_DIR/fixtures/sandbox.sh"
 
-# a fresh repo whose tests/ holds one tracked link: link_repo <name> <link path under tests/> <target>; sets R
+# a fresh repo whose tests/ holds one tracked link: link_repo <name> <link path under tests/> <target>; sets R.
+# Its pytest stays out of a link to a dir above: it would run the one test again on each turn of that loop, until the
+# system refuses the path (40 links), and on a busy machine that refusal can end the collection in an error (#44)
 n=0
-link_repo() { n=$((n + 1)); R="$PWD/r$n-$1"; py_repo "$R"; mkdir -p "$(dirname "$R/tests/$2")"; ln -s "$3" "$R/tests/$2"; commit "$R" base
+link_repo() { n=$((n + 1)); R="$PWD/r$n-$1"; py_repo "$R"; mkdir -p "$(dirname "$R/tests/$2")"; ln -s "$3" "$R/tests/$2"
+  [[ "$3" != ..* ]] || printf 'norecursedirs = [".*", "%s"]\n' "${2##*/}" >> "$R/pyproject.toml"
+  commit "$R" base
   [[ "$(git -C "$R" ls-files -s "tests/$2" | cut -c1-6)" == 120000 ]] || fail "$1: tests/$2 is not a tracked link"
-  plain_ok "$R" "$1"; }
+  plain_ok "$R" "$1"
+  eq "$1 tests in the checkout" "$(grep -oE '^[0-9]+ passed' "$(save_as "plain-$1.out")")" "1 passed"; }
 
 # 2. links mutmut's copy cannot follow: prompt, named, no hang. Prompt is CPU time, not wall time: a busy machine
 # (a second full scenario run beside this one) stretches the wall clock, never the work doctor does (#141). A hang
