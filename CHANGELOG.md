@@ -4,6 +4,10 @@ Releases are tags `vX.Y.Z` that match `version` in `.claude-plugin/plugin.json`;
 
 ## Unreleased
 
+### Added
+
+- **No push or merge while a mistake is open** (the push gate): a scheduled loop with no orchestrator recorded 12 `Mistake:` entries and merged with all of them open, because only `ekit mech-head --pre-push`, which only orchestrate-agent's review relay calls, refused a push then. A new `PreToolUse` hook on Bash, `scripts/push-gate.py`, now refuses `git push` (also `git -C <dir> push`, after `&&`, `;` or `|`, behind `NAME=value` words) and a pull request merge (`gh pr merge`, `gh api -X PUT .../pulls/<n>/merge`) while the checkout has a `Mistake:` entry that no result committed at HEAD cites. It also refuses while a command of the repo's committed `.ekit/pre-push.toml` (`format = 1`, `[[command]]` tables of `run` and `why`) has no passing `task-verify run` on the files at HEAD, or the file does not read. The message names each one and ends with an `[ekit] Next:` line. Every other command passes at once with no git call; outside a git checkout, or on an error of the kit, the command passes (the error said in one line). ekit's own repo gets a `.ekit/pre-push.toml` with the cheap commands that would have refused the pushes behind its repeat mistakes. Format and behaviour: `docs/reference.md`, Push gate.
+
 ### Changed
 
 - **Python R3 spends less time on a mutant that loops for good** (#307): mutmut gives a mutant 15 times the time of all the tests that reach its function, summed, and one that never returns took all of it in its first test: 18 minutes for a function that 70 seconds of tests reach. Now no single test of a mutant gets more than 15 times the seconds of its slowest test and one, and at least 60. Such a mutant ends as before, as mutmut's `timeout`, neither caught nor missed. mutmut's own limit stays, and is the only one for any mutmut that is not the 3.8.1 of its own venv.

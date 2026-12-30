@@ -1,0 +1,18 @@
+# Commands the push gate (scripts/push-gate.py) asks for before a push or a PR merge: each one passed through
+# `ekit task-verify --repo . run -- '<run>'` on the files at HEAD. Format: docs/reference.md, Push gate.
+# Only cheap commands (seconds, a few minutes at most) that would each have refused a push behind a repeat mistake of
+# .ekit/mistakes/. The full ci-local run stays AGENTS.md's rule before a review request; it is not asked here.
+# Left out, with no cheap command that catches them: a PR over R3's cap of 160 mutants (python's mutant listing runs
+# the whole suite under mutmut), and a change whose importers' tests were not run (only the whole tests/py suite
+# finds it).
+# R2 runs without --protected-paths: a change under .github/ is the owner's, waived on the PR, and would refuse every
+# push of it here.
+format = 1
+
+[[command]]
+run = "python3 scripts/mech-review.py r2 --repo . --base origin/main --head HEAD --stack python --test-paths 'tests/**' --test-paths '.ekit/scenarios/**'"
+why = "5d96918e (#308) and bc149b8e (#255): new test modules with a skip mark pushed before R2 ran; R2 refuses them"
+
+[[command]]
+run = "bash tests/mech-modules.test.sh"
+why = "dd021dec (#308): a new module with an import inside a function pushed without tests/mech-modules.test.sh"

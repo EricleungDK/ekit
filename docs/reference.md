@@ -115,11 +115,37 @@ and `... finish`.
 |---|---|
 | `SessionStart` | Preflight warnings (missing tools, sandbox limits) + six working rules into context (three guardrails, and when to load the orchestrate-agent, taste-it and finish skills); prints the scenario runner path. In a repo with a stack plan, the drift check at HEAD (git only): each manifest no stack covers and each planned, retiring or vanished stack's message; nothing when clean. |
 | `UserPromptSubmit` | Prompt starts with `/ekit:orchestrate-agent` → arms the finish gate for the session. |
+| `PreToolUse` (matcher `Bash`) | The push gate ([below](#push-gate)): a command that pushes or merges a pull request is refused while the checkout it runs in has an open mistake, or a command of its `.ekit/pre-push.toml` that has not passed on the files at HEAD. Every other command passes at once. |
 | `PostToolUse` (matcher `Skill`) | The main agent loaded `orchestrate-agent` (or `ekit:orchestrate-agent`) through the Skill tool → arms the finish gate for the session, as the typed command does. A subagent's call (its payload carries `agent_id`) and a failed load never arm. |
 | `PostToolUseFailure` | Known Bash failure signatures (sandbox, port in use, missing tool, red test) → one line with the check that settles it. |
 | `Stop` | Orchestrate sessions only. If the files changed since the session started, the stop is blocked once per set of file contents, asking for the finish report (`## Finish: done` or `## Finish: blocked`) as the last message; in repos with `.ekit/scenarios/`, on each stop until the scenarios pass for the current files. A `## Finish: done` report is taken only when `task-verify.py finish` would allow it: every verify command of the branch passed on the current files (declared with `task-verify.py declare`; the main checkout can also rest on a pass in a linked worktree: [which runs count](#verify-workflow-every-agent)), the whole job's full-suite command among them; a branch with none declared is not done. `## Finish: blocked` needs neither. The stop that directly follows a block is let through, so a session cannot loop on the gate, with one exception: a `## Finish: done` report given again is checked again, and blocked while a check is red. `## Finish: blocked` always gets out. Committing does not invalidate a pass. Subagents are not gated, and a stop while a subagent is still running is a wait for its report: it passes and asks nothing. |
 
 Outside orchestrate sessions the Stop gate is silent: the skills still apply, and `finish`, the pre-push hook and CI still gate. Tasks are not gated one by one: there is no task hook.
+
+### Push gate
+
+`scripts/push-gate.py` runs before each Bash command. It acts on a command that pushes (`git push`, also as `git -C <dir> push`, after `&&`, `||`, `;`, `|` or a line break, behind `NAME=value` words or `env`) or merges a pull request (`gh pr merge`, `gh api -X PUT .../pulls/<n>/merge`). A heredoc's body is data, not a command. It judges the checkout the command runs in: the session's folder, moved by `cd <dir>` and `git -C <dir>`. Every other command passes at once, with no git call.
+
+It refuses the command (exit 2: Claude Code shows the reason to the agent and does not run it) while that checkout has:
+
+- an open mistake: a `Mistake:` entry of the mistake log (`.ekit/mistakes/`), new on the branch, that no mistake-to-check result committed at HEAD cites. This is the question `ekit mech-head --pre-push` asks, now asked of every push, with or without an orchestrator. A result not committed closes nothing.
+- a command of `.ekit/pre-push.toml`, as HEAD holds it, that has no passing `task-verify run` on the files at HEAD (HEAD's tree; a pass of a command declared with `task-verify covers` counts for it). A run on files HEAD does not hold, uncommitted ones too, does not count. A file that does not read is a refusal too, saying what is wrong. With no file there is nothing to run.
+
+The message names each one and ends with one `[ekit] Next:` line: run the mistake-to-check skill on each open mistake and record each result with `<entry command> rule-line --repo <checkout> --round <sha> '<result>'`; run each command with `<entry command> task-verify --repo <checkout> run -- '<command>'`; commit; push again.
+
+It fails open: outside a git checkout, in a folder that does not exist, with no mistake log and no file, the command passes. An error of the kit itself lets the command through with one line on stderr, never a traceback that would stop every push. Copilot CLI gets no such hook: its pre-tool hook is not confirmed here against its docs.
+
+`.ekit/pre-push.toml`, committed in the repo:
+
+```toml
+format = 1
+
+[[command]]
+run = "bash tests/mech-modules.test.sh"   # a shell command, run from the repo top
+why = "dd021dec: a module imported inside a function"   # the mistake it catches before a push: incident sha or #N
+```
+
+Each `[[command]]` has exactly `run` and `why`, both text; no other key is read. Python 3.11+ reads it as TOML; on 3.9 and 3.10 the gate reads this shape only: `key = value` lines (a whole number, a `"basic"` or `'literal'` one-line string), `[[command]]` headers and `#` comments. Put a command here only when it is cheap (a few minutes) and catches a mistake that was pushed before: mistake-to-check adds one for a repeat that an after-push check caught.
 
 ## Scripts
 

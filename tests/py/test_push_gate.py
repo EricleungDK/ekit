@@ -383,5 +383,19 @@ class AsTheHookRunsIt(Gate):
         self.assertEqual(self.run_script("git status").returncode, 0)
 
 
+class EkitsOwnFile(unittest.TestCase):
+    """ekit's own .ekit/pre-push.toml reads with and without tomllib: a file that does not read refuses every push."""
+
+    def test_it_reads_and_names_the_cheap_checks(self):
+        with open(os.path.join(_kit.ROOT, PRE_PUSH), "rb") as f:
+            raw = f.read()
+        for reader in (pg.tomllib, None):
+            with self.subTest(tomllib=reader is not None), mock.patch.object(pg, "tomllib", reader):
+                cmds, wrong = pg.commands_of(raw)
+                self.assertIsNone(wrong)
+                self.assertIn("bash tests/mech-modules.test.sh", [run for run, _ in cmds])
+                self.assertTrue(any(run.startswith("python3 scripts/mech-review.py r2 ") for run, _ in cmds), cmds)
+
+
 if __name__ == "__main__":
     unittest.main()

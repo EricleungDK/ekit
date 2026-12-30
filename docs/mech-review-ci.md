@@ -867,6 +867,13 @@ One verify workflow for every agent (Claude Code, Codex, Copilot, Cursor, a pers
   - a hook ekit did not write is left as it is, exit 1, naming the line to add.
 - CI (mech-review) is unchanged.
 
+Push gate (`scripts/push-gate.py`, Claude Code's `PreToolUse` with matcher `Bash`; [reference](reference.md#push-gate)):
+
+- A command is a push when a simple command of it (split at `;`, `&&`, `||`, `|`, `&`, `(`, `)` and line breaks, a heredoc's body left out; `NAME=value` words, `env` and its options, `time`, `command`, `exec`, `sudo` and shell keywords before the program skipped) is `git` (any folder, `.exe`) whose first word after git's own options is `push`; a merge when it is `gh pr merge`, or `gh api` with `-X PUT`/`--method PUT` and a `pulls/<n>/merge` path. Quotes that do not pair: the line is split at whitespace.
+- Its checkout: the payload's `cwd`, moved by each `cd <dir>` before it and by its `git -C <dir>` options; `git rev-parse --show-toplevel` there, or no checkout (passes).
+- Refused, exit 2, reasons on stderr, last line `[ekit] Next: ...`, while `ekit.open_mistakes(..., head=HEAD's entries)` names one (as `mech-head --pre-push`), or a `.ekit/pre-push.toml` command of `git show HEAD:.ekit/pre-push.toml` is not green by task-verify's `on_these_files` on the runs whose tree is `HEAD^{tree}` (its `covers` commands too), or that file does not read (`format` not the integer 1, a key other than `format`/`command`, a command without text `run` and `why` or with another key; python 3.9/3.10: a line that is not `key = <integer or one-line string>`, `[[command]]` or a comment).
+- Passes with no output: any other tool, a payload without a string `tool_input.command`, a command with no push or merge (no git call), no checkout. Passes with one stderr line: a payload that is no JSON, any exception of the kit.
+
 One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the entry's own process (`runpy`; `scripts/<tool>.py` with a `__main__` block, less the scripts `hooks/hooks.json` runs and `launcher`/`shells`);
 
 - session start prints it as `[ekit] Entry command: <python> -I <kit>/scripts/ekit.py`, a line bash and PowerShell read alike (`launcher.shown`), and prints no other command line (the `[ekit] Python:` and `[ekit] Scenario runner:` lines are gone: the scenario runner is `ekit scenarios`).
