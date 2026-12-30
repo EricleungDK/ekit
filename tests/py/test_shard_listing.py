@@ -3,8 +3,8 @@
 sources and collects the tests). Whatever did not come, or does not read, is listed as before."""
 import json
 import os
+import tempfile
 import unittest
-from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import mutants, mutated_files
@@ -142,7 +142,11 @@ class Shard(Handoff):
                             os.remove(os.path.join(cwd, "pkg/data.txt"))}.items():
             with self.subTest(what):
                 self.lists(baseline={"suite": suite})
-        self.assertEqual(self.given(baseline={"suite": put("mutants/new.txt")})[0].runs, [[SUB]])
+        for name in ("mutants/new.txt", "pkg/__pycache__/new.pyc"):  # python's bytecode changes no result
+            def suite(cwd, name=name):
+                os.makedirs(os.path.dirname(os.path.join(cwd, name)), exist_ok=True)
+                put(name)(cwd)
+            self.assertEqual(self.given(baseline={"suite": suite})[0].runs, [[SUB]])
 
     def test_the_checkout_is_the_whole_repo_and_may_hold_a_dead_link(self):
         self.head_files({"app/calc.py": "def sub(a, b):\n    return a - b\n", "app/pyproject.toml": "",
@@ -160,21 +164,32 @@ class Shard(Handoff):
             self.shard(fake, "--stats-in", self.stats, "--project-dir", "app")
             self.assertEqual(len(fake.runs), runs)
 
-    def test_a_shard_lists_when_the_checkout_cannot_be_read(self):
-        lstat, walk = os.lstat, os.walk
+    def test_a_shard_lists_when_a_file_goes_away_while_the_baseline_looks(self):
+        lstat = os.lstat
 
         def gone(path, **kw):
             if os.path.basename(path) == "calc.py" and not kw:
                 raise FileNotFoundError(path)
             return lstat(path, **kw)
-        with mock.patch.object(mutated_files.os, "lstat", gone):
-            self.lists()
+        # as it looks the second time: the first look is over when the suite runs
+        self.addCleanup(setattr, mutated_files.os, "lstat", lstat)
+        self.baseline_cli(Listing(STATUSES, suite=lambda cwd: setattr(mutated_files.os, "lstat", gone)))
+        mutated_files.os.lstat = lstat
+        fake = Listing(STATUSES)
+        self.shard(fake, "--stats-in", self.stats)
+        self.assertEqual(fake.runs, [[mutants.LIST_ONLY], [SUB]])
 
-        def closed(top, onerror):
-            onerror(PermissionError(top))
-            return walk(top)
-        with mock.patch.object(mutated_files.os, "walk", closed):
-            self.lists()
+    def test_a_key_of_an_older_baseline_has_the_shard_list(self):
+        self.given()
+        path = os.path.join(self.stats, mutants.STATS_KEY)
+        with open(path) as f:
+            key = json.load(f)
+        self.assertIs(key.pop("untouched"), True)
+        with open(path, "w") as f:
+            json.dump(key, f)
+        fake = Listing(STATUSES)
+        self.shard(fake, "--stats-in", self.stats)
+        self.assertEqual(fake.runs, [[mutants.LIST_ONLY], [SUB]])
 
     def test_a_clean_run_that_fails_has_its_one_retry(self):
         fake, r3, _ = self.given(fail_run=1, flaky=True)
@@ -196,33 +211,60 @@ class Shard(Handoff):
         self.assertEqual((r3["status"], r3["tested"], r3["total"]), ("partial", 1, 2))
 
 
-class OrGone(unittest.TestCase):
-    """_or_gone: what the end of a `mutmut run` says of whether mutmut starts"""
+class Answered(Handoff):
+    def test_what_answers_the_listing_starts_mutmut_as_the_runner_does(self):
+        # `real`: mutmut then runs with a time limit for each test of a mutant (#307)
+        asked = []
 
-    def asked(self, rc, text, unproved=True, missing=False):
+        def runner(argv, cwd, limit):
+            asked.append((argv, cwd, limit))
+            return 0, "ran"
+        self.baseline_cli(Listing(STATUSES))
+        with tempfile.TemporaryDirectory() as crate:
+            with open(os.path.join(self.stats, mutants.STATS_KEY)) as f:
+                key = json.load(f)
+            with open(os.path.join(crate, "calc.py"), "w"):
+                pass
+            mutated_files.unpack(crate, ["calc.py"], key["mutated"])
+            for real in (True, False, None):
+                if real is not None:
+                    runner.real = real
+                elif hasattr(runner, "real"):
+                    del runner.real
+                run = {"note": mutants.stats_note(None)}
+                got = mutants._answered(runner, run, self.stats, crate, ["calc.py"], "mutmut, version 3.8.1")
+                self.assertEqual((got.real, run["unproved"]), (real, True))
+                self.assertEqual(got(["m", "run", mutants.LIST_ONLY], "c", 5), (1, mutants.NO_MATCH))
+                self.assertEqual((got(["m", "run", SUB], "c", 5), asked.pop()), ((0, "ran"), (["m", "run", SUB], "c", 5)))
+            self.assertEqual(asked, [])
+
+
+class OrGone(unittest.TestCase):
+    """_or_gone: what the end of a shard's own `mutmut run` says of whether mutmut starts"""
+
+    def asked(self, rc, text, missing=False, **run):
         """(whether mutmut was asked to be sure, or None when not at all; the answer; run)"""
-        sures, run = [], {"note": "n"}
+        sures = []
 
         class Ask:
             def missing(self, sure):
                 sures.append(sure)
                 return missing
-        got = mutants._or_gone(Ask(), "gone", run, unproved, (rc, text, "stop"))
+        got = mutants._or_gone(Ask(), "gone", run, rc, text, "stop")
         return (sures or [None])[0], got, run
 
     def test_a_run_that_shows_it_is_not_asked_for_sure(self):
         for rc, text in ((0, f"x\n{mutants.MUTATING}\ny"), ("timeout", mutants.MUTATING), (1, mutants.EARLY),
                          (1, "Failed to run clean test"), (1, mutants.NO_MATCH)):
-            self.assertEqual(self.asked(rc, text), (False, (rc, text, "stop"), {"note": "n"}))
+            self.assertEqual(self.asked(rc, text, unproved=True), (False, "stop", {"unproved": True}))
         for rc, text in ((0, "done"), ("timeout", ""), (None, "no such file"), (1, "Traceback")):
-            self.assertEqual(self.asked(rc, text), (True, (rc, text, "stop"), {"note": "n"}))
+            self.assertEqual(self.asked(rc, text, unproved=True), (True, "stop", {"unproved": True}))
 
     def test_a_mutmut_that_is_missing_leaves_nothing_of_the_run(self):
-        self.assertEqual(self.asked(1, "Traceback", missing=True), (True, (1, "Traceback", "gone"), {}))
+        self.assertEqual(self.asked(1, "Traceback", missing=True, unproved=True, note="n"), (True, "gone", {}))
 
-    def test_a_mutmut_shown_to_start_before_is_not_asked(self):
-        self.assertEqual(self.asked(1, "Traceback", unproved=False, missing=True),
-                         (None, (1, "Traceback", "stop"), {"note": "n"}))
+    def test_a_mutmut_that_listed_is_not_asked(self):
+        self.assertEqual(self.asked(1, "Traceback", missing=True, note="n"), (None, "stop", {"note": "n"}))
 
 
 if __name__ == "__main__":

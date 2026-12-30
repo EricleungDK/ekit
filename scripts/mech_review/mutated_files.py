@@ -32,23 +32,32 @@ def pack(crate, paths):
     return packed
 
 
-def beside(top, crate):
-    """what the checkout top holds beside the `mutants` in crate: {path: None for a folder, a file's time and size}.
-    Something equal to nothing else when it cannot all be read: a file went away meanwhile, the suite closed a folder."""
-    def failed(error):
-        raise error
-
-    found, mutated = {}, os.path.normpath(os.path.join(crate, "mutants"))
-    try:
-        for folder, folders, files in os.walk(top, onerror=failed):
-            folders[:] = [name for name in folders if os.path.join(folder, name) != mutated]
-            found.update(dict.fromkeys(os.path.join(folder, name) for name in folders))
+def _beside(top, mutated=None):
+    """what the checkout top holds beside the folder mutated: its folders, and its files with their time and size.
+    Not python's own bytecode: it reads that by its source's time and size."""
+    found = set()
+    for folder, folders, files in os.walk(top):
+        if folder == mutated or os.path.basename(folder) == "__pycache__":
+            folders.clear()
+        else:
+            found.add(folder)
             for path in (os.path.join(folder, name) for name in files):
                 made = os.lstat(path)  # a link's own: it may lead nowhere
-                found[path] = made.st_mtime_ns, made.st_size
-    except OSError:
-        return object()
+                found.add((path, made.st_mtime_ns, made.st_size))
     return found
+
+
+def watch(top, crate):
+    """call it before mutmut lists, and call what it returns after: did that leave the checkout top as it was, beside the
+    `mutants` in crate? No when a file went away or was closed meanwhile, nor in a repo with a `mutants` of its own."""
+    before = _beside(top)
+
+    def untouched():
+        try:
+            return _beside(top, os.path.normpath(os.path.join(crate, "mutants"))) == before
+        except OSError:
+            return False
+    return untouched
 
 
 def _unpacked(texts):
