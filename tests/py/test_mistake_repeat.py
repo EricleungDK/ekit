@@ -96,6 +96,24 @@ class Seen(unittest.TestCase):
         self.assertEqual(self.repo.entries(), [])
 
 
+    def test_a_mistakes_short_sha_is_its_full_round_and_no_other_commit_sharing_the_prefix(self):
+        """a `Mistake:` line's sha, in any case, stands for the full commit its rounds name: a result citing that commit
+        closes it; a result citing another commit that only shares the short prefix does not"""
+        mine, other = "abcd1234" + "1" * 32, "abcd1234" + "2" * 32
+        for case, short, rounds in (("lower", "abcd1234", f'rounds = ["{mine}"]\n'),
+                                    ("upper", "ABCD1234", f'rounds = ["{mine}"]\n'), ("upper, no rounds", "ABCD1234", "")):
+            for cites, listed in ((mine, False), (other, bool(rounds))):
+                with self.subTest(case=case, cites=cites[8:12]):
+                    for n in self.repo.entries():
+                        os.remove(os.path.join(self.repo.top, LOG, n))
+                    line = f"Mistake: {short}: pushed before the local suite"
+                    self.repo.write(f"{LOG}/{TODAY}-mis.toml", f'result = "{line}"\n' + rounds)
+                    self.repo.write(f"{LOG}/{TODAY}-fix.toml", 'result = "No check: x: decidable: judgment"\n'
+                                                               f'rounds = ["{cites}"]\n')
+                    out = seen(self.repo).stdout
+                    self.assertEqual(f"{LOG}/{TODAY}-mis.toml: {line}\n" in out, listed, out)
+
+
 class SecondExample(unittest.TestCase):
     """--second-example cites an entry --seen lists; a rule-making result resolves it."""
 
@@ -193,6 +211,11 @@ class SecondExample(unittest.TestCase):
         [nocheck] = [f"{LOG}/{n}" for n in self.repo.entries() if n != self.cited]
         with self.subTest(path=nocheck):
             refused(nocheck, "--round", sha[:10], "Rule added: s (x), from #9")
+        os.remove(os.path.join(self.repo.top, nocheck))
+        upper = f"{LOG}/{TODAY}-upper.toml"  # a hand-written line, no rounds: its own sha, in any case, is its round
+        self.repo.write(upper, f'result = "Mistake: {sha[:8].upper()}: pushed without running the suite"\n')
+        with self.subTest(path=upper):
+            refused(upper, f"Rule added: local-suite (.ekit/pre-push.toml), from {sha[:7]}")
 
     def test_a_missing_not_a_mistake_or_resolved_entry_is_refused(self):
         sha = self.repo.git("rev-parse", "HEAD")
