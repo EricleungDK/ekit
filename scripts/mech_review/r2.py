@@ -397,6 +397,19 @@ def _assert_counts(adapter, path, after, bas, aas, afns):
     return out
 
 
+def _one_operand_changed(r, added, used):
+    """(its number, it, whether its left operand is the unchanged one) of each added assert whose number is not in used
+    and that is r with one operand changed: same fn and kind. None for an r that compares no two operands."""
+    if r.kind not in ("eq", "ne"):
+        return
+    for i, h in enumerate(added):
+        if i in used or h.fn != r.fn or h.kind != r.kind:
+            continue
+        l_same, r_same = h.left == r.left, h.right == r.right
+        if l_same != r_same:
+            yield i, h, l_same
+
+
 def _changed_asserts(path, bas, aas):
     """expected value changed (same fn and kind, one operand unchanged, the other changed), then any other assert
     removed and another added in the same fn (replaced in place). Both are confirm."""
@@ -405,14 +418,7 @@ def _changed_asserts(path, bas, aas):
     added_a = unmatched(aas, bas)
     used, paired = set(), set()
     for ri, r in enumerate(removed):
-        if r.kind not in ("eq", "ne"):
-            continue
-        for i, h in enumerate(added_a):
-            if i in used or h.fn != r.fn or h.kind != r.kind:
-                continue
-            l_same, r_same = h.left == r.left, h.right == r.right
-            if l_same == r_same:
-                continue
+        for i, h, l_same in _one_operand_changed(r, added_a, used):
             used.add(i)
             paired.add(ri)
             unchanged = r.left if l_same else r.right

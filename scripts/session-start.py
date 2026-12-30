@@ -98,6 +98,11 @@ def partial_clone(top):
     return False
 
 
+def _with_shallow(items):
+    """items, each one of a retiring stack with SHALLOW after it"""
+    return [i + SHALLOW if i.startswith("- retiring ") else i for i in items]
+
+
 def _drift(cwd):
     try:
         top = gitio.git(cwd, "rev-parse", "--show-toplevel").strip()
@@ -131,7 +136,7 @@ def _drift(cwd):
              f"an entry (its folder, an adapter that lists the manifest) or its folder to `ignore`" for p in d.uncovered]
     items += [f"- {shown(m)}" for m in d.messages]
     if gitio.git(top, "rev-parse", "--is-shallow-repository").strip() == "true":  # the history is cut
-        items = [i + SHALLOW if i.startswith("- retiring ") else i for i in items]
+        items = _with_shallow(items)
     if len(items) > MAX_ITEMS:
         # the kit's own path and fixed words, no repo-controlled text: printed whole, never cut
         cmd = launcher.line(os.path.join(HERE, "mech-review.py"), "drift --repo . --base HEAD --head HEAD --format text")

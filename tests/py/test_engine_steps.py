@@ -1,8 +1,9 @@
 """What single steps of the engine read and say: the comment's parts in their order, a declaration's markers, a caller's
 inputs, the source entries of doctor's sandbox and the adapter files it knows, a diff's paths, a mutation report's
 object, the version probes, why a program cannot start, when a retiring stack gets its reminder, what a sweep has said
-before, what R4 says of a test that did not pass, the files that describe a project, and where a string literal and a
-declaration's parts end."""
+before, what R4 says of a test that did not pass, the files that describe a project, which assert is another one with one
+operand changed, where a string literal and a declaration's parts end, what the retry of a survivor showed, and when a
+check reads `waived`."""
 import contextlib
 import os
 import tempfile
@@ -11,8 +12,8 @@ from collections import namedtuple
 from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts.mech_review import (comment, declared, detect, doctor, gitio, mutants, mutation_tool, r0_runtime, red,
-                                 scan, stack_plan, sweep)
+from scripts.mech_review import (comment, declared, detect, doctor, gitio, mutants, mutation_tool, r0_runtime, r2, red,
+                                 scan, stack_plan, sweep, waiver)
 from test_adapter_cli import Repo
 
 
@@ -283,6 +284,104 @@ class ProjectEvidence(unittest.TestCase):
         with mock.patch.object(detect, "_text", lambda repo, head, p: asked.append(p) or "JUnit.jupiter"):
             (got,) = detect.projects("repo", "head", ["Directory.Build.props", "a/pom.xml", "pom.xml"], ())
         self.assertEqual((asked, got["test_framework"]), (["a/pom.xml", "pom.xml"], "junit5"))
+
+
+class ChangedAsserts(unittest.TestCase):
+    Assert = namedtuple("Assert", "fn kind left right text line")
+
+    def one(self, fn, kind, left, right, line=0):
+        return self.Assert(fn, kind, left, right, f"{left} {kind} {right}", line)
+
+    def said(self, before, after):
+        return [(e["line"], e["problem"]) for e in r2._changed_asserts("t.py", before, after)]
+
+    def test_one_changed_operand_of_an_equality_is_a_changed_expected_value(self):
+        for kind in ("eq", "ne"):
+            for left, right, was, now in (("n", "2", "1", "2"), ("m", "1", "n", "m")):
+                with self.subTest(kind=kind, left=left):
+                    self.assertEqual(self.said([self.one("f", kind, "n", "1")], [self.one("f", kind, left, right, 5)]),
+                                     [(5, f"expected value changed in `f`: was {was}, now {now}")])
+
+    def test_both_operands_changed_or_another_kind_is_a_replaced_assert(self):
+        for old, new in ((("eq", "n", "1"), ("eq", "m", "2")), (("eq", "n", "1"), ("ne", "n", "2")),
+                         (("lt", "n", "1"), ("lt", "n", "2"))):
+            with self.subTest(old=old, new=new):
+                a, b = self.one("f", *old), self.one("f", *new, 5)
+                self.assertEqual(self.said([a], [b]), [(5, f"assertion replaced in `f`: `{a.text}` -> `{b.text}`")])
+
+    def test_another_functions_assert_is_no_pair(self):
+        self.assertEqual(self.said([self.one("f", "eq", "n", "1")], [self.one("g", "eq", "n", "2", 5)]), [])
+
+    def test_an_assert_that_does_not_fit_is_passed_over_and_each_pairs_once(self):
+        got = self.said([self.one("f", "eq", "n", "1"), self.one("f", "eq", "n", "3"), self.one("f", "eq", "n", "4")],
+                        [self.one("g", "eq", "n", "2", 5), self.one("f", "eq", "m", "7", 6),
+                         self.one("f", "eq", "n", "8", 7), self.one("f", "eq", "n", "9", 8)])
+        self.assertEqual(got, [(7, "expected value changed in `f`: was 1, now 8"),
+                               (8, "expected value changed in `f`: was 3, now 9"),
+                               (6, "assertion replaced in `f`: `n eq 4` -> `m eq 7`")])
+
+
+class RetriedSurvivors(unittest.TestCase):
+    BASE = ["mutmut"]
+
+    def confirm(self, exits, clean=0, passed=(), why=None, unreached=()):
+        """sweep._confirm's answer when the retry runs the whole suite once clean, then on each mutant of exits
+        {name: [the exit of each run with it in place]}, and says passed, why and unreached"""
+        codes = iter([clean] + [x for name in exits for rc in exits[name] for x in (0, rc)])
+
+        def retry(run, base, *_):
+            run(mutants.SUITE, ".", 9)
+            for name in exits:
+                for _rc in exits[name]:
+                    run([*base, "apply", name], ".", 9)
+                    run(mutants.SUITE, ".", 9)
+            return None, {"passed": set(passed), "why": why or {}, "unreached": list(unreached)}
+        with mock.patch.object(mutants, "retry_survivors", retry):
+            return sweep._confirm(lambda *_: (next(codes), ""), self.BASE, ".", ".", [(name,) for name in exits], 60)
+
+    def test_what_the_runs_with_a_survivor_in_place_say(self):
+        late = {"a": ("late", "no budget left")}
+        for want, exits, more in ((("missed", None), [0], {"passed": "a"}), (("caught", None), [1], {}),
+                                  (("caught", None), [2, "timeout"], {}), (("other", None), ["timeout"], {}),
+                                  (("unconfirmed", "no budget left"), ["timeout"], {"why": late, "unreached": "a"}),
+                                  (("caught", None), [1], {"why": late, "unreached": "a"}),
+                                  (("missed", None), [1], {"passed": "a", "why": late})):
+            with self.subTest(want=want, exits=exits):
+                self.assertEqual(self.confirm({"a": exits}, **more), ({"a": want}, None))
+
+    def test_no_run_that_says_something_is_unconfirmed(self):
+        why = ("1 survivor(s) unconfirmed: the whole suite did not run with them in place (mutmut apply failed or wrote "
+               "nothing)")
+        for exits in ([], [0], ["timeout", 0], [True]):
+            with self.subTest(exits=exits):
+                self.assertEqual(self.confirm({"a": exits}),
+                                 ({"a": ("unconfirmed", "mutmut apply failed or wrote nothing")}, why))
+
+    def test_a_suite_that_fails_unmutated_confirms_only_what_a_run_showed(self):
+        red = "the whole suite fails on the unmutated tree"
+        got = self.confirm({"a": ["timeout"], "b": [1], "c": [], "d": []}, clean=4, why={"d": ("late", "no budget left")})
+        self.assertEqual(got, ({"a": ("unconfirmed", red), "b": ("caught", None), "c": ("unconfirmed", red),
+                                "d": ("unconfirmed", "no budget left")}, f"{red} (exit 4): 3 survivor(s) unconfirmed"))
+
+
+class WaivedChecks(unittest.TestCase):
+    def checks(self, entries, waived, **checks):
+        env = {"head": "abc", "checks": checks, "entries": [
+            {"id": i, "check": c, "severity": s} for i, c, s in entries]}
+        return waiver.apply(env, {i: {"by": "ann"} for i in waived})["checks"]
+
+    def test_a_failed_check_whose_fails_are_all_waived_reads_waived_and_counts_them(self):
+        fail = {"status": "fail", "note": "3 found"}
+        got = self.checks([("a", "R2", "fail"), ("b", "R2", "fail"), ("c", "R2", "confirm"), ("d", "R4", "fail"),
+                           ("e", "R4", "fail"), ("f", "R1", "fail")], "abdf", R2=fail, R4=fail, R3=fail, R0={"status": "fail"},
+                          R1={"status": "fail"})
+        self.assertEqual(got, {"R2": {"status": "waived", "note": "3 found; 2 waived by a person"}, "R4": fail, "R3": fail,
+                               "R0": {"status": "fail"}, "R1": {"status": "waived", "note": "1 waived by a person"}})
+        self.assertEqual(fail, {"status": "fail", "note": "3 found"})
+
+    def test_a_check_that_did_not_fail_or_is_not_there_stays_as_it_is(self):
+        self.assertEqual(self.checks([("a", "R2", "fail"), ("b", "R4", "fail")], "ab", R2={"status": "partial", "note": "n"}),
+                         {"R2": {"status": "partial", "note": "n"}})
 
 
 class LexerSteps(unittest.TestCase):
