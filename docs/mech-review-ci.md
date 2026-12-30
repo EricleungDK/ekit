@@ -891,7 +891,7 @@ One entry command: `scripts/ekit.py <tool> [args]` runs any kit tool inside the 
   - a file that does not read is skipped and named on stderr, and one whose `rounds` is no list of strings names no round, said there too;
   - keys added later (`second_example`, `resolved_by`) are kept.
 - Repeats:
-  - `rule-line [--repo DIR] --seen` (no line; a line with it: exit 2) prints `<.ekit/mistakes/<file>>: <result>` per unresolved instance entry in the working tree (`result` starts `No check: ` and holds `an instance`, any case; no `resolved_by`; no symlink), by file name, exit 0 with none;
+  - `rule-line [--repo DIR] --seen` (no line; a line with it: exit 2) prints `<.ekit/mistakes/<file>>: <result>` per unresolved `No check:` entry and per `Mistake: <sha>:` entry no result entry's rounds name, in the working tree (no `resolved_by`; no symlink), by file name, exit 0 with none;
   - `--second-example <entry>` (the path as `--seen` prints it, or another form of it: absolute, `./`) adds `second_example` to the new entry, and any path `--seen` would not print, or an entry holding a value other than a string or a list of strings or a quoted key (a hand-edited date or table), is refused, exit 2 and a `[ekit] Next:` line naming `--seen`, nothing written;
   - a `Rule added:` or `Made impossible:` line citing it rewrites that entry with `resolved_by` (the line), its other keys kept.
   - A line already recorded is checked first: the citation is then not checked.
