@@ -164,7 +164,7 @@ class SecondExample(unittest.TestCase):
                     self.assertEqual(self.repo.read(name), before + f"resolved_by = {_q(line)}\n")
                     self.assertEqual(seen(self.repo).stdout, "")
 
-    def test_a_missing_resolved_or_unlisted_entry_is_refused(self):
+    def test_a_missing_unlisted_or_resolved_entry_is_refused(self):
         sha = self.repo.git("rev-parse", "HEAD")
         for name, text in (("not", f'result = "Not a mistake: {sha}: a reviewer\'s remark"\nrounds = ["{sha}"]\n'),
                            ("rule", 'result = "Rule added: e (co-change), from #2"\n'),
