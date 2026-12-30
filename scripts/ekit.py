@@ -476,7 +476,8 @@ OPEN = "Open mistake: "
 def commits(top, line, carried, *which):
     """[(full sha, subject)] of the commits `git log <which>` gives, oldest first, whose body, the message less its
     first line, carries a line that matches the pattern line; with carried false, of those whose body carries none"""
-    log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B", *which)
+    log = git_bytes(top, "log", "--reverse", "-z", "--encoding=UTF-8", "--format=%H%n%B",
+                    *which)
     found = []
     for record in filter(None, log.decode(errors="replace").split("\0")):
         sha, _, message = record.partition("\n")
@@ -498,7 +499,7 @@ def first_review(tv, top, branch):
     task-verify's store, a file per branch, since the units of one repo are checked at the same time. The head is ""
     with none noted, and for one that is no commit of this branch: no ancestor of HEAD (a rebase), or on the default
     branch already (a name used again after its merge)"""
-    path = os.path.join(tv.store(top), "first-review", hashlib.sha256(branch.encode(errors="replace")).hexdigest())
+    path = os.path.join(tv.store(top), "first-review", hashlib.sha256(branch.encode()).hexdigest())
     sha, base = tv.load(path, str), branch_base(tv, top)
 
     def holds(tip):
@@ -511,8 +512,9 @@ def extra_lines(tv, top):
     """an `Extra after review:` line per commit after the branch's first reviewed head that says nothing it fixes (no
     `round:`, `mech:` or `finding:` line): of the branch's own line, no merge, and not of the mistake log alone"""
     _, first = first_review(tv, top, tv.git(top, "symbolic-ref", "--short", "HEAD"))
-    found = commits(top, FIX_BODY, False, "--first-parent", "--no-merges", f"{first}..HEAD", "--", ".",
-                    f":(exclude){LOG}") if first else []
+    # with none noted the range is `..HEAD`, which holds nothing
+    found = commits(top, FIX_BODY, False, "--first-parent", "--no-merges", f"{first}..HEAD",
+                    f":(exclude){LOG}")
     return [f"Extra after review: {sha[:7]} {subject}" for sha, subject in found]
 
 
