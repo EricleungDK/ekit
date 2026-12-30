@@ -2,6 +2,9 @@
 
 main(argv) in this process. git runs for real on throwaway repos: a pushed branch is a bare remote, and a second clone
 of it moves the tip. Results are envelope files written by the test, as `mech-review.py all` prints them."""
+import argparse
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -222,6 +225,12 @@ class PushTarget(Repos):
             git(self.wt, "config", "--add", "remote.origin.push", refspec)
         self.says(1, f"refused: the remote tip of origin/review {self.base} is not")
 
+    def test_the_first_refspec_that_names_this_branch_counts(self):
+        git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix", f"{self.base}:refs/heads/review")
+        for refspec in ("HEAD", "fix:review"):  # git push updates both
+            git(self.wt, "config", "--add", "remote.origin.push", refspec)
+        self.says(1, f"refused: the remote tip of origin/fix {self.base} is not")
+
     def test_the_only_remote_is_the_one_a_push_goes_to_whatever_its_name(self):
         git(self.wt, "push", "-q", "origin", f"{self.base}:refs/heads/fix")
         git(self.wt, "branch", "-q", "--unset-upstream")
@@ -232,6 +241,14 @@ class PushTarget(Repos):
 
 
 class NotPushed(Repos):
+    def test_where_a_push_is_asked_for_it_is_a_refusal(self):
+        head = self.commit("work")
+        asked = argparse.Namespace(worktree=self.wt, expect=None, allow_behind=False)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertEqual(vc.compare(head, asked, vc.run_cmd, pushed=True), 1)  # as any refusal: 2 is no answer
+        self.assertEqual(said.getvalue(), f"refused: {head} is not pushed (origin has no agent/x)\n")
+
     def test_a_branch_the_remote_does_not_have_is_verified_on_the_worktree_head_alone(self):
         head = self.commit("work")
         r = self.check(self.result(head), self.wt)

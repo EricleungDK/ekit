@@ -78,12 +78,10 @@ def push_target(git):
 
 
 def refspec_ref(git, branch, remote):
-    """the ref that remote's push refspecs send branch to, "" with none configured. git's format names it only for a
-    source written in full (a pattern, refs/heads/<branch>) and a destination in full. HEAD, a short name and a short
-    destination are read here; no destination, or no refspec for this branch, is the branch's own name."""
+    """the ref that remote's push refspecs send branch to, "" with none configured: the first one for HEAD or the
+    branch, else what git's format names for a pattern. No destination, or no refspec for this branch, is the branch's
+    own name."""
     _, ref, _ = git("for-each-ref", "--format=%(push:remoteref)", branch)
-    if ref.startswith("refs/"):
-        return ref
     name = branch.removeprefix("refs/heads/")
     _, specs, _ = git("config", "--get-all", f"remote.{remote}.push")
     for spec in specs.splitlines():
@@ -143,8 +141,8 @@ def verify(a, run):
     return compare(result_head(a.result), a, run)
 
 
-def compare(head, a, run):
-    """verify for a result whose head is known: a.worktree, a.expect and a.allow_behind as main's flags; a.pushed: a
+def compare(head, a, run, pushed=False):
+    """verify for a result whose head is known: a.worktree, a.expect and a.allow_behind as main's flags; pushed: a
     branch that is not pushed is refused (mech-head --pushed). Prints the verdict line; exit 0 or 1 as main's, a Refusal
     for no answer."""
     git = git_in(a.worktree, run)
@@ -164,7 +162,7 @@ def compare(head, a, run):
         print(f"refused: the worktree's head {wt_head} is not the result's head {head}")
         return 1
     name, tip = remote_tip(git)
-    if tip is None and a.pushed:
+    if tip is None and pushed:
         print(f"refused: {head} is not pushed ({name}{other_upstream(git)})")
         return 1
     if tip is None:
@@ -196,7 +194,6 @@ def main(argv, run=run_cmd):
                    help="the remote tip may be an ancestor of the result's head (fixes not pushed yet)")
     p.add_argument("--expect", metavar="SHA",
                    help="the head the review request names: it must be the result's head too (#78)")
-    p.set_defaults(pushed=False)  # here "not pushed" is a pass
     a = p.parse_args(argv)
     try:
         return verify(a, run)
