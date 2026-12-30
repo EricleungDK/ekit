@@ -4,9 +4,10 @@ sources and collects the tests). Whatever did not come, or does not read, is lis
 import json
 import os
 import unittest
+from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts.mech_review import mutants
+from scripts.mech_review import mutants, mutated_files
 from test_mutmut_run import ADD1, SUB1, SUB2
 from test_r3_stats import LIST_S, STATS_S, Handoff, StatsMutmut
 
@@ -142,6 +143,38 @@ class Shard(Handoff):
             with self.subTest(what):
                 self.lists(baseline={"suite": suite})
         self.assertEqual(self.given(baseline={"suite": put("mutants/new.txt")})[0].runs, [[SUB]])
+
+    def test_the_checkout_is_the_whole_repo_and_may_hold_a_dead_link(self):
+        self.head_files({"app/calc.py": "def sub(a, b):\n    return a - b\n", "app/pyproject.toml": "",
+                         "outside.txt": "a"})
+        os.symlink("nowhere", os.path.join(self.repo, "app", "dead"))
+        self.head_files({})
+        in_app = {"metas": {"calc.py": meta({SUB1: None})}}
+
+        def outside(cwd):
+            with open(os.path.join(cwd, "..", "outside.txt"), "w") as f:
+                f.write("b")
+        for suite, runs in ((lambda cwd: None, 1), (outside, 2)):
+            self.baseline_cli(Listing(STATUSES, suite=suite, **in_app), "--project-dir", "app")
+            fake = Listing(STATUSES, **in_app)
+            self.shard(fake, "--stats-in", self.stats, "--project-dir", "app")
+            self.assertEqual(len(fake.runs), runs)
+
+    def test_a_shard_lists_when_the_checkout_cannot_be_read(self):
+        lstat, walk = os.lstat, os.walk
+
+        def gone(path, **kw):
+            if os.path.basename(path) == "calc.py" and not kw:
+                raise FileNotFoundError(path)
+            return lstat(path, **kw)
+        with mock.patch.object(mutated_files.os, "lstat", gone):
+            self.lists()
+
+        def closed(top, onerror):
+            onerror(PermissionError(top))
+            return walk(top)
+        with mock.patch.object(mutated_files.os, "walk", closed):
+            self.lists()
 
     def test_a_clean_run_that_fails_has_its_one_retry(self):
         fake, r3, _ = self.given(fail_run=1, flaky=True)

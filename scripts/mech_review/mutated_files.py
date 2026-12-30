@@ -32,16 +32,22 @@ def pack(crate, paths):
     return packed
 
 
-def beside(crate):
-    """what the crate holds beside mutmut's `mutants` and git's own file: {path: a folder's None, or a file's time and size}"""
-    found = {}
-    for folder, folders, files in os.walk(crate):
-        if folder == crate:
-            folders[:] = [name for name in folders if name != "mutants"]
-        found.update(dict.fromkeys(os.path.join(folder, name) for name in folders))
-        for path in (os.path.join(folder, name) for name in files):
-            made = os.lstat(path)
-            found[path] = made.st_mtime_ns, made.st_size
+def beside(top, crate):
+    """what the checkout top holds beside the `mutants` in crate: {path: None for a folder, a file's time and size}. When
+    it cannot all be read (a file that goes away meanwhile, a folder the suite closed), something equal to nothing else."""
+    def failed(error):
+        raise error
+
+    found, mutated = {}, os.path.normpath(os.path.join(crate, "mutants"))
+    try:
+        for folder, folders, files in os.walk(top, onerror=failed):
+            folders[:] = [name for name in folders if os.path.join(folder, name) != mutated]
+            found.update(dict.fromkeys(os.path.join(folder, name) for name in folders))
+            for path in (os.path.join(folder, name) for name in files):
+                made = os.lstat(path)  # a link's own: it may lead nowhere
+                found[path] = made.st_mtime_ns, made.st_size
+    except OSError:
+        return object()
     return found
 
 
