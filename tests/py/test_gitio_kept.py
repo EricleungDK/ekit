@@ -1,6 +1,6 @@
-"""What a commit holds never changes, so within one process the engine asks git once about a commit git gave it (#370):
-that its sha is one (gitio.resolve), what a range changes (gitio.changes), a file (gitio.file_at). Whatever can have
-another answer the next time is asked again."""
+"""What a commit holds never changes, so within one run the engine asks git once about a commit git gave it (#370): that
+its sha is one (gitio.resolve), what a range changes (gitio.changes), a file (gitio.file_at, gitio.blob). Whatever can
+have another answer the next time is asked again, and a new run asks everything itself."""
 import os
 import subprocess
 import tempfile
@@ -59,6 +59,14 @@ class Kept(unittest.TestCase):
             gitio.git(self.repo, "update-ref", "refs/heads/x", sha)
             self.assertEqual(self.asked(gitio.resolve, self.repo, "x"), (sha, 1))
 
+    def test_a_name_a_review_was_given_is_asked_again_after_it(self):
+        gitio.git(self.repo, "update-ref", "refs/heads/x", self.base)
+        gitio.merge_base(self.repo, "x", "x")
+        self.assertEqual(gitio.file_at(self.repo, "x", "kept.py"), b"1\n")
+        gitio.git(self.repo, "update-ref", "refs/heads/x", self.head)
+        self.assertEqual(gitio.resolve(self.repo, "x"), self.head)
+        self.assertEqual(gitio.file_at(self.repo, "x", "kept.py"), b"3\n")
+
     def test_a_ref_that_is_unknown_is_asked_again_once_it_is_there(self):
         self.assertEqual(self.asked(gitio.resolve, self.repo, "later"), ("Die: unknown ref: later", 1))
         gitio.git(self.repo, "update-ref", "refs/heads/later", self.head)
@@ -92,12 +100,41 @@ class Kept(unittest.TestCase):
                 got, starts = self.asked(gitio.changes, repo, self.base, self.head)
                 self.assertEqual((len(got), starts), (3, 1))
 
-    def test_a_file_at_a_commit_is_asked_once_and_so_is_one_that_is_not_there(self):
+    def test_a_file_at_a_commit_is_asked_once(self):
         gitio.merge_base(self.repo, self.base, self.head)
         for rev, path, want in ((self.base, "kept.py", b"1\n"), (self.head, "kept.py", b"3\n"),
-                                (self.head, "new.py", b"4\n"), (self.base, "new.py", None)):
+                                (self.head, "new.py", b"4\n")):
             self.assertEqual(self.asked(gitio.file_at, self.repo, rev, path), (want, 1))
             self.assertEqual(self.asked(gitio.file_at, self.repo, rev, path), (want, 0))
+        self.assertIsNone(gitio.file_at(self.repo, self.base, "new.py"))
+
+    def test_a_text_at_a_commit_is_asked_once(self):
+        gitio.merge_base(self.repo, self.base, self.head)
+        for rev, want in ((self.base, "1\n"), (self.head, "3\n")):
+            self.assertEqual(self.asked(gitio.blob, self.repo, rev, "kept.py"), (want, 1))
+            self.assertEqual(self.asked(gitio.blob, self.repo, rev, "kept.py"), (want, 0))
+        self.assertEqual(gitio.file_at(self.repo, self.base, "kept.py"), b"1\n")  # bytes: not the text kept above
+
+    def test_a_file_git_could_not_read_is_read_once_it_can_be(self):
+        gitio.merge_base(self.repo, self.base, self.head)
+        oid = self.blob("3\n")
+        there = os.path.join(self.repo, ".git", "objects", oid[:2], oid[2:])
+        os.rename(there, there + ".away")
+        self.assertIsNone(gitio.file_at(self.repo, self.head, "kept.py"))
+        with self.assertRaises(gitio.Die):
+            gitio.blob(self.repo, self.head, "kept.py")
+        os.rename(there + ".away", there)
+        self.assertEqual(gitio.file_at(self.repo, self.head, "kept.py"), b"3\n")
+        self.assertEqual(gitio.blob(self.repo, self.head, "kept.py"), "3\n")
+
+    def test_a_new_run_asks_everything_itself(self):
+        def starts():
+            _, made = self.asked(_kit.run_cli, ["r2", "--repo", self.repo, "--base", self.base, "--head", self.head,
+                                                "--stack", "python"])
+            return made
+        first = starts()
+        self.assertGreater(first, 0)
+        self.assertEqual(starts(), first)
 
     def test_a_file_at_a_name_is_asked_each_time(self):
         for sha, want in ((self.base, b"1\n"), (self.head, b"3\n")):

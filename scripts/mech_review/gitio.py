@@ -1,5 +1,4 @@
 """Git access for one review of base...head: refs, the merge base, changed files, added lines, blobs."""
-import functools
 import re
 import subprocess
 from collections import namedtuple
@@ -22,9 +21,27 @@ def git(repo, *args, data=None):
     return r.stdout.decode("utf-8", "surrogateescape")  # non-utf8 names/content survive; re-encoded on the way back to git
 
 
-# (repo, full sha) of each commit git gave for a ref in this process (#370). What such a commit holds never changes, so
-# `resolve`, `changes` and `file_at` ask git once about it. A name (`HEAD`) can move: it is never in here.
-_commits = set()
+# What git said in this run of the engine about commits it named by their full sha (#370): their content never changes, so
+# it is asked once. A name (`HEAD`) can move, and a failed question can have an answer later: neither is kept.
+_commits = set()  # (repo, full sha)
+_answers = {}  # (question, repo, shas or sha and path): the answer
+
+
+def forget():
+    """a new run of the engine asks everything itself, also in a process that ran it before"""
+    _commits.clear()
+    _answers.clear()
+
+
+def _once(question, repo, shas, *path):
+    """question(repo, *shas, *path), kept when git named each sha as a commit; None (no file, or git failed) never is"""
+    key = (question, repo, *shas, *path)
+    got = _answers.get(key)
+    if got is None:
+        got = question(repo, *shas, *path)
+        if got is not None and all((repo, sha) in _commits for sha in shas):
+            _answers[key] = got
+    return got
 
 
 def resolve(repo, ref):
@@ -64,9 +81,8 @@ def merge_base(repo, base_ref, head_ref):
 
 
 def changes(repo, mb, head):
-    """[Change] of mb..head, two commits or trees; kept for two commits git gave (`_commits`)"""
-    ask = _kept_changes if {(repo, mb), (repo, head)} <= _commits else _changes
-    return list(ask(repo, mb, head))
+    """[Change] of mb..head, two commits or trees"""
+    return list(_once(_changes, repo, (mb, head)))
 
 
 def _changes(repo, mb, head):
@@ -83,7 +99,6 @@ def _changes(repo, mb, head):
     return out
 
 
-_kept_changes = functools.lru_cache(maxsize=64)(_changes)
 ESC = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
 
@@ -140,6 +155,10 @@ def added_lines(repo, mb, head):
 
 
 def blob(repo, rev, path):
+    return _once(_blob, repo, (rev,), path)
+
+
+def _blob(repo, rev, path):
     return git(repo, "cat-file", "blob", f"{rev}:{path}")
 
 
@@ -193,15 +212,12 @@ def files_at(repo, rev, paths):
 
 
 def file_at(repo, rev, path):
-    """the file's bytes at rev, or None when it is not a file there; kept for a commit git gave (`_commits`)"""
-    return (_kept_file if (repo, rev) in _commits else _file)(repo, rev, path)
+    """the file's bytes at rev, or None when it is not a file there"""
+    return _once(_file, repo, (rev,), path)
 
 
 def _file(repo, rev, path):
     return files_at(repo, rev, [path])[path]
-
-
-_kept_file = functools.lru_cache(maxsize=64)(_file)
 
 
 def blob_reader(repo, wanted):

@@ -822,6 +822,7 @@ def _r0(argv):
 
 
 def main(argv):
+    gitio.forget()
     if argv[:1] == ["r0"]:
         return _r0(argv[1:])
     if argv[:1] == ["drift"]:
