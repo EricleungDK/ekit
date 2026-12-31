@@ -217,6 +217,25 @@ class ExtraAfterReview(unittest.TestCase):
         self.repo.git("checkout", "-q", "--detach", "feat")
         self.assertEqual(self.repo.extras(), [])
 
+    def test_one_report_asks_git_once_where_the_branch_starts(self):
+        """#361: its rounds, new entries, open mistakes and extra commits each need the answer"""
+        self.repo.review()
+        self.repo.fix("review round 1", "round: review")
+        sha = self.repo.change("one", "app.txt")
+        self.repo.report()
+        seen, run = [], subprocess.run
+
+        def noted(argv, *a, **kw):
+            seen.append(tuple(argv[3:]))
+            return run(argv, *a, **kw)
+        with mock.patch.object(subprocess, "run", noted):
+            r = self.repo.ekit("report")
+        self.assertEqual(r.stdout.splitlines()[-1], f"Extra after review: {sha[:7]} one")
+        for question in (("symbolic-ref", "--short", "refs/remotes/origin/HEAD"), ("symbolic-ref", "--short", "HEAD"),
+                         ("rev-parse", "--verify", "main^{commit}"), ("merge-base", "main", "HEAD")):
+            with self.subTest(question=question):
+                self.assertEqual(seen.count(question), 1)
+
     def test_the_finish_skill_puts_the_line_in_the_report(self):
         with open(os.path.join(_kit.ROOT, "skills", "finish", "SKILL.md"), encoding="utf-8") as f:
             said = " ".join(f.read().split("\n## 3. Report", 1)[1].split())

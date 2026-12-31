@@ -196,6 +196,64 @@ class OpenMistakes(Gate):
         self.assertEqual(self.allowed("git push"), "")
 
 
+class GitQuestions(Gate):
+    """What one check of a push asks git (#361): each question once, and nothing of the branch with no entry to judge."""
+
+    def asked(self, check, *args):
+        """(what check gave, the words of each git call the kit made in it, past `git -C <repo>`)"""
+        seen, run = [], subprocess.run
+
+        def noted(argv, *a, **kw):
+            seen.append(tuple(argv[3:]))
+            return run(argv, *a, **kw)
+        with mock.patch.object(subprocess, "run", noted):
+            return check(*args), seen
+
+    def test_a_refused_push_asks_git_no_question_twice(self):
+        self.mistake()
+        err, seen = self.asked(self.refused, "git push")
+        self.assertIn(f"Open mistake: {MISTAKE_SHA}: ", err)
+        self.assertEqual([q for q in seen if q[0] == "merge-base"], [("merge-base", "main", "HEAD")])
+        self.assertEqual(sorted(seen), sorted(set(seen)))
+
+    def test_mech_heads_question_before_a_push_asks_git_nothing_twice(self):
+        self.mistake()
+        ekit = pg.ekit
+        found, seen = self.asked(ekit.open_mistakes, ekit.script("task-verify"), self.repo, ekit.entries(self.repo),
+                                 ekit.entries(self.repo, at_head=True))
+        self.assertEqual(found, [(MISTAKE_SHA, "pushed without running the module test")])
+        self.assertEqual(sorted(seen), sorted(set(seen)))
+
+    def test_an_origin_head_that_names_no_branch_is_not_looked_up(self):
+        self.mistake()
+        _, seen = self.asked(self.refused, "git push")
+        self.assertIn(("rev-parse", "--verify", "origin/main^{commit}"), seen)
+        self.assertNotIn(("rev-parse", "--verify", "^{commit}"), seen)
+
+    def test_a_repo_with_no_entry_is_not_asked_where_the_branch_starts(self):
+        said, seen = self.asked(self.allowed, "git push")
+        self.assertEqual(said, "")
+        self.assertIn(("ls-tree", "-z", "HEAD:.ekit/mistakes"), seen)
+        self.assertEqual([q for q in seen if q[0] in ("symbolic-ref", "merge-base", "rev-list")], [])
+
+    def test_an_answer_is_not_kept_for_the_next_push(self):
+        self.mistake()
+        self.refused("git push")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "merge", "-q", "--ff-only", "work")
+        git(self.repo, "checkout", "-q", "work")
+        self.assertEqual(self.allowed("git push"), "")
+
+    def test_an_entry_the_working_tree_changed_is_open_in_both_its_wordings(self):
+        self.mistake()
+        path = os.path.join(self.repo, LOG, "2026-12-30-mistake-a1b2.toml")
+        write(path, MISTAKE.replace("the module test", "any test"))
+        err = self.refused("git push")
+        lines = [ln.strip() for ln in err.splitlines() if ln.startswith("  Open mistake: ")]
+        self.assertEqual(lines, [f"Open mistake: {MISTAKE_SHA}: pushed without running any test",
+                                 f"Open mistake: {MISTAKE_SHA}: pushed without running the module test"])
+
+
 class PrePush(Gate):
     """.ekit/pre-push.toml as HEAD holds it: each command passed on HEAD's files, else the push is refused."""
 
