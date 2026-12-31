@@ -1,0 +1,7 @@
+result = "No check: a new guard with two halves was pushed with a test for one: worth its upkeep: before the push it needs mutants that drop one side of an `or`, which mutmut does not make; the one-line breaks of the review found it, and the added test guards it"
+mistake = "a new guard with two halves was pushed with a test for one: worth its upkeep: before the push it needs mutants that drop one side of an `or`, which mutmut does not make; the one-line breaks of the review found it, and the added test guards it"
+evidence = "review of e8f67e60: `if not tree:` in push-gate.py left seven test modules green; R3 passed there too"
+rounds = ["c7a3198b65e77d1b4fb527d1a0e720ed713d019f"]
+date = "2026-12-31"
+branch = "claude/loop-361-branch-start-once"
+second_example = ".ekit/mistakes/2026-12-28-no-check-a-new-test-that-a0cddf.toml"

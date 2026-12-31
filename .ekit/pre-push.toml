@@ -16,3 +16,7 @@ why = "5d96918e (#308) and bc149b8e (#255): new test modules with a skip mark pu
 [[command]]
 run = "bash tests/mech-modules.test.sh"
 why = "dd021dec (#308): a new module with an import inside a function pushed without tests/mech-modules.test.sh"
+
+[[command]]
+run = "python3 -m unittest discover -s tests/py -p test_clock.py"
+why = "96a5ac46 (#359): a new test that gave the next run 0.1 seconds to start pushed before the test that counts such places ran"

@@ -2595,6 +2595,9 @@ python3 -I scripts/mech-review.py r0 --repo . --base main --head HEAD --stack py
   - Not covered:
     - adapter file's own installs (`[run].links`), whose versions only its probed programs report;
     - for rust and python an absolute `--mutants-cmd` enters by path only.
+- **Side by side.**
+  - With ekit's own test command, built-in ts's five runner controls go at once after the fixture listing, each in a copy of the fixture project.
+  - Python's, rust's, an adapter file's and those of a given `--test-cmd` go one after the other: their runs may write one place (a coverage file `PYTEST_ADDOPTS` asks for, a shared target dir).
 - **The R3 control's tool.**
   - Runs in a throwaway repo but keeps R3's rules against reviewed checkout: tool resolving on PATH into it is refused as R3 refuses it.
   - Built-in python's and ts's two runs (weak, strong) go at once.

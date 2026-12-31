@@ -100,15 +100,22 @@ def git_dir(top, which):
     return os.path.realpath(os.path.join(top, git(top, "rev-parse", which)))
 
 
+@functools.cache
+def common_dir(top):
+    """The git dir all checkouts of the repo share, asked once per process: every read and write of the store needs it.
+    cmd_run forgets it once its command ran, which may have moved it."""
+    return git_dir(top, "--git-common-dir")
+
+
 def linked(top):
     """Whether the checkout at `top` is a linked worktree (`git worktree add`): the main checkout's git dir is the
     common one, a linked worktree has its own beside it."""
-    return git_dir(top, "--git-dir") != git_dir(top, "--git-common-dir")
+    return git_dir(top, "--git-dir") != common_dir(top)
 
 
 def store(top):
     """The directory that holds this repo's verify commands and runs."""
-    common = git_dir(top, "--git-common-dir")
+    common = common_dir(top)
     state = scenarios.env("STATE")
     if state:
         return os.path.join(state, "verify", hashlib.sha1(common.encode()).hexdigest())
@@ -351,6 +358,7 @@ def cmd_run(top, words):
         return 5
     head_tree = git(top, "rev-parse", "-q", "--verify", "HEAD^{tree}") or None
     rc = subprocess.run(shells.command(exe, sh["name"], cmd), cwd=top, env=shells.env_for(exe, sh["name"])).returncode
+    common_dir.cache_clear()
     na = missing_runner(top, cmd, rc, exe, sh["name"])
     if na:
         record(top, cmd, None, sh["name"], na)

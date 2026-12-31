@@ -1,0 +1,6 @@
+result = "Not a mistake: e59659a0a051c63a9437d196a6e8d2fe2f995da7: R3's survivor on a line the PR adds, the check that git's answer is a folder; a test with a carriage return in the folder's name kills it"
+mistake = "R3's survivor on a line the PR adds, the check that git's answer is a folder; a test with a carriage return in the folder's name kills it"
+evidence = "ci-local --step r3 on 746e789e: unconfirmed R3-ff5599d2"
+rounds = ["e59659a0a051c63a9437d196a6e8d2fe2f995da7"]
+date = "2026-12-31"
+branch = "claude/loop-354-git-starts"

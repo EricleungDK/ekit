@@ -4,3 +4,4 @@ evidence = "PR #308, hooks-macos (2) on b2c95b1d"
 rounds = ["cb8fc107f0d5d22b56f595352271fe80d923d136"]
 date = "2026-12-31"
 branch = "claude/project-thread-50rj6z"
+resolved_by = "Rule added: clock-before-push (.ekit/pre-push.toml), from 96a5ac46"

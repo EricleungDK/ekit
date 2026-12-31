@@ -1458,6 +1458,11 @@ def _callback_inner(text, m, start, end):
             depth -= 1
     if open_ is None:
         return None
+    return _callback_of(text, m, open_, end)
+
+
+def _callback_of(text, m, open_, end):
+    """_callback_inner, once the call's last `(` is known: at open_. Splits its arguments, each with the block it ends in."""
     args, blocks, depth, arg_start, block = [], [], 0, open_ + 1, None
     for i in range(open_ + 1, end):  # ends at the call's `)`: depth -1
         ch = m[i]
@@ -1474,6 +1479,11 @@ def _callback_inner(text, m, start, end):
             depth -= 1
             if depth == 0 and block and block[1] is None and ch == "}":
                 block = (block[0], i)
+    return _callback_block(text, m, args)
+
+
+def _callback_block(text, m, args):
+    """The inside of the block that is the callback among the call's args, [(start, end, its last block)], or None."""
     found = []
     for a, b, block in args[1:]:
         if not m[a:b].strip():  # a trailing comma

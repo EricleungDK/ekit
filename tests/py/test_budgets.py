@@ -17,18 +17,13 @@ class Complexity(unittest.TestCase):
     def test_no_function_is_over_its_limit(self):
         # Inside the test, not above it: R1 runs a test on the old code only when the test's own source changed
         limits = {
-            "scripts/ekit.py report": 23,
-            "scripts/ekit.py rule_line": 36,
-            "scripts/finish-gate.py main": 38,
             "scripts/mech-comment.py main": 54,
-            "scripts/mech-summary.py summarize": 34,
             "scripts/mech_review/cli.py main": 81,
             "scripts/mech_review/doctor.py run": 68,
             "scripts/mech_review/engine.py _run": 35,
             "scripts/mech_review/mutants.py CargoMutants.check": 33,
             "scripts/mech_review/mutants.py Mutmut._check": 84,
             "scripts/mech_review/mutants.py Stryker.check": 78,
-            "scripts/mech_review/mutants.py py_risk": 31,
             "scripts/mech_review/mutants.py retry_survivors": 41,
             "scripts/mech_review/mutants.py verdict": 27,
             "scripts/mech_review/r0.py _workflow_items": 26,
@@ -40,7 +35,6 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/report.py summarize": 29,
             "scripts/mech_review/scan.py Lexer.mask": 27,
             "scripts/mech_review/scan.py Lexer.parse_shape": 43,
-            "scripts/mech_review/stack.py _callback_inner": 31,
             "scripts/mech_review/stack.py js_scan": 49,
             "scripts/mech_review/stack.py mask": 27,
             "scripts/mech_review/stack_plan.py parse": 39,
@@ -48,7 +42,6 @@ class Complexity(unittest.TestCase):
             "scripts/preflight.py checks": 44,
             "scripts/r3-local.py r3": 37,
             "scripts/scenarios.py run_one": 23,
-            "scripts/session-start.py declare": 22,
             "scripts/task-verify.py main": 27,
         }
         found = scoreboard.functions(CHECKOUT)

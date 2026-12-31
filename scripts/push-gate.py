@@ -339,8 +339,12 @@ def branch_mistakes(tv, top):
     """ekit.open_mistakes, its `Mistake:` entries narrowed to the branch's own: of HEAD's and the working tree's, those
     that no merge on HEAD's first-parent chain since the merge-base brought in through another parent (the merge-base's
     own open_mistakes leaves out). An entry only the merge result holds stays the branch's. No ref is read for it: a
-    remote one may be stale, a local one moved. With no default branch, every entry stays, as open_mistakes has it"""
+    remote one may be stale, a local one moved. With no default branch, every entry stays, as open_mistakes has it.
+    With no entry at all, git is not asked where the branch starts"""
     tree, head = ekit.entries(top), ekit.entries(top, at_head=True)
+    if not (tree or head):
+        return []
+    tv = ekit.Once(tv)
     base = ekit.branch_base(tv, top)
     if base:
         mains = merged_in(top, base)

@@ -153,6 +153,11 @@ def summarize(d, label, jobs=None):
             reasons[job] = f"no artifact {art[0]}"
     present = [e for e in parts.values() if e is not None]
     ends = (present[0]["base"], present[0]["head"]) if present else ("", "")
+    return _merged(d, label, jobs, parts, reasons, ends)
+
+
+def _merged(d, label, jobs, parts, reasons, ends):
+    """summarize, once the jobs' results are read: merges them with the shards' and prints the result."""
     try:
         mut, shard_lines, r3_line = mutants_env(d, jobs, ends)
         if mut is not None:
@@ -168,6 +173,11 @@ def summarize(d, label, jobs=None):
         checks += [f"  stack plan: {m}" for m in (env["checks"].get("D") or {}).get("messages") or []]
     except (KeyError, TypeError, ValueError) as e:
         raise Stop(f"unreadable result in {label} ({type(e).__name__}: {e})")
+    return _say(label, env, checks, shard_lines)
+
+
+def _say(label, env, checks, shard_lines):
+    """Prints the merged result env: its summary, checks, shards and entries. 1 when it is red, else 0."""
     fails = [e for e in env["entries"] if e["severity"] == "fail"]
     failed = [c for c in report.names(env["checks"]) if env["checks"][c]["status"] == "fail"]
     print(f"{label}: {env['summary']}")  # report.summarize reads `fail` for a failed check with no fail entry
@@ -177,6 +187,11 @@ def summarize(d, label, jobs=None):
         print("shards:")
         for line in shard_lines:
             print(line)
+    return _say_entries(env, fails, failed)
+
+
+def _say_entries(env, fails, failed):
+    """Prints the fail entries by file and the number of confirm entries. 1 when an entry or a check failed, else 0."""
     confirms = sum(1 for e in env["entries"] if e["severity"] == "confirm")
     if fails:
         print(f"fail entries ({len(fails)}) by file:")

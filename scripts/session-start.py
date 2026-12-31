@@ -239,6 +239,11 @@ def declare(top, stacks, py):
         if spaced:
             notes.append(f"{DEFAULTS}: {about}: {_listed(spaced, 'and')} not declared: its folder or command holds a "
                          f"run of whitespace that task-verify collapses; declare it per task.")
+    return _declared(top, py, tv, named) + notes
+
+
+def _declared(top, py, tv, named):
+    """declare's lines on the commands themselves: named goes into task-verify's store, and they name what it then holds."""
     error = None
     try:
         with contextlib.redirect_stderr(io.StringIO()):  # its own `is a verify command` line: the context says it
@@ -257,7 +262,7 @@ def declare(top, stacks, py):
         lines.append(f"{DEFAULTS}: `{shown(cmd)}` ({serves}): `{run} {shown(shlex.quote(cmd))}`")
     if error:
         lines += _none(error) if not done else [f"{DEFAULTS}: {len(done)} of {len(named)} declared: {error}."]
-    return lines + notes
+    return lines
 
 
 def defaults(cwd, py):

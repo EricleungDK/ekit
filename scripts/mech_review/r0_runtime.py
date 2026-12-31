@@ -733,7 +733,10 @@ def _skip_idiom(rt, scan):
 
 def controls(adapter, rt, runner, cmd, src, results):
     """the fixture census, the runner controls and the skip idiom on the fixture project: results gets one case each;
-    returns the fixture Census or None. src: the reviewed project dir (worktree_setup links its installs)."""
+    returns the fixture Census or None. src: the reviewed project dir (worktree_setup links its installs).
+    ts with ekit's own test command: the controls run side by side, each in a copy of the project, once the listing is
+    done (vitest 5 clears a cache in the shared node_modules when a first run finds another lockfile). Elsewhere what
+    the runs share is not known (python: a file PYTEST_ADDOPTS names, #359), so they go in turn."""
     found = None
     with tempfile.TemporaryDirectory(prefix="ekit-r0-run-") as tmp:
         proj = os.path.join(tmp, "project")
@@ -749,7 +752,11 @@ def controls(adapter, rt, runner, cmd, src, results):
         else:
             found = census(adapter, listed, scan)
             results.append(census_case("census-fixtures", adapter, found, 100, "every listed test found"))
-        results += [_control(adapter, rt, runner, use, name, tmp, proj) for name in CONTROLS]
+        at_once = adapter.name == "ts" and not (cmd or adapter.from_file)  # a file may be named like a built-in
+        homes = [shutil.copytree(proj, f"{proj}-{name}", symlinks=True) if at_once else proj for name in CONTROLS]
+        with ThreadPoolExecutor() as pool:  # at least 5 threads; not used, and none started, in turn
+            results += (pool.map if at_once else map)(
+                lambda name, at: _control(adapter, rt, runner, use, name, tmp, at), CONTROLS, homes)
         if "skipped" in rt.controls:
             results.append(_skip_idiom(rt, scan))
     return found
