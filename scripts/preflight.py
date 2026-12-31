@@ -176,6 +176,14 @@ def checks(d, quiet=False):
     if os.path.isfile(os.path.join(d, "Cargo.toml")):
         good("cargo") if have("cargo") else missing("cargo", "Cargo.toml present; rust build/test can't run here")
 
+    _node_and_docker(d, warn, good, missing)
+    _scenario_tools(d, warn, good, missing)
+    _accounts(d, quiet, lines, warn, good)
+    return lines
+
+
+def _node_and_docker(d, warn, good, missing):
+    """checks' lines for what package.json and the container files ask for"""
     m = re.search(r'"node"\s*:\s*"([^"]*)"', read(os.path.join(d, "package.json")))
     if m:
         want = m.group(1)
@@ -202,6 +210,9 @@ def checks(d, quiet=False):
             else:
                 warn(f"docker: unusable ({err.strip()[:80]}) → container tests → verification debt")
 
+
+def _scenario_tools(d, warn, good, missing):
+    """checks' lines for the tools the project's scenarios run, and playwright's browser"""
     files = scenario_files(d)
     for t in ("tmux", "expect", "curl"):
         if runs(files, t):
@@ -219,6 +230,9 @@ def checks(d, quiet=False):
         good("playwright") if found else warn(
             "playwright: no chromium in the ms-playwright cache or $CHROME_BIN → npx playwright install chromium")
 
+
+def _accounts(d, quiet, lines, warn, good):
+    """checks' lines for gh, git and the loopback address: what the machine lets this user do"""
     if have("gh"):
         gh = shutil.which("gh")
         # the API too: a cloud session's stand-in GH_TOKEN fails `auth status` (CHANGELOG, Fixed)
@@ -238,7 +252,6 @@ def checks(d, quiet=False):
 
     good("loopback") if loopback() else warn(
         "loopback: bind 127.0.0.1 blocked (sandbox) → server/e2e tests need unsandboxed run")
-    return lines
 
 
 def git_out(d, *args):

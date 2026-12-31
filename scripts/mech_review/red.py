@@ -278,13 +278,15 @@ def agent_prefixes(value):
     return [p for item in items for p in re.split(r"[,\s]+", item) if p] or ["*"]
 
 
+UNCAUGHT = "a production change no test catches"  # what each R1 entry forbids
+
+
 def r1(rv, head_branch, agent_prefix, cmd, runner):
     """R1 red-first: the tests this PR adds or changes, run against the base's production code (a worktree at the merge
     base with head's test-path files on top), must catch the change: at least one fails there. Tests that pass there
     pin existing behaviour (guards) and are fine. Commit order does not matter, so a later commit can fix an R1 fail.
     Only tests in test-path files are run there; one in any other file is counted in the note and left to R4.
     R4 runs every new or changed test at head. Returns (check, entries)."""
-    repo, mb, head, adapter, test_globs, project_dir = rv
     if head_branch is None:
         return check("skipped", "no --head-branch: cannot tell an agent branch"), []
     prefixes = agent_prefixes(agent_prefix)
@@ -292,11 +294,17 @@ def r1(rv, head_branch, agent_prefix, cmd, runner):
         return check("skipped", f"branch {head_branch} does not match an agent prefix ({' '.join(prefixes)})"), []
     if not prod_changes(rv):
         return check("skipped", "no production file changed"), []
-    forbidden = "a production change no test catches"
     try:
         tests = touched(rv)
     except ParserError as e:
         return parser_failed(e)
+    return _r1_judged(rv, tests, cmd, runner)
+
+
+def _r1_judged(rv, tests, cmd, runner):
+    """r1 from the touched tests on: which of them R1 can run on the base's code, and what it says when there is none"""
+    repo, mb, head, adapter, test_globs, _ = rv
+    forbidden = UNCAUGHT
     if not tests:
         # test-path files of another language (a python PTY smoke in a rust crate): R1 runs only this stack's tests and
         # cannot prove them red. A fail the agent can fix alone, with the route in the hint; not "no new test"
@@ -327,6 +335,13 @@ def r1(rv, head_branch, agent_prefix, cmd, runner):
                   f"outside test-paths (first: `{path}`), which the base has in its own version",
                   "add a test in a test-paths file that fails without this PR's production change, through the "
                   "public interface; the tests beside the code can stay", forbidden)]
+    return _r1_runs(rv, judged, beside, cmd, runner)
+
+
+def _r1_runs(rv, judged, beside, cmd, runner):
+    """r1's runs: each judged test once on the base's code. beside: how many touched tests R1 leaves to R4"""
+    repo, mb, _, adapter, _, project_dir = rv
+    forbidden = UNCAUGHT
     entries, red_count, compile_red, guards = [], 0, 0, []
     with worktree(repo, mb) as wt:
         overlay_tests(rv, wt)
@@ -351,6 +366,12 @@ def r1(rv, head_branch, agent_prefix, cmd, runner):
                                      f"`{name}` cannot be proven red on the base's production code ({verdict}: {first})",
                                      "fix the test so it runs on the base's code too (setup, fixtures, names)" + extra,
                                      forbidden))
+    return _r1_verdict(judged, beside, red_count, compile_red, guards, entries)
+
+
+def _r1_verdict(judged, beside, red_count, compile_red, guards, entries):
+    """r1's (check, entries) once every judged test ran. guards: the names that pass on the base's code"""
+    forbidden = UNCAUGHT
     if red_count + compile_red == 0 and not any(e["severity"] == "fail" for e in entries):
         shown = ", ".join(f"`{n}`" for n in guards[:5]) + (f" and {len(guards) - 5} more" if len(guards) > 5 else "")
         path, _, line = judged[0]

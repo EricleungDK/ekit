@@ -374,6 +374,13 @@ def r3(run, a, keep):
     rc, text, err = _engine(run, env, "baseline", common + knobs + ["--shards", "4"] + stats + tp)
     if rc > 1:
         raise Stop(f"baseline exit {rc}: no result\n{err.rstrip()}")
+    n, base_file, envelopes, lines = _shards(run, env, a, text, out, common, knobs, tp, stats, mutants_cmd)
+    return _merged(run, env, common, n, base_file, envelopes, lines, out, keep)
+
+
+def _shards(run, env, a, text, out, common, knobs, tp, stats, mutants_cmd):
+    """Run every shard the baseline's result (text) asks for, at once. (how many, the baseline's file, the merge's
+    --envelope arguments, a line per shard)"""
     b = _parse(text, "baseline", ["run", "count", "timeout", "head", "checks.R3"])
     base_file = os.path.join(out, "mech-review-baseline.json")
     with open(base_file, "w") as f:
@@ -401,6 +408,11 @@ def r3(run, a, keep):
             f.write(text)
         envelopes += ["--envelope", f"{k}={path}"]
         lines.append(line)
+    return n, base_file, envelopes, lines
+
+
+def _merged(run, env, common, n, base_file, envelopes, lines, out, keep):
+    """Merge the shards' results and print them; the exit code"""
     rc, text, err = _engine(run, env, "merge", common + ["--shards", str(n), "--baseline", base_file] + envelopes)
     if rc > 1:
         raise Stop(f"merge exit {rc}: no result\n{err.rstrip()}")

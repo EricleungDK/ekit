@@ -113,6 +113,13 @@ class Tools(Case):
         self.stub(b, "python", "")
         self.assertEqual(self.run_pf("--quiet", self.proj, path=b), f"os: {pf.os_name()}\n")
 
+    def test_quiet_leaves_out_the_note_on_gh(self):
+        b = self.fakebin("b2gh", "jq", "rg", "gh")
+        self.stub(b, "python3", "")
+        self.stub(b, "python", "")
+        self.assertIn("\nnote gh issue view: ", self.run_pf(path=b))
+        self.assertEqual(self.run_pf("--quiet", self.proj, path=b), f"os: {pf.os_name()}\n")
+
     def test_a_python_project_without_a_venv(self):
         self.write("pyproject.toml", '[project]\nname = "x"\ndependencies = ["requests"]\n')
         self.assertIn("venv: no .venv → uv sync, then uv run <cmd>", self.run_pf())

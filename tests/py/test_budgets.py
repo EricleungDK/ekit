@@ -29,9 +29,7 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/r0.py _workflow_items": 26,
             "scripts/mech_review/r0.py editing": 62,
             "scripts/mech_review/r0.py static": 54,
-            "scripts/mech_review/r0_runtime.py census": 28,
             "scripts/mech_review/r2.py _renames": 37,
-            "scripts/mech_review/red.py r1": 35,
             "scripts/mech_review/report.py summarize": 29,
             "scripts/mech_review/scan.py Lexer.mask": 27,
             "scripts/mech_review/scan.py Lexer.parse_shape": 43,
@@ -39,8 +37,6 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/stack.py mask": 27,
             "scripts/mech_review/stack_plan.py parse": 39,
             "scripts/mech_review/sweep.py run": 49,
-            "scripts/preflight.py checks": 44,
-            "scripts/r3-local.py r3": 37,
             "scripts/scenarios.py run_one": 23,
             "scripts/task-verify.py main": 27,
         }

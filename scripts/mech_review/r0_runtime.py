@@ -526,11 +526,23 @@ def census(adapter, listed, found, paths=None, project_dir="."):
     exact matches first, then by suffix (`#[path]`, a mod the path does not show). A name matched by suffix is a
     module some test binary includes (`mod helpers;`): each including binary lists it, so every further listing of
     that same name is found too; an exact match (a crate root's test) still counts once."""
-    scope = {p: names for p, names in found.items() if paths is None or p in paths}
+    scope = {p: names for p, names in found.items() if _wanted(p, paths)}
     scanned = sum(1 for names in scope.values() for m in names.values() if "ignore" not in m)
-    tied = [(p, n) for p, n in listed if p is not None and (paths is None or p in paths)]
+    tied = [(p, n) for p, n in listed if p is not None and _wanted(p, paths)]
     loose = [n for p, n in listed if p is None]
     misses = [f"{p} :: {n}" for p, n in tied if not any(_same(adapter, n, f) for f in found.get(p, {}))]
+    misses += _loose_misses(adapter, loose, found, project_dir)
+    n = len(tied) + len(loose)
+    return Census(n - len(misses), n, misses, scanned)
+
+
+def _wanted(path, paths):
+    return paths is None or path in paths
+
+
+def _loose_misses(adapter, loose, found, project_dir):
+    """census's misses of a listing with no file: the names in loose that no scanner test answers to"""
+    misses = []
     if loose:
         named = getattr(adapter, "listed_name", lambda path, name: name)
         pool = {}
@@ -555,8 +567,7 @@ def census(adapter, listed, found, paths=None, project_dir="."):
             else:
                 pool[key] -= 1
                 shared.add(n)
-    n = len(tied) + len(loose)
-    return Census(n - len(misses), n, misses, scanned)
+    return misses
 
 
 def listing(adapter, runner, cmd, crate, project_dir="."):

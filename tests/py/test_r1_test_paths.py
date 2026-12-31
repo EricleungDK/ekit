@@ -129,6 +129,18 @@ class TestTestsOutsideTestPaths(unittest.TestCase):
         self.assertEqual(env["checks"]["R1"]["note"], "0 of 1 new or changed test(s) fail on the base's production code; "
                                                       "1 in files outside test-paths: not run there")
 
+    def test_a_guard_and_a_test_that_cannot_run_on_the_base_forbid_the_same_as_no_test(self):
+        for name in ("pins_what_was_there", "is_not_listed_there"):  # passes on the base's code; no such test there
+            with self.subTest(name):
+                self.write("src/lib.rs", HEAD_LIB)
+                self.write("tests/it.rs", IN_TEST_PATHS.replace("rejects_zero", name))
+                self.commit(name)
+                env = engine.run(self.repo, "HEAD~1", "HEAD", "rust", ["tests/**"], which="red",
+                                 head_branch="claude/fix", runner=self.cargo)
+                self.assertEqual([(e["check"], e["file"], e["forbidden"]) for e in env["entries"]],
+                                 [("R1", "tests/it.rs", "a production change no test catches")])
+                git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+
 
 if __name__ == "__main__":
     unittest.main()
