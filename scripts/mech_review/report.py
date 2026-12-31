@@ -110,6 +110,18 @@ def _partial_label(check, name):
     return f"{name} ({check['tested']}/{total})"
 
 
+def _ran(order, checks):
+    """summarize's part from `ran:` on: the checks that ran, then those with a status of their own to name."""
+    by = {s: [c for c in order if checks[c]["status"] == s] for s in ("partial", "unproven", "skipped", "n/a")}
+    parts = f"ran: {' '.join(c for c in order if c not in by['skipped'] + by['n/a']) or 'none'}"
+    if by["partial"]:
+        parts += "; partial: " + " ".join(_partial_label(checks[c], c) for c in by["partial"])
+    for status in ("unproven", "skipped", "n/a"):  # unproven, R0: a case with no fixture (#20)
+        if by[status]:
+            parts += f"; {status}: {' '.join(by[status])}"
+    return parts
+
+
 def summarize(head, checks, entries):
     """`all pass <head>` only when every check passed and there are no entries. Otherwise
     `<pass|fail> <head> (<F> fail, <C> confirm[, <W> waived]; ran: <checks>[; partial: R3 (<tested>/<total>)]
@@ -123,23 +135,9 @@ def summarize(head, checks, entries):
     confirms = len(entries) - fails - waived
     if not entries and all(checks[c]["status"] == "pass" for c in order):
         return f"all pass {head}"
-    skipped = [c for c in order if checks[c]["status"] == "skipped"]
-    na = [c for c in order if checks[c]["status"] == "n/a"]
-    partial = [c for c in order if checks[c]["status"] == "partial"]
-    unproven = [c for c in order if checks[c]["status"] == "unproven"]  # R0: a case with no fixture (#20)
-    ran = [c for c in order if c not in skipped and c not in na]
     counts = f"{fails} fail, {confirms} confirm" + (f", {waived} waived" if waived else "")
-    parts = f"{counts}; ran: {' '.join(ran) or 'none'}"
-    if partial:
-        parts += "; partial: " + " ".join(_partial_label(checks[c], c) for c in partial)
-    if unproven:
-        parts += f"; unproven: {' '.join(unproven)}"
-    if skipped:
-        parts += f"; skipped: {' '.join(skipped)}"
-    if na:
-        parts += f"; n/a: {' '.join(na)}"
     failed = fails or any(checks[c]["status"] == "fail" for c in order)  # a failed check never reads pass
-    return f"{'fail' if failed else 'pass'} {head} ({parts})"
+    return f"{'fail' if failed else 'pass'} {head} ({counts}; {_ran(order, checks)})"
 
 
 def envelope(base, head, entries, checks):

@@ -304,14 +304,27 @@ def argv(name, exe, path):
     return [exe, path]
 
 
+def _run_files(d):
+    """The run files in d: files and links to files, as find() sees them. A dangling link is still the run file the author
+    wrote (it fails as itself); a directory, or a link to one, is not a run file."""
+    return [f for f in RUN_FILES if os.path.lexists(os.path.join(d, f)) and not os.path.isdir(os.path.join(d, f))]
+
+
+def _artifacts(art):
+    """The files a scenario left in art, as run_one's result names them; with none, art goes and nothing is named."""
+    files = sorted(os.path.join(dp, n) for dp, _, ns in os.walk(art) for n in ns)
+    if files:
+        return {"artifacts": files}
+    shutil.rmtree(art, ignore_errors=True)
+    return {}
+
+
 def run_one(repo, sid, ids, tdir, kept=None):
     """ids: every scenario in the repo, not only the ones this run was filtered to: a child run alone still gets its
     parent's dir. kept: the dir that holds each scenario's last failed transcript (none: not kept)."""
     d = os.path.join(root(repo), sid)
     res = {"id": sid, "exit": None, "duration": 0.0, "transcript": os.path.join(tdir, sid.replace("/", "__") + ".log")}
-    # files and links to files, as find() sees them: a dangling link is still the run file the author wrote (it fails
-    # as itself); a directory, or a link to one, is not a run file
-    found = [f for f in RUN_FILES if os.path.lexists(os.path.join(d, f)) and not os.path.isdir(os.path.join(d, f))]
+    found = _run_files(d)
     run_file = found[0]
     name, exe = program(run_file)
     command = f"{name} {run_file}"
@@ -364,13 +377,14 @@ def run_one(repo, sid, ids, tdir, kept=None):
             fe.close()
             res["duration"] = round(time.time() - t0, 3)
             shutil.rmtree(cwd, ignore_errors=True)
-            files = sorted(os.path.join(dp, n) for dp, _, ns in os.walk(art) for n in ns)
-            if files:
-                res["artifacts"] = files
-            else:
-                shutil.rmtree(art, ignore_errors=True)
+            res.update(_artifacts(art))
         if res["exit"] and "reason" not in res:
             res["reason"] = f"exit {res['exit']}"
+    return _with_transcript(res, sid, command, d, cwd, out, err, kept)
+
+
+def _with_transcript(res, sid, command, d, cwd, out, err, kept):
+    """res, its transcript written: what ran, where, what it printed, how it ended. kept: as run_one's."""
     text = (f"command: {command}\nscenario: {d}\ncwd: {cwd}\n--- stdout ---\n".encode() + out
             + b"\n--- stderr ---\n" + err + f"\n--- exit: {res['exit'] if res['exit'] is not None else 'timeout'} ---\n".encode())
     with open(res["transcript"], "wb") as f:
