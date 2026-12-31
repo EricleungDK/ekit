@@ -99,15 +99,21 @@ class Repo(unittest.TestCase):
 
 
 class ChangedFiles(Repo):
-    def test_only_production_files_with_added_lines_at_head_are_taken(self):
+    def test_the_production_files_the_change_touches_at_head_are_taken(self):
         write(self.repo, "app.py", SRC.replace("a + b", "a - b"))
         write(self.repo, "tests/test_app.py", "def test_f():\n    assert False\n")
         write(self.repo, "notes.md", "a\n")
-        write(self.repo, "sub/b.py", "")  # lines taken away only
+        write(self.repo, "sub/b.py", "")  # lines taken away only: R3 lists it too
         os.remove(os.path.join(self.repo, "gone.py"))
         self.commit()
         write(self.repo, "app.py", "uncommitted = 1\n")  # the head's files are counted, not the working tree's
-        self.assertEqual(self.files(), {"app.py": (SRC.replace("a + b", "a - b"), [(5, "    total = a - b")])})
+        self.assertEqual(self.files(), {"app.py": (SRC.replace("a + b", "a - b"), [(5, "    total = a - b")]),
+                                        "sub/b.py": ("", [])})
+
+    def test_a_renamed_file_is_taken_with_no_changed_line(self):
+        git(self.repo, "mv", "app.py", "moved.py")
+        self.commit()
+        self.assertEqual(self.files(), {"moved.py": (SRC, [])})
 
     def test_head_names_the_commit(self):
         write(self.repo, "app.py", SRC.replace("a + b", "a - b"))
@@ -128,6 +134,22 @@ class ChangedFiles(Repo):
         self.commit()
         self.assertEqual(list(self.files("--project-dir", "sub")), ["sub/b.py"])
         self.assertEqual(list(self.files()), ["app.py", "sub/b.py", "subway.py"])
+
+    def test_the_project_dir_is_spelled_as_r3s_cli_takes_it(self):
+        write(self.repo, "sub/b.py", "y = 2\n")
+        self.commit()
+        for spelling in ("sub/", "./sub", "./sub/"):
+            self.assertEqual(list(self.files("--project-dir", spelling)), ["sub/b.py"], spelling)
+
+    def test_a_project_dir_that_is_not_there_is_a_usage_error(self):
+        for bad in ("nope", "../x", "/abs"):
+            with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as e:
+                self.files("--project-dir", bad)
+            self.assertEqual(e.exception.code, 2, bad)
+            self.assertIn("--project-dir", err.getvalue())
+        with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit):
+            self.files("--project-dir", "nope")
+        self.assertIn(f"--project-dir nope: no such directory in {self.repo}", err.getvalue())
 
     def test_an_unknown_ref_is_a_stop_naming_it(self):
         with self.assertRaises(mc.Stop) as e:
@@ -186,7 +208,7 @@ class Run(Repo):
         rc, out, err, got = self.main()
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual(got, [({"app.py": SRC.replace("a + b", "a - b")}, "py")])
-        self.assertEqual(out, "     1  app.py\nmutant-count: 1 mutants on the changed lines, at most R3's cap of 160\n")
+        self.assertEqual(out, "     1  app.py\nmutant-count: 1 mutants on the changed lines, at most R3's cap of 40\n")
 
     def test_mutmut_is_given_crate_paths(self):
         write(self.repo, "sub/b.py", SRC)
@@ -201,7 +223,7 @@ class Run(Repo):
         with mock.patch.object(mc, "mutmut_python", side_effect=AssertionError("set up")):
             rc, out, err, got = self.main()
         self.assertEqual((rc, out, err, got),
-                         (0, "mutant-count: 0 mutants on the changed lines, at most R3's cap of 160\n", "", []))
+                         (0, "mutant-count: 0 mutants on the changed lines, at most R3's cap of 40\n", "", []))
 
     def test_the_venv_is_set_up_in_the_env_dir_when_no_python_is_given(self):
         write(self.repo, "app.py", SRC.replace("a + b", "a - b"))
@@ -224,6 +246,14 @@ class Run(Repo):
         self.assertEqual(local.__name__, "r3_local")
         self.assertEqual(os.path.basename(local.__file__), "r3-local.py")
 
+    def test_an_unforeseen_error_is_exit_2_not_over_the_cap(self):
+        write(self.repo, "app.py", SRC.replace("a + b", "a - b"))
+        self.commit()
+        err = io.StringIO()
+        with mock.patch.object(mc, "made", side_effect=OSError("disk full")), mock.patch("sys.stderr", err):
+            rc = mc.main(["--repo", self.repo, "--base", "main", *TESTS], out=io.StringIO(), python="py")
+        self.assertEqual((rc, err.getvalue()), (2, "mutant-count: OSError: disk full\n"))
+
     def test_the_worker_runs_only_on_the_word_alone(self):
         with mock.patch.object(mc, "worker", side_effect=AssertionError("worker")), \
                 mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
@@ -231,7 +261,7 @@ class Run(Repo):
 
     def test_the_defaults(self):
         a = mc.parse(["--base", "b"])
-        self.assertEqual((a.repo, a.head, a.test_paths, a.project_dir, a.max_mutants), (".", "HEAD", [], ".", 160))
+        self.assertEqual((a.repo, a.head, a.test_paths, a.project_dir, a.max_mutants), (".", "HEAD", ["tests/**"], ".", 40))
         with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as e:
             mc.parse([])
         self.assertEqual(e.exception.code, 2)
@@ -356,13 +386,16 @@ class Worker(unittest.TestCase):
         self.assertEqual(fake.seen[0][3], "[mutmut]\nsource_paths=src\n")
         self.assertFalse(os.path.exists(top))
 
-    def test_the_folder_is_left_when_mutmut_fails(self):
+    def test_the_folder_is_left_and_the_file_named_when_mutmut_fails(self):
         def mutate(name, code):
-            raise ValueError("bad source")
+            if name == "b.py":
+                raise ValueError("bad source")
+            return types.SimpleNamespace(mutant_names=[], code=code)
         was = os.getcwd()
-        with self.assertRaises(ValueError):
+        with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(ValueError):
             mc.worker(io.StringIO(json.dumps(self.TEXTS)), io.StringIO(), (mutate, FakeMutmut.key))
         self.assertEqual(os.getcwd(), was)
+        self.assertEqual(err.getvalue(), "in b.py:\n")
 
     def test_main_runs_the_worker_on_mutmuts_own_functions(self):
         fake = FakeMutmut()
@@ -409,6 +442,10 @@ class Made(unittest.TestCase):
         with self.assertRaises(mc.Stop) as e:
             mc.made({"a.py": "x\n"}, self.python("sys.exit(3)"))
         self.assertEqual(str(e.exception), "mutmut could not make the mutants: no output")
+        py = self.python("sys.stderr.write('in pkg/a.py:\\nTraceback (most recent call last):\\nParserSyntaxError: bad\\n'); sys.exit(1)")
+        with self.assertRaises(mc.Stop) as e:
+            mc.made({"pkg/a.py": "x\n"}, py)
+        self.assertEqual(str(e.exception), "mutmut could not make the mutants of pkg/a.py: ParserSyntaxError: bad")
 
 
 if __name__ == "__main__":

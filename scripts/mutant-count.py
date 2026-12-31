@@ -8,10 +8,12 @@ usage: python3 -I scripts/mutant-count.py [--repo DIR] --base REF [--head REF] [
            [--project-dir DIR] [--max-mutants N] [--env-dir DIR]
 
 --base: the pull request's base (a stacked layer: the layer under it). --test-paths, --project-dir and --max-mutants as
-R3 gets them (ekit: 'tests/**' and '.ekit/scenarios/**', the cap 160, the default). --env-dir holds the venv with the
+R3 gets them; the defaults are the workflow's, as r3-local's (tests/**, the cap 40; ekit: 'tests/**' and
+'.ekit/scenarios/**', the cap 160). --env-dir holds the venv with the
 pinned mutmut (default ~/.cache/ekit/mutant-count), set up from PyPI on the first run. Prints each file's count and the
 total. The head's committed files are counted: uncommitted changes are not. Needs Python 3.10+ (mutmut 3.8.1 does).
-exit: 0 at or under the cap; 1 over it; 2 usage, a git error, or mutmut not set up or not able to read a file.
+exit: 0 at or under the cap; 1 over it; 2 usage, a git error, mutmut not set up or not able to read a file, or any
+other error.
 """
 import argparse
 import contextlib
@@ -25,11 +27,12 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I drops the script dir from sys.path
 
-from mech_review import engine, gitio, mutants, red  # noqa: E402 - imported after the sys.path line above
+from mech_review import cli, engine, gitio, mutants, red  # noqa: E402 - imported after the sys.path line above
 from mech_review.stack import ADAPTERS  # noqa: E402 - imported after the sys.path line above, like the one before it
 
 WORKER = "--worker"
-CAP = 160  # ekit's own R3 cap (ci-local's --max-mutants)
+CAP = 40  # the workflow's default max-mutants, as r3-local's (ekit passes its own 160)
+TEST_PATHS = ["tests/**"]  # the workflow's default test-paths, as r3-local's
 ENV_DIR = os.path.join(os.path.expanduser("~"), ".cache", "ekit", "mutant-count")
 
 
@@ -39,14 +42,14 @@ class Stop(Exception):
 
 def changed_files(repo, base, head, test_globs, project_dir):
     """{path: (its text at head, its changed lines [(n, text)])} of the Python production files under project_dir that
-    the change adds lines to, as R3 picks them"""
+    the change touches, as R3 picks them: a rename or a file the change only deletes lines from too, with no changed
+    line (R3 keeps the mutants of theirs it cannot place)"""
     try:
         _, head_sha, mb = gitio.merge_base(repo, base, head)
         rv = gitio.Review(repo, mb, head_sha, ADAPTERS["python"](), engine.test_paths(test_globs))
         added = gitio.added_lines(repo, mb, head_sha)
-        paths = sorted({ch.new for ch in red.prod_changes(rv) if ch.new in added and added[ch.new]
-                        and mutants._under(ch.new, project_dir)})
-        return {p: (gitio.git(repo, "show", f"{head_sha}:{p}"), added[p]) for p in paths}
+        paths = sorted({ch.new for ch in red.prod_changes(rv) if ch.new and mutants._under(ch.new, project_dir)})
+        return {p: (gitio.git(repo, "show", f"{head_sha}:{p}"), added.get(p, [])) for p in paths}
     except gitio.Die as e:
         raise Stop(f"git: {e}")
 
@@ -82,7 +85,9 @@ def made(texts, python):
     r = subprocess.run([python, "-I", os.path.abspath(__file__), WORKER], input=json.dumps(texts),
                        capture_output=True, text=True)
     if r.returncode:
-        raise Stop(f"mutmut could not make the mutants: {(r.stderr.strip().splitlines() or ['no output'])[-1]}")
+        lines = r.stderr.strip().splitlines()
+        where = next((x[3:-1] for x in reversed(lines) if x.startswith("in ") and x.endswith(":")), None)
+        raise Stop(f"mutmut could not make the mutants{f' of {where}' if where else ''}: {(lines or ['no output'])[-1]}")
     return {p: (keys, code) for p, (keys, code) in json.loads(r.stdout).items()}
 
 
@@ -105,7 +110,11 @@ def worker(stdin, stdout, mutmut=None):
         try:
             got = {}
             for p, text in texts.items():
-                m = mutate(p, text)
+                try:
+                    m = mutate(p, text)
+                except Exception:
+                    print(f"in {p}:", file=sys.stderr)
+                    raise
                 got[p] = [[key(pathlib.Path(p), n) for n in m.mutant_names], m.code]
         finally:
             os.chdir(was)
@@ -154,13 +163,16 @@ def parse(argv):
     p.add_argument("--repo", default=".")
     p.add_argument("--base", required=True)
     p.add_argument("--head", default="HEAD")
-    p.add_argument("--test-paths", action="append", default=[])
-    p.add_argument("--project-dir", default=".")
+    p.add_argument("--test-paths", action="append")
+    p.add_argument("--project-dir", default=".", type=cli.project_dir_arg)
     p.add_argument("--max-mutants", type=int, default=CAP)
     p.add_argument("--env-dir", default=ENV_DIR)
     a = p.parse_args(argv)
     if a.max_mutants < 1:
         p.error("--max-mutants N: want N >= 1")
+    a.test_paths = a.test_paths or TEST_PATHS
+    if not os.path.isdir(os.path.join(a.repo, a.project_dir)):
+        p.error(f"--project-dir {a.project_dir}: no such directory in {a.repo}")
     return a
 
 
@@ -181,6 +193,9 @@ def main(argv, out=sys.stdout, python=None):
         counts = count(a, python)
     except Stop as e:
         print(f"mutant-count: {e}", file=sys.stderr)
+        return 2
+    except Exception as e:  # exit 1 is "over the cap" only: anything unforeseen is a 2, not a split
+        print(f"mutant-count: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     return report(counts, a.max_mutants, out)
 
