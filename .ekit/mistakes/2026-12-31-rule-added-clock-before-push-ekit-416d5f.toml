@@ -1,0 +1,7 @@
+result = "Rule added: clock-before-push (.ekit/pre-push.toml), from 96a5ac46"
+mistake = "pushed a new test that gave the next run 0.1 seconds to start, so it judged by the clock on the wall"
+evidence = "CI suite on 96a5ac46: https://github.com/EricleungDK/ekit/actions/runs/52960222270/job/163970991894"
+rounds = ["1da2d96d958962c5f7397d13fb56a535262faa1f"]
+date = "2026-12-31"
+branch = "claude/loop-359-controls-at-once"
+second_example = ".ekit/mistakes/2026-12-31-no-check-a-test-gave-a-ec2a2e.toml"

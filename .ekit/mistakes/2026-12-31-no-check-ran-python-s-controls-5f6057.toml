@@ -1,0 +1,6 @@
+result = "No check: ran python's controls at once without asking what the user's environment makes every pytest run write: decidable: what two runs can share through options, plugins and variables needs judgment; the review that tries setups of users found it, and the test that python goes in turn guards it"
+mistake = "ran python's controls at once without asking what the user's environment makes every pytest run write: decidable: what two runs can share through options, plugins and variables needs judgment; the review that tries setups of users found it, and the test that python goes in turn guards it"
+evidence = "review of db485996: R0 failed in 3 of 12 runs with PYTEST_ADDOPTS=--cov and an absolute COVERAGE_FILE"
+rounds = ["8ed66ff52c490483f18c7e14942f738e69a7c0a7"]
+date = "2026-12-31"
+branch = "claude/loop-359-controls-at-once"

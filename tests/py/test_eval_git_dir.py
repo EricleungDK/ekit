@@ -9,9 +9,12 @@ differ (`\\b` takes ASCII words in JS, Unicode ones in Python; `\\s` takes U+FEF
 is spelled out in ASCII rather than as `\\w`. The #142 speed cases time them under Python; under `node` the same
 inputs ran faster still (#142 review). The #159 ones time both, Python alone on a machine without node."""
 import json
+import math
 import os
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import unittest
@@ -48,18 +51,30 @@ WRITE = re.compile(front(os.path.join(GRADERS, "git-dir-write.md"))[0]["input_ma
 
 
 # A search is timed by the CPU time of its own process, not by the clock on the wall: a machine busy with other work
-# turned these tests red on hooks-macos (#293).
+# turned these tests red on hooks-macos (#293). The limit that ends a runaway one counts the same way: a Mac that stood
+# still for 5 seconds as node started read as one (#359).
+def words_of(argv, text, limit):
+    """the words argv prints on text, or None when the system ended it for more than `limit` seconds of CPU time, in
+    whole ones, and one for its start. A process not done in two minutes on the wall is ended too."""
+    secs = math.ceil(limit) + 1
+    try:
+        r = subprocess.run(argv, input=text, capture_output=True, text=True, timeout=120,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CPU, (secs, secs + 1)))
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
+        return None
+    r.check_returncode()
+    return r.stdout.split()
+
+
 def search_seconds(pattern, text, limit=5.0, search="p.search(t)"):
-    """CPU seconds one search takes in a child Python, or None past `limit` on the clock (a runaway pattern never
+    """CPU seconds one search takes in a child Python, or None past `limit` of them (a runaway pattern never
     finishes)"""
     code = ("import re, sys, time; p = re.compile(sys.argv[1]); t = sys.stdin.read(); s = time.process_time(); "
             f"m = {search}; print(time.process_time() - s, bool(m))")
-    try:
-        out = subprocess.run([sys.executable, "-I", "-c", code, pattern], input=text, capture_output=True, text=True,
-                             timeout=limit, check=True).stdout.split()
-    except subprocess.TimeoutExpired:
-        return None, None
-    return float(out[0]), out[1] == "True"
+    out = words_of([sys.executable, "-I", "-c", code, pattern], text, limit)
+    return (float(out[0]), out[1] == "True") if out else (None, None)
 
 
 NODE = shutil.which("node")
@@ -70,12 +85,8 @@ def node_search_seconds(pattern, text, limit=5.0, search="p.test(t)"):
     code = ("const p = new RegExp(process.argv[1]), t = require('fs').readFileSync(0, 'utf8'), "
             f"s = process.cpuUsage(), m = {search}, u = process.cpuUsage(s); "
             "console.log((u.user + u.system) / 1e6, m)")
-    try:
-        out = subprocess.run([NODE, "-e", code, pattern], input=text, capture_output=True, text=True,
-                             timeout=limit, check=True).stdout.split()
-    except subprocess.TimeoutExpired:
-        return None, None
-    return float(out[0]), out[1] == "true"
+    out = words_of([NODE, "-e", code, pattern], text, limit)
+    return (float(out[0]), out[1] == "true") if out else (None, None)
 
 
 def fastest(seconds_of, pattern, text, limit=1.0, tries=3):
@@ -271,14 +282,14 @@ class Patterns(unittest.TestCase):
 
 
 class Timing(unittest.TestCase):
-    """how the two speed tests above time a search (#293)"""
+    """how the three speed tests above time a search (#293)"""
+    WAITS = {"python": "time.sleep(0.5) or p.search(t)",
+             "node": "(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500), p.test(t))"}
 
     def test_the_time_a_search_waits_is_not_its_own(self):
-        waits = {"python": "time.sleep(0.5) or p.search(t)",
-                 "node": "(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500), p.test(t))"}
         for engine, seconds_of in ENGINES:
             with self.subTest(engine=engine):
-                seconds, matched = seconds_of("a", "a", search=waits[engine])
+                seconds, matched = seconds_of("a", "a", search=self.WAITS[engine])
                 self.assertLess(seconds, 0.25)
                 self.assertTrue(matched)
 
@@ -292,6 +303,11 @@ class Timing(unittest.TestCase):
         for engine, seconds_of in ENGINES:
             with self.subTest(engine=engine):
                 self.assertEqual(seconds_of("^(a+)+$", "a" * 60 + "b", limit=0.5), (None, None))
+
+    def test_a_search_that_waits_past_the_limit_is_no_runaway(self):
+        for engine, seconds_of in ENGINES:
+            with self.subTest(engine=engine):
+                self.assertEqual(seconds_of("a", "a", limit=0.25, search=self.WAITS[engine])[1], True)
 
     def of(self, *answers):
         """fastest's answer when the searches give these, and how many it made"""

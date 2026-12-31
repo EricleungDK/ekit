@@ -1,0 +1,6 @@
+result = "Not a mistake: f5900187824dfecec4728af37cccef9ac325d7c1: a test main has too, which this change does not touch, gave a whole new node 5 seconds on the wall; it now counts the search's own time"
+mistake = "a test main has too, which this change does not touch, gave a whole new node 5 seconds on the wall; it now counts the search's own time"
+evidence = "CI hooks-macos (1) on ca23e3ac: https://github.com/EricleungDK/ekit/actions/runs/52961941435/job/163976649780"
+rounds = ["f5900187824dfecec4728af37cccef9ac325d7c1"]
+date = "2026-12-31"
+branch = "claude/loop-359-controls-at-once"
