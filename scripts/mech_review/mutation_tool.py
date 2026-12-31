@@ -134,6 +134,12 @@ def _child_text(el, tag):
     return (c.text or "").strip() if c is not None else None
 
 
+def _pit_line(el):
+    """the line a <mutation> names; None: no whole number of 1 or more"""
+    ln = _child_text(el, "lineNumber")
+    return int(ln) if ln and DIGITS.fullmatch(ln) and int(ln) >= 1 else None
+
+
 def read_pit(raw):
     """the mutants of PIT's mutations.xml. A DTD or an entity declaration is refused before parsing (no XXE, no entity
     expansion). PIT names a file by its package and file name: the path is that tail (suffix), matched to the diff."""
@@ -152,6 +158,11 @@ def read_pit(raw):
         raise ReportError(f"not XML: {e}") from None
     if root.tag != "mutations":
         raise ReportError(f"root is <{root.tag}>, not <mutations>")
+    return _pit_mutants(root)
+
+
+def _pit_mutants(root):
+    """the mutants of a <mutations> element; the first one that is not as PIT writes it is refused, by its number"""
     out = []
     for i, el in enumerate(root, 1):
         if el.tag != "mutation":
@@ -168,12 +179,10 @@ def read_pit(raw):
             raise ReportError(f"mutation {i} has no mutatedClass")
         pkg = cls.rpartition(".")[0]
         path = (pkg.replace(".", "/") + "/" if pkg else "") + src
-        ln = _child_text(el, "lineNumber") or ""
-        line = int(ln) if DIGITS.fullmatch(ln) and int(ln) >= 1 else None
         kind, fix = PIT_KIND[status]
         mutator = (_child_text(el, "mutator") or "").rpartition(".")[2]
         desc = f"{mutator} in {_child_text(el, 'mutatedMethod') or '?'}: {_child_text(el, 'description') or ''}".strip()
-        out.append(Found(path, line, kind, desc, fix, True))
+        out.append(Found(path, _pit_line(el), kind, desc, fix, True))
     return out
 
 

@@ -1,0 +1,6 @@
+result = "No check: a test's name promised a line of the comment that the test neither made nor asserted: question 3, what a name promises is prose: the fresh reviewer of the PR is the check"
+mistake = "a test's name promised a line of the comment that the test neither made nor asserted"
+evidence = "the review of PR #349 at 656fdad1: the test passed with the line taken out of comment.py"
+rounds = ["ce6639f390fdb9734dbd9be132309f666a6a54a3"]
+date = "2026-12-31"
+branch = "claude/loop-348-seven-cuts"

@@ -106,6 +106,11 @@ def mutants_env(d, jobs, ends):
                 return None, [], "R3 skipped: not run: the plan found no production file changed"
             bad = NO_BASELINE_JSON  # the report merges with --baseline-reason: baseline ran, or plan did not succeed
         return merge.combine_mutants(*ends, 0, {}, {}, baseline=None, baseline_reason=bad), [], None
+    return _merge_shards(d, b, merged)
+
+
+def _merge_shards(d, b, merged):
+    """mutants_env of a run with a baseline b, or with the merge's own result (merged), or both"""
     n = b["count"] if b is not None and b["run"] else 0
     shards, reasons, lines = {}, {}, []
     for k in range(n):

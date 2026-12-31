@@ -403,6 +403,12 @@ def _merge(parser, args):
             baseline, reason = None, "result has no R3 check"
     if baseline is not None and baseline.get("run") and n < 1:
         parser.error("--shards N: want N >= 1 when the baseline runs the shards")
+    return _merge_shards(parser, args, n, (base, head), baseline, reason)
+
+
+def _merge_shards(parser, args, n, ends, baseline, reason):
+    """merge, once its baseline is read (reason: why it does not count). ends: the (base, head) commits"""
+    base, head = ends
     shards, reasons = {}, {}
     for item in args.envelope or []:
         k, sep, path = item.partition("=")
@@ -594,6 +600,16 @@ def _resolve(argv):
             print(f"mech-review: adapter file {args.adapter} describes stack `{adapter.name}`, not `{args.stack}`",
                   file=sys.stderr)
             return 2
+    return _resolved(args, adapter)
+
+
+def _no_stack_yet(args, got):
+    """why no stack is to be checked yet, when auto found none (dormant.why); falsy: one is, or that is an error"""
+    return args.stack == resolve.AUTO and got["error"] and dormant.why(args.repo, args.base, args.head)
+
+
+def _resolved(args, adapter):
+    """resolve, once its arguments are read. adapter: the --adapter file's, or None"""
     try:
         # #56: the base branch's plan (a PR cannot pick its own stacks or runner); a base plan that does not read never
         # blocks the run (its drift check fails D): see stack_plan.target_plan. An explicit stack with no git repo there
@@ -617,7 +633,7 @@ def _resolve(argv):
             got = resolve.pick_pr([], [], args.stack, args.project_dir)
         # #137: the setup PR and a PR on a planned-only plan have no stack to check yet: the dormant leg, whose steps
         # give a named result, in place of an error that leaves the report with none
-        quiet = args.stack == resolve.AUTO and got["error"] and dormant.why(args.repo, args.base, args.head)
+        quiet = _no_stack_yet(args, got)
         if quiet:
             got = {"stack": dormant.STACK, "project_dir": ".", "error": None}
         entry = stack_plan.entry_for(plan, got["stack"], got["project_dir"])  # none for no stack
@@ -628,6 +644,11 @@ def _resolve(argv):
         got["target_os"] = "linux"
     else:
         got["target_os"] = entry.target_os if entry else resolve.target_os(got, adapter or repo.get(got["stack"]))
+    return _say_stack(got, plan, bad)
+
+
+def _say_stack(got, plan, bad):
+    """print resolve's answer. plan: the one that may set its target_os, or None; bad: why the base's does not read, or None"""
     if bad is not None and got["stack"] is not None:  # named, so a bad plan never moves the runner silently
         print(f"mech-review: {bad}", file=sys.stderr)
         print("mech-review: the base branch's stack plan does not read: " + (

@@ -2,8 +2,8 @@
 inputs, the source entries of doctor's sandbox and the adapter files it knows, a diff's paths, a mutation report's
 object, the version probes, why a program cannot start, when a retiring stack gets its reminder, what a sweep has said
 before, what R4 says of a test that did not pass, the files that describe a project, which assert is another one with one
-operand changed, where a string literal and a declaration's parts end, what the retry of a survivor showed, and when a
-check reads `waived`."""
+operand changed, where a string literal and a declaration's parts end, what the retry of a survivor showed, when a check
+reads `waived`, R3's lines in the comment, a PIT mutant, and the JDK a version probe runs on."""
 import contextlib
 import os
 import tempfile
@@ -165,6 +165,50 @@ class ReportObject(unittest.TestCase):
             self.assertIn(why, str(e.exception))
 
 
+class PitMutants(unittest.TestCase):
+    MUTANT = ("<mutation status='{}'><sourceFile>A.java</sourceFile><mutatedClass>{}</mutatedClass>"
+              "<mutatedMethod>add</mutatedMethod>{}<mutator>org.pitest.MathMutator</mutator>"
+              "<description>Replaced + with -</description></mutation>")
+
+    def read(self, *mutants):
+        xml = "".join(self.MUTANT.format(*m) for m in mutants)
+        return mutation_tool.read_pit(f"<mutations>{xml}</mutations>".encode())
+
+    def test_every_field_of_a_mutant_is_read(self):
+        line = "<lineNumber>{}</lineNumber>".format
+        self.assertEqual(self.read(("SURVIVED", "org.x.A", line(7)), ("KILLED", "A", line(1))), [
+            ("org/x/A.java", 7, "missed", "MathMutator in add: Replaced + with -", "survived", True, False),
+            ("A.java", 1, "caught", "MathMutator in add: Replaced + with -", None, True, False)])
+
+    def test_a_line_that_is_no_whole_number_of_one_or_more_is_none(self):
+        for text, want in ((" 12 ", 12), ("1", 1), ("0", None), ("-3", None), ("x", None), ("", None), ("1.5", None),
+                           ("\u00b2", None)):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(("KILLED", "A", f"<lineNumber>{text}</lineNumber>"))[0].line, want)
+        self.assertIsNone(self.read(("KILLED", "A", ""))[0].line)
+
+
+class TimingLines(unittest.TestCase):
+    def lines(self, **r3):
+        return comment._timing_lines({"checks": {"R3": r3}})
+
+    def test_the_count_and_the_seconds_come_first_then_what_the_cap_cut_then_the_slowest(self):
+        timing = {"wall_s": 9, "listing_s": 2, "mutant_build_s": 3, "mutant_test_s": 4.5, "avg_s_per_mutant": 1.25,
+                  "baseline_build_s": 6, "baseline_test_s": 7, "slowest": [{"name": "a", "s": 5}, {"name": "b", "s": 2}]}
+        risk = {"branch": {"tested": 2, "total": 2}, "rest": {"tested": 4, "total": 6}}
+        got = self.lines(status="partial", tested=6, total=8, by_risk=risk, timing=timing)
+        self.assertEqual(got, ["R3 timing: 6/8 mutants, 9s wall, 2s in the shards' listing, summed, avg 1.25s per mutant "
+                               "(build 3s, test 4.5s), baseline (build 6s, test 7s)",
+                               "R3 by risk class, tested/total: branch conditions 2/2, rest 4/6",
+                               "R3 slowest: a 5s, b 2s"])
+        self.assertEqual(self.lines(status="pass", tested=6, total=8, timing=timing), got[:1])
+
+    def test_with_no_count_and_no_seconds_there_is_no_timing_line(self):
+        self.assertEqual(self.lines(status="partial", timing={"slowest": [{"name": "a", "s": 5}]}), ["R3 slowest: a 5s"])
+        self.assertEqual(self.lines(status="pass", tested=0, total=0), [])
+        self.assertEqual(self.lines(status="pass"), [])
+
+
 class VersionProbes(unittest.TestCase):
     TOOL = {"command": "mut run", "version": ["-V", "-q"]}
 
@@ -180,6 +224,21 @@ class VersionProbes(unittest.TestCase):
                                  ("r3", None, "tool"), ("r1", self.TOOL, True), ("r1", {"version": ["-V"]}, True)):
             with self.subTest(part=part, tool=tool):
                 self.assertEqual(self.probes(part, "mut run", tool=tool), [(["mut", "--version"], kind)])
+
+
+@unittest.skipIf(os.name == "nt", "a program of the test's own is a sh script")
+class ProbedJdk(unittest.TestCase):
+    def test_a_build_tool_is_asked_on_the_jdk_the_tests_run_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            tool = os.path.join(tmp, "tool")
+            with open(tool, "w") as f:
+                f.write('#!/bin/sh\necho "$1 on ${JAVA_HOME:-no JDK}"\n')
+            os.chmod(tool, 0o755)
+            jdk = os.path.join(tmp, "jdk")
+            for home, want in ((jdk, f"--version on {jdk}"), ("", "--version on no JDK")):
+                with self.subTest(home=home), mock.patch.dict(os.environ, {"JAVA_HOME": home}):
+                    self.assertEqual(r0_runtime.probe([tool, "--version"], None, []), f"{tool} --version: {want}")
 
 
 class CannotStart(unittest.TestCase):

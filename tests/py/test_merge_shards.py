@@ -63,6 +63,23 @@ class MergeShards(unittest.TestCase):
         rc, env, ci = self.merge(2, self.shard("s0", "0/2"), self.shard("s1", "1/2"))
         self.assertEqual((rc, ci), (0, []))
 
+    def test_a_baseline_that_does_not_count_fails_and_says_why(self):
+        rc, old, err = call(["baseline", "--repo", self.repo.path, "--base", self.base, "--head", self.base, "--stack",
+                             "python", "--test-paths", "tests/**", "--mutants-cmd", NO_TOOL])
+        self.assertEqual(rc, 0, err)
+        for name, text, why in (("old", old, f"result is for an older head, not {self.head}"),
+                                ("cut", "{", "no usable result file")):
+            path = os.path.join(self.tmp.name, name)
+            with open(path, "w") as f:
+                f.write(text)
+            with self.subTest(why):
+                rc, out, err = call(["merge", "--repo", self.repo.path, "--base", self.base, "--head", self.head,
+                                     "--stack", "python", "--shards", "0", "--baseline", path])
+                env = json.loads(out)
+                self.assertEqual((rc, env["checks"]["R3"]),
+                                 (1, {"status": "fail", "note": f"no result from baseline job: {why}"}))
+                self.assertEqual([e["problem"] for e in env["entries"]], [f"baseline job produced no result: {why}"])
+
     def test_the_same_shard_given_twice_is_one_ci_entry(self):
         s0 = self.shard("s0", "0/2")
         rc, env, ci = self.merge(2, s0, s0)

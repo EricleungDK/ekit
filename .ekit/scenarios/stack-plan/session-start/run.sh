@@ -40,6 +40,8 @@ for m in RAN-NPM-TEST RAN-MAKE svc/conftest.py.RAN-PYTEST; do [[ ! -e $R/$m && !
 start "$R" unshare -n; eq "no network: hook exit" "$HRC" 0; eq "no network: same lines" "$(plan_lines)" "$L"
 hasnt "no network: no deadline" "$CTX" "deadline"
 # every program the hook starts, with and without the plan: the plan adds git calls and nothing else
+# gh (2.108 does) starts a `gh send-telemetry` of its own in 1 run of 100: not a program the hook starts
+export GH_TELEMETRY=0
 start_traced() { P=$(jq -nc --arg c "$1" '{cwd: $c, session_id: "s1", hook_event_name: "SessionStart", source: "startup"}')
   (cd "$1" && printf '%s' "$P" | CLAUDE_PLUGIN_ROOT="$KIT" strace -f -qq -s 300 -e trace=execve -o "$2" python3 "$KIT/scripts/session-start.py" >/dev/null 2>&1)
   grep -E '\) = 0$' "$2" | grep -o 'execve("[^"]*", \[.*\]' ; }

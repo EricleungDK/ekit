@@ -162,6 +162,11 @@ def _timing_lines(env):
     tested, total = c.get("tested"), c.get("total")
     if tested is None and not t:
         return []
+    return _timing_line(t, tested, total) + _risk_and_slowest(c, t)
+
+
+def _timing_line(t, tested, total):
+    """the count and the seconds, as one line; none when no field is there"""
     parts = []
     if _num(tested) and tested:  # nothing tested (0/0 or 0/N): no count, the wall time says the rest
         parts.append(f"{tested}/{total if _num(total) else '?'} mutants")
@@ -188,7 +193,12 @@ def _timing_lines(env):
         base.append(f"test {_fmt(t['baseline_test_s'])}s")
     if base:
         parts.append(f"baseline ({', '.join(base)})")
-    lines = ["R3 timing: " + ", ".join(parts)] if parts else []
+    return ["R3 timing: " + ", ".join(parts)] if parts else []
+
+
+def _risk_and_slowest(c, t):
+    """the lines of a run the cap cut and of a partial one"""
+    lines = []
     risk = risk_text(risk_of(c))  # what the count stands for, when the cap cut the run (#122)
     if risk:
         lines.append(f"R3 by risk class, tested/total: {risk}")
