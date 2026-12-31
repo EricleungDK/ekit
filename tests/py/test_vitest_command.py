@@ -1,5 +1,5 @@
-"""R3 for ts on a repo with vitest and no Stryker config (#346): npx starts vitest for Stryker's first run of the suite, and
-each mutant after it starts vitest directly, in the environment npx gave that run. Through the CLI in this process, with
+"""R3 for ts on a repo with vitest and no Stryker config (#346): npx is asked once, in Stryker's first run of the suite, for
+the environment it gives a test run; that run and each mutant's then start vitest directly in it. Through the CLI in this process, with
 stand-ins for Stryker (it runs the command of the config it finds, once without a mutant and once for each of three, in
 one sandbox folder), for npx (what npm 10.9.9 does with `--no-install vitest run` and `--no-install -c <script>`, seen
 on the real one: PATH, INIT_CWD, npm_*) and for vitest (it writes down its arguments, its folder and its environment).
@@ -75,7 +75,6 @@ SHELLS_OWN = ("_", "SHLVL", "OLDPWD", "LC_CTYPE", "__CF_USER_TEXT_ENCODING")  # 
 AWKWARD = {"QUOTES": """it's "so" `x` $HOME \\ \\n""", "LINES": "one\n  two\n\n", "EMPTY": "", "SPACES": "  a  b  "}
 
 
-@unittest.skipIf(_kit.WIN, "the stand-ins start by their #! line; test_windows_goes_through_npx says what Windows does")
 class OneNpx(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -163,6 +162,14 @@ class OneNpx(unittest.TestCase):
         r3 = self.r3(VITEST_ENDS="3")
         self.assertEqual(r3["checks"]["R3"]["note"], "baseline tests fail at head: mutants not run")
         self.assertEqual(self.mutants_of_runs(), [None])
+
+    def test_a_node_that_takes_code_for_es_modules_runs_the_suite(self):
+        """NODE_OPTIONS says so on node 18 to 22; a later node does not start with it, for npx neither"""
+        option = "--experimental-default-type=module"
+        taken = subprocess.run(["node", "-e", "0"], env={**os.environ, "NODE_OPTIONS": option}, capture_output=True)
+        r3 = self.r3(VITEST_ENDS1="1", NODE_OPTIONS=option if taken.returncode == 0 else "")
+        self.assertEqual(self.mutants_of_runs(), [None, "0", "1", "2"])
+        self.assertIn(", 1 caught", r3["checks"]["R3"]["note"])
 
     def test_a_run_that_a_signal_ends_is_no_pass(self):
         r3 = self.r3(VITEST_ENDS2="killed")

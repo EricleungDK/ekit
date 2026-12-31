@@ -2334,7 +2334,8 @@ VITEST_RUN = "".join((
     " run = spawnSync('vitest', ['run'], { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } });",
     " if (run.error) run = spawnSync('npx --no-install vitest run', { stdio, shell: true });",
     " process.exit(run.status ?? 1)"))
-VITEST_STRYKER_CONFIG = {"testRunner": "command", "commandRunner": {"command": f'node -e "{VITEST_RUN}"'},
+CJS = "--input-type=commonjs"  # NODE_OPTIONS can make node take -e for an ES module, which has no require
+VITEST_STRYKER_CONFIG = {"testRunner": "command", "commandRunner": {"command": f'node {CJS} -e "{VITEST_RUN}"'},
                          "coverageAnalysis": "off", "checkers": [], "reporters": ["json"],
                          "thresholds": {"break": None}}
 
