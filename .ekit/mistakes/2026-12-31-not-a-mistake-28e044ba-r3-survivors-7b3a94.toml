@@ -1,0 +1,6 @@
+result = "Not a mistake: 28e044ba: R3 survivors that no input tells apart (a temp folder's prefix, the text read for no answer); the code behind them was removed, behaviour unchanged"
+mistake = "R3 survivors that no input tells apart (a temp folder's prefix, the text read for no answer); the code behind them was removed, behaviour unchanged"
+evidence = "ci-local r3 at 7d06e3a2: R3-39e7a3e5, R3-afa519c5, R3-e69a1802, R3-2fcb6240, R3-f302e99f"
+rounds = ["28e044ba43fff14dbd2e03ba5e2090c8d67cc745"]
+date = "2026-12-31"
+branch = "claude/loop-368-rust-control-at-once"
