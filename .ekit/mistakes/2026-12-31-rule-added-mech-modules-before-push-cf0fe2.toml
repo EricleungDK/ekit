@@ -1,0 +1,7 @@
+result = "Rule added: mech-modules-before-push (.ekit/pre-push.toml), from dd021dec"
+mistake = "mech-modules-before-push (.ekit/pre-push.toml), from dd021dec"
+evidence = "PR #308; red-first: bash tests/mech-modules.test.sh exits 1 on b2c95b1d (before the fix), 0 on dd021dec"
+rounds = ["dd021decdb5bfb4358f68e03e993b7149516f5eb"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
+second_example = ".ekit/mistakes/2026-12-29-mistake-5d96918eada0dc5fe9f5a968027acf073b2b0b23-pushed-a-new-test-70f2a0.toml"

@@ -1,0 +1,7 @@
+result = "No check: code run inside a user's tests read a clock those tests may patch: decidable: which module runs inside a user's process is not in a file a linter reads, and the fix took every clock read out of it; its tests with patched clocks (time_machine, mocked monotonic) guard it"
+mistake = "code run inside a user's tests read a clock those tests may patch: decidable: which module runs inside a user's process is not in a file a linter reads, and the fix took every clock read out of it; its tests with patched clocks (time_machine, mocked monotonic) guard it"
+evidence = "review of bce4af88 and b0774b8a on PR #308"
+rounds = ["5788cfbec9200a57c777bfdff1d29fbacd44569e"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
+second_example = ".ekit/mistakes/2026-12-29-mistake-76987f40f76ee56d9bd394d0b78bed4b844ab8b3-fixed-two-reports-of-9b584e.toml"

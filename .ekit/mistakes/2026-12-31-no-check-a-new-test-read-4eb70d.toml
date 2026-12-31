@@ -1,0 +1,6 @@
+result = "No check: a new test read a line from a service with no time limit: decidable: whether a read can block for ever depends on the other process, judgment; the fix gave that read a limit, and the review that reads each wait on another process is the check"
+mistake = "a new test read a line from a service with no time limit: decidable: whether a read can block for ever depends on the other process, judgment; the fix gave that read a limit, and the review that reads each wait on another process is the check"
+evidence = "loop-317 review"
+rounds = ["5b25e2687ed4910d5aa41a2e0022df91ce03e43d"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
