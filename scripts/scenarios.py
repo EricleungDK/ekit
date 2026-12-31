@@ -128,17 +128,17 @@ FOLDERS = (("--absolute-git-dir",), ("--git-path", "objects"), ("--show-toplevel
 
 
 def folders(repo):
-    """(git dir, object dir, top folder) of the checkout `repo` is in, in one git call; three empty strings when git
-    finds no repo. Asked for one by one when that answer is not one line each: a bare repo, which has no top folder, or
+    """(git dir, object dir, top folder) of the checkout `repo` is in, in one git call; None when git finds no
+    repo. Asked for one by one when that answer is not one line each: a bare repo, which has no top folder, or
     a path with a line break."""
     r = subprocess.run(["git", "-C", repo, "rev-parse", *sum(FOLDERS, ())], capture_output=True, text=True)
     if not r.stdout:
-        return "", "", ""
+        return None
     found = r.stdout.split("\n")[:-1]
     if r.returncode or len(found) != len(FOLDERS):
         found = [git(repo, "rev-parse", *q) for q in FOLDERS]
     gd, objects, top = (p.strip() for p in found)
-    return gd, os.path.join(repo, objects), top or repo
+    return (gd, os.path.join(repo, objects), top or repo) if os.path.isdir(gd) else None
 
 
 def tree_hash(repo):
@@ -147,9 +147,10 @@ def tree_hash(repo):
     is asked from. A commit, amend or rebase that keeps the files keeps the hash, so a PASS survives the commit that
     follows it. Read-only for the repo: a copy of its index and a throwaway object dir take the writes, and the repo's
     own objects are read through an alternate. Files git cannot add (unreadable, fifo, socket, device) are left out."""
-    gd, objects, top = folders(repo)
-    if not os.path.isdir(gd):
+    found = folders(repo)
+    if not found:
         return ""
+    gd, objects, top = found
     with tempfile.TemporaryDirectory() as tmp:  # the throwaway object dir; the index copy sits in it too
         fd, index = tempfile.mkstemp(dir=tmp)
         os.close(fd)
