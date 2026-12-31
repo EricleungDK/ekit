@@ -293,8 +293,26 @@ class NoreplyEmail(Case):
         return r
 
     def path(self):
+        """a PATH with the machine's git and no other tool of its: a gh beside git would start with this test's home, and
+        what it leaves running writes there while the test removes it (#368). Windows: git's folder, which has no gh"""
         import shutil
-        return os.pathsep.join([self.bin, os.path.dirname(shutil.which("git"))])
+        git = shutil.which("git")
+        if WIN:
+            return os.pathsep.join([self.bin, os.path.dirname(git)])
+        if os.path.dirname(git) != self.bin:  # else the one made here, for an earlier run of the same test
+            self.stub(self.bin, "git", f'exec "{git}" "$@"')
+        return self.bin
+
+    def test_a_gh_beside_git_is_not_started(self):
+        import shutil
+        beside, asked = self.dir("beside"), os.path.join(self.tmp, "asked")
+        self.stub(beside, "git", f'exec "{shutil.which("git")}" "$@"')
+        self.stub(beside, "gh", f'echo "$@" >>"{asked}"', cmd=f'echo %* >>"{asked}"')
+        both = [beside, os.environ["PATH"]]
+        os.environ["PATH"] = os.pathsep.join(both[::-1] if WIN else both)  # Windows: git's own folder is used
+        out = self.run_pf(self.repo("https://github.com/o/r", "me@example.com"), path=self.path())
+        self.assertIn("not a GitHub noreply address", out)  # git answered
+        self.assertFalse(os.path.exists(asked))
 
     def test_a_github_remote_with_a_private_email_warns_without_printing_it(self):
         r = self.repo("git@github.com:o/r.git", "me@example.com")

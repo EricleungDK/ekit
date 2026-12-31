@@ -130,7 +130,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - R3 mutated files (#246): done: a shard that uses the baseline's stats uses the files mutmut mutated there too and generates none again; missing or damaged ones, or a file without all three of its files, are generated as before.
 
-- R3 control at once (#252): done: python's and ts's two control runs (weak, strong) are under way together, rust's and an adapter file's declared tool's never; results keep their order, and a missing fixture or a crash is its own case's alone; [CI doc](mech-review-ci.md#runtime-half).
+- R3 control at once (#252): done: python's and ts's two control runs (weak, strong) are under way together (rust's: #368), an adapter file's declared tool's never; results keep their order, and a missing fixture or a crash is its own case's alone; [CI doc](mech-review-ci.md#runtime-half).
 
 - R3 large files (#258): done: the mutated copy of a large changed file holds the mutants of the touched functions alone, from the baseline on, for each shard given its files; mutmut's list, spans and every count stay; whatever goes wrong there leaves the files to mutmut, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
 
@@ -355,3 +355,4 @@ Stack examples for test paths: Python `tests/test_*.py`, TS `src/**/*.test.ts`.
 - Repeats found: done: `ekit rule-line --seen` lists every unresolved `No check:` and every uncited `Mistake:` entry (never the entry of the line's own round as its second example); a repeat caught only after the push moves its check into `.ekit/pre-push.toml`; `tests/py/test_mistake_repeat.py`, scenario `mistake-to-check/repeat`.
 - Mutant count before the push: done: `scripts/mutant-count.py` counts R3's mutants of a Python change without running them and exits 1 over the cap; `tests/py/test_mutant_count.py`.
 - Runner controls at once (#359): done: for ts with ekit's own test command, R0's five runner controls are under way together once the fixture listing is done, each in a folder of its own; python's, rust's, an adapter file's and those of a given `--test-cmd` never; results keep their order; `tests/py/test_r0_controls_at_once.py`; [CI doc](mech-review-ci.md#runtime-half).
+- R3 control at once for rust (#368): done: rust's two control runs (weak, strong) are under way together when `cargo metadata` names a target and a build folder of its own for each copy of the control's project; one after the other with a shared folder, no plain answer or a given `--mutants-cmd`; `tests/py/test_r0_rust_control_at_once.py`; [CI doc](mech-review-ci.md#runtime-half).

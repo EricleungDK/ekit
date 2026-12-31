@@ -2601,7 +2601,9 @@ python3 -I scripts/mech-review.py r0 --repo . --base main --head HEAD --stack py
 - **The R3 control's tool.**
   - Runs in a throwaway repo but keeps R3's rules against reviewed checkout: tool resolving on PATH into it is refused as R3 refuses it.
   - Built-in python's and ts's two runs (weak, strong) go at once.
-  - Rust's and an adapter file's declared tool's go one after the other: both may write one place (a target dir cargo's config shares, Maven's local repository).
+  - Built-in rust's two go at once when `cargo metadata`, asked in a throwaway copy of the control's project, names a `target_directory` and a `build_directory` inside that copy.
+    - Else one after the other, since both build a crate of one name: a folder shared through cargo's config or environment, no plain answer, a cargo that names no `build_directory`, a given `--mutants-cmd`.
+  - An adapter file's declared tool's go one after the other: both may write one place (Maven's local repository).
 - **Target OS.** Part runs only on stack's target OS (plan entry's `target-os`, else adapter's); elsewhere `n/a`, named.
 - **Results.**
   - Part's check: `checks.R0` in `red`'s and `mutants`' result (`half: runtime`, `part`, `ran`, `fingerprint`, `probes`, `cases`, `census`, `density`), with note of numbers, e.g.

@@ -811,11 +811,27 @@ def _r3_output(status, note, ents, missed):
     return _tail("\n".join(lines))
 
 
+def own_build(project):
+    """whether each copy of project (a cargo crate's {path: bytes}) is built in folders of its own: cargo, asked in one,
+    names a target dir and a build dir inside it. A folder that its config or the environment names is one for all."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _write_tree(tmp, project)
+        try:
+            rc, out = mutants.default_runner()(["cargo", "metadata", "--no-deps", "--format-version", "1"], tmp,
+                                               mutants.PROBE_TIMEOUT)
+            (said,) = [loads(line) for line in out.splitlines() if line.startswith("{")]
+            return rc == 0 and all(_inside(os.path.realpath(said[d]), (tmp,))
+                                   for d in ("target_directory", "build_directory"))
+        except (red.CannotStart, ValueError, KeyError, TypeError):  # no plain answer; an older cargo names no build dir
+            return False
+
+
 def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
     """the R3 control: R3 on the weak and the strong fixture PR (base: r3/base), each in a throwaway repo. roots: the
     reviewed checkout, where the tool must not resolve (as R3 refuses it there, #21 review N-d).
-    The two go side by side for the built-ins of AT_ONCE. Elsewhere they may write one place, so they go one at a time: a
-    target dir cargo's config shares (both build a crate of one name), a declared tool's own (Maven's repository)."""
+    The two go side by side for the built-ins of AT_ONCE, and for rust when own_build says so (#368). Elsewhere they may
+    write one place, so they go one at a time: a target dir cargo's config or a given command shares (both build a crate
+    of one name), a declared tool's own (Maven's repository)."""
     adapter = copy.copy(adapter)
     adapter.checkout_roots = tuple(getattr(adapter, "checkout_roots", ())) + tuple(roots)
 
@@ -843,7 +859,8 @@ def r3_control(adapter, rt, src, mutants_cmd, budget_min, results, roots=()):
                 return results
         results.append(_r3_case(case, check, ents, weak))
         return results
-    at_once = adapter.name in AT_ONCE and not adapter.from_file  # a file may be named like a built-in
+    at_once = not adapter.from_file and (  # a file may be named like a built-in
+        adapter.name in AT_ONCE or adapter.name == "rust" and not mutants_cmd and own_build(rt.r3_base))
     with ThreadPoolExecutor() as pool:  # not used, and no thread started, one at a time
         for got in (pool.map if at_once else map)(one, ("r3-weak", "r3-strong"), (rt.weak, rt.strong), (True, False)):
             results.extend(got)
