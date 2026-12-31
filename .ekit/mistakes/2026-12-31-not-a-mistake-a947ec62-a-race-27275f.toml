@@ -1,0 +1,6 @@
+result = "Not a mistake: a947ec62: a race in a test main has too: it started the machine's gh, which can write into the temp home while the test removes it"
+mistake = "a race in a test main has too: it started the machine's gh, which can write into the temp home while the test removes it"
+evidence = "https://github.com/EricleungDK/ekit/actions/runs/53034172181/job/164217635259"
+rounds = ["a947ec62b10845a6cf1fa272ef2e8fff0fcafeb7"]
+date = "2026-12-31"
+branch = "claude/loop-368-rust-control-at-once"
