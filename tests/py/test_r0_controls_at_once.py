@@ -97,18 +97,15 @@ class ControlsAtOnce(unittest.TestCase):
     def test_runs_that_may_write_one_place_go_in_turn(self):
         for stack, adapter, cmd in (("rust", None, None), ("python", file_adapter(), None),
                                     ("python", None, "python3 -m pytest"), ("ts", None, "npx vitest run")):
-            up, most = [], []
+            threads = set()  # all on the thread that called: no two can overlap
 
             def during(run, cwd):
-                up.append(run)
-                threading.Event().wait(0.1)  # nothing sets it: time for the next run to start, if anything lets it
-                most.append(len(up))
-                up.remove(run)
+                threads.add(threading.get_ident())
             with self.subTest(stack=stack, cmd=cmd, from_file=bool(adapter)):
                 results, found, started, _ = self.controls(stack, during, adapter, cmd)
                 self.right(results, found)
                 self.assertEqual([run for run, _ in started], RUNS)
-                self.assertEqual(most, [1] * len(RUNS))
+                self.assertEqual(threads, {threading.get_ident()})
                 self.assertEqual(len({cwd for _, cwd in started}), 2)  # the project, and its copy that does not build
 
     def test_each_answer_is_read_for_its_own_control(self):
