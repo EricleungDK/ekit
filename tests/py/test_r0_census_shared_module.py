@@ -45,6 +45,12 @@ class SharedModule(unittest.TestCase):
                 c = r0_runtime.census(a, listed, found)
                 self.assertEqual((c.found, c.listed, c.misses), want)
 
+    def test_census_in_named_files_counts_the_scanners_tests_of_those_files(self):
+        found = {"tests/a.rs": {"a_works": [], "a_too": ["ignore"]}, "tests/b.rs": {"b_works": [], "b_too": []}}
+        for paths, want in ((None, 3), ({"tests/a.rs"}, 1), ({"tests/b.rs"}, 2), (set(), 0)):
+            with self.subTest(paths=paths):
+                self.assertEqual(r0_runtime.census(RustAdapter(), [], found, paths).scanned, want)
+
     def repo(self, files):
         plan = (f'[[stack]]\nname = "rust"\nfolder = "."\nadapter = "rust"\nstatus = "current"\n'
                 f'target-os = "{r0_runtime.host_os()}"\n')
