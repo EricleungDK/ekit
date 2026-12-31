@@ -346,6 +346,11 @@ def probe(argv, from_file, roots):
         return f"{label}: not probed (an interpreter, shell or launcher)"
     if from_file == "tool" and not adapter_file.listed(argv[0], prog):  # #107: R3's tool is one the engine lists
         return f"{label}: not probed (not a mutation tool the engine lists)"
+    return _probe_program(label, argv, prog, roots)
+
+
+def _probe_program(label, argv, prog, roots):
+    """probe's line for the program argv[0] names, prog: refused when it, or what it runs on, is in the checkout"""
     inside = mutation_tool._in_checkout(prog, roots)
     if inside:
         return f"{label}: not probed (in the reviewed checkout: {inside})"
@@ -365,6 +370,11 @@ def probe(argv, from_file, roots):
         inside = mutation_tool._in_checkout(sub_prog, roots)
         if inside:
             return f"{label}: not probed (`{sub}` in the reviewed checkout: {inside})"
+    return _version_line(label, argv, prog, path, java_home)
+
+
+def _version_line(label, argv, prog, path, java_home):
+    """probe's line for a program that keeps its rules: what it prints, run in an empty temp dir"""
     with tempfile.TemporaryDirectory(prefix="ekit-r0-probe-") as tmp:
         try:
             r = subprocess.run(red.stubbed([prog] + list(argv[1:]), os.environ.get("MECH_TEST_STUB")), cwd=tmp,

@@ -225,6 +225,11 @@ def main(argv):
             print(f"refused: {ekit.OPEN}{sha}: {text}", file=sys.stderr)
         if found:
             return REFUSED
+    return _run_checks(a, rest, head, push)
+
+
+def _run_checks(a, rest, head, push):
+    """main, once the head may be checked: the checks with the caller's inputs, their JSON printed, the verdict noted"""
     inputs = caller(a.repo)
     got = {**DEFAULTS, **inputs}
     stack = a.stack or got["stack"]
