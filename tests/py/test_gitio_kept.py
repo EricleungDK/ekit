@@ -86,6 +86,7 @@ class Kept(unittest.TestCase):
         self.assertEqual(self.asked(gitio.changes, self.repo, self.base, self.head), (want, 0))
         back = [Change("A", None, "gone.py"), Change("M", "kept.py", "kept.py"), Change("D", "new.py", None)]
         self.assertEqual(self.asked(gitio.changes, self.repo, self.head, self.base), (back, 1))
+        self.assertEqual(self.asked(gitio.changes, self.repo, self.base, self.base), ([], 1))
 
     def test_a_caller_that_edits_the_changes_edits_its_own(self):
         gitio.merge_base(self.repo, self.base, self.head)

@@ -34,12 +34,13 @@ def forget():
 
 
 def _once(question, repo, shas, *path):
-    """question(repo, *shas, *path), kept when git named each sha as a commit; None (no file, or git failed) never is"""
+    """question(repo, *shas, *path), kept when git named each sha as a commit; None (no file, or git failed) is asked
+    again"""
     key = (question, repo, *shas, *path)
     got = _answers.get(key)
     if got is None:
         got = question(repo, *shas, *path)
-        if got is not None and all((repo, sha) in _commits for sha in shas):
+        if all((repo, sha) in _commits for sha in shas):
             _answers[key] = got
     return got
 
