@@ -20,6 +20,7 @@ tests/py/test_entry.py.
 """
 import contextlib
 import datetime
+import functools
 import hashlib
 import importlib.util
 import io
@@ -440,10 +441,21 @@ def rounds_of(e):
     return e["rounds"] if strings(e.get("rounds")) else []
 
 
+class Once:
+    """task-verify as tv, for one look at a repo that changes no commit and no branch: tv.git keeps each answer, so the
+    functions below that need the same one (branch_base's) start git for it once"""
+
+    def __init__(self, tv):
+        self.tv, self.git = tv, functools.lru_cache(maxsize=None)(tv.git)
+
+    def __getattr__(self, name):  # store, load...: task-verify's own
+        return getattr(self.tv, name)
+
+
 def default_branch(tv, top):
     """the default branch: origin/HEAD's target, else the first of DEFAULTS that exists; None when none does"""
     named = tv.git(top, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    for ref in (named, *DEFAULTS):  # an empty name resolves to no commit
+    for ref in filter(None, (named, *DEFAULTS)):  # an empty name resolves to no commit
         if tv.git(top, "rev-parse", "--verify", ref + "^{commit}"):
             return ref
     return None
@@ -452,10 +464,19 @@ def default_branch(tv, top):
 def new_entries(tv, top, held):
     """those of the entries held new on the branch, by file name (so by date, one day's by their words): those the
     merge-base with the default branch does not hold (on the default branch itself, those HEAD does not hold); with no
-    default branch, every entry"""
+    default branch, every entry. With none held, git is not asked"""
+    if not held:
+        return {}
     base = branch_base(tv, top)
     old = log_at(top, base) if base else {}
     return {n: e for n, e in held.items() if n not in old}
+
+
+def new_of_each(tv, top, *sides):
+    """new_entries of each of sides, the entries one side after the other; git is asked for all of them at once, as an
+    entry is new by its file name alone"""
+    new = new_entries(tv, top, {n: e for held in sides for n, e in held.items()})
+    return [e for held in sides for n, e in held.items() if n in new]
 
 
 def branch_base(tv, top):
@@ -525,7 +546,7 @@ def open_mistakes(tv, top, tree, head=None):
     cited = [r for e in (tree if head is None else head).values() if e["result"].startswith(RESULTS)
              for r in rounds_of(e)]
     found = []
-    for e in [*new_entries(tv, top, tree).values(), *new_entries(tv, top, head or {}).values()]:
+    for e in new_of_each(tv, top, tree, head or {}):
         m = ROUND_LINE.fullmatch(e["result"])
         if m and e["result"].startswith("Mistake: ") and m.groups() not in found:
             short = m.group(1).lower()
@@ -754,7 +775,7 @@ def report(args):
 def _finish_lines(tv, top, features, fresh):
     """report's lines and exit code, once the scenarios' lines are known: its features lines and their fresh PASS."""
     rc, out = captured(tv.cmd_finish, top)
-    held = entries(top)
+    tv, held = Once(tv), entries(top)
     covered = {r for e in held.values() for r in rounds_of(e)}
     uncovered = [(sha, subject) for sha, subject in round_commits(tv, top) if sha not in covered]
     lines = list(features)
