@@ -338,6 +338,11 @@ def main():
         # report, which must still name the debt the gate asked for
     if not baseline and waiting(data):
         return
+    return _on_tree(data, session, top, baseline)
+
+
+def _on_tree(data, session, top, baseline):
+    """main, once the stop is one to check: keeps the session's first tree (baseline), or checks the tree of now."""
     key = hashlib.sha1(os.path.realpath(top).encode()).hexdigest()[:12]
     base, reported, gated, debt = (path(session, f"{k}-{key}") for k in ("sbase", "reported", "gated", "debt"))
     rc, cur = runner(top, "tree-hash")
@@ -358,6 +363,11 @@ def main():
                     r"scenarios\.py|scenario runner|\.ekit/scenarios")])
         return block(f"scenario runner error: {cur.splitlines()[-1] if cur else f'exit {rc}'}. {run_hint(top)}{HOST}"
                      f"{ASK}")
+    return _judge(top, kind, cur, base, reported, gated, debt)
+
+
+def _judge(top, kind, cur, base, reported, gated, debt):
+    """The gate's answer for a report of this kind on tree cur. base, reported, gated, debt: the session's state files."""
     said, _, on = (read(reported) or "").rpartition(" ")  # "<kind> <tree>"; a bare tree: done (older state)
     if cur == read(base) or (cur == on and (kind != "done" or said in ("", "done"))):
         return  # a done report is checked again on a tree only a blocked report was given for
