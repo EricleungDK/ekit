@@ -667,6 +667,11 @@ def rule_line(args):
     if seen:
         print("".join(f"{path}: {e['result']}\n" for path, e in instances(top).items()), end="")
         return 0
+    return _record(tv, top, opts, line, is_round, text)
+
+
+def _record(tv, top, opts, line, is_round, text):
+    """rule_line's exit code once its line may be recorded: the line's entry, or a round added to the entry it has."""
     rounds = []
     for sha in ([is_round.group(1)] if is_round else []) + opts["--round"]:
         full = tv.git(top, "rev-parse", "--verify", sha + "^{commit}")  # git's stderr is not shown
@@ -692,6 +697,11 @@ def rule_line(args):
             say_next(f"add {', '.join(more)} to that entry's `rounds` by hand, and commit it.")
             return 2
         return write_entries(top, {(f"{LOG}/{name}", "w"): {**held, "rounds": rounds_of(held) + more}}, line)
+    return _new_entry(tv, top, opts, line, text, rounds)
+
+
+def _new_entry(tv, top, opts, line, text, rounds):
+    """rule_line's exit code for a line no entry of this branch holds: it gets one of its own."""
     cited = from_top(top, opts["--second-example"][-1]) if opts["--second-example"] else None
     open_ones = instances(top)
     if cited is not None and not citable(tv, top, cited, open_ones, rounds, line):
@@ -738,6 +748,11 @@ def report(args):
         _, out = captured(sc.cmd_check, top)
         features = [ln for ln in out if FEATURES.fullmatch(ln)]
         fresh = [ln for ln in out if ln.startswith("fresh PASS")]
+    return _finish_lines(tv, top, features, fresh)
+
+
+def _finish_lines(tv, top, features, fresh):
+    """report's lines and exit code, once the scenarios' lines are known: its features lines and their fresh PASS."""
     rc, out = captured(tv.cmd_finish, top)
     held = entries(top)
     covered = {r for e in held.values() for r in rounds_of(e)}
@@ -752,6 +767,11 @@ def report(args):
     print("\n".join(lines))
     if rc == 0 and not uncovered:
         return 0
+    return _not_done(top, rc, out, uncovered)
+
+
+def _not_done(top, rc, out, uncovered):
+    """Says on stderr why no done report may be given yet, and what to do: 1. rc, out: what task-verify's finish said."""
     sys.stdout.flush()
     e, shown, steps = entry(), launcher.shown(top), []
     if rc:

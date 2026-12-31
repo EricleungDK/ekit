@@ -112,6 +112,11 @@ def py_risk(removed, added, condition=False):
     while j < min(len(a), len(b)) - i and a[len(a) - 1 - j] == b[len(b) - 1 - j]:
         j += 1
     da, db = a[i:len(a) - j], b[i:len(b) - j]
+    return _edit_risk(a, b, i, da, db, removed, condition)
+
+
+def _edit_risk(a, b, i, da, db, removed, condition):
+    """py_risk of an edit that replaces the tokens da, at a[i:], by db; removed, condition: as py_risk gets them."""
     diff = da + db
     head = (removed or "").lstrip()
     returning = head.startswith("return")
@@ -121,6 +126,12 @@ def py_risk(removed, added, condition=False):
         return RISK_LAST
     if any(t in ("True", "False") for t in diff) or (returning and b == ["return", "None"]):
         return RISK_RETURN  # a boolean literal, or the whole returned value replaced
+    return _value_risk(a, b, i, da, db, returning)
+
+
+def _value_risk(a, b, i, da, db, returning):
+    """_edit_risk of an edit that changes no condition, string or returned whole: a call's argument or a value."""
+    diff = da + db
     in_call = a[:i].count("(") > a[:i].count(")")  # the edit sits inside a call's parentheses
     if (in_call and (("," in da and len(b) < len(a)) or db == ["None"])) or (returning and "None" in db):
         return RISK_LAST  # an argument dropped, or set to None
