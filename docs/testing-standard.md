@@ -157,7 +157,7 @@ Status: one item per check, stack or feature, one line each, a blank line betwee
 
 - R3 python shard's listing (#341): done: a shard that got the baseline's stats and every changed file's mutated files reads the mutants' names from them and starts mutmut once, for its own mutants; without any of them, or when the suite writes into the checkout, it lists first, as before; [CI doc](mech-review-ci.md#python-r3-mutmut).
 - R3 ts on vitest, `npx` once (#346): done: `npx` is asked once for the environment it gives a test run, and Stryker's first run and each mutant start vitest directly with it, for the built-in and `ts.toml` alike; on Windows, or when that does not work, each run goes through `npx`, as before; [CI doc](mech-review-ci.md#typescript).
-- R3 ts on vitest stops at the first failing test (#350): done: a mutant's run of the suite gets `--bail=1`, for the built-in and `ts.toml` alike; Stryker's first run stays whole, and a vitest before 1.0 or of unknown version runs as before; [CI doc](mech-review-ci.md#typescript).
+- R3 ts on vitest stops at the first failing test (#350): done: a mutant's run of the suite gets `--bail=1`, for the built-in and `ts.toml` alike; Stryker's first run stays whole, and a vitest before 4 or of unknown version runs as before; [CI doc](mech-review-ci.md#typescript).
 
 ## Contents
 

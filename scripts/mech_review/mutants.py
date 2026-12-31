@@ -2322,7 +2322,8 @@ STRYKER_CONFIG_NAMES = tuple(f"{p}stryker{s}.{e}" for p in ("", ".") for s in ("
 # all runs share, and vitest starts with it, in that run too: a wrong one shows as a red suite, never as caught mutants.
 # Nothing kept, or Windows: npx each time. The text goes through sh and cmd.exe: no double quote, $, % or ` in it.
 # A mutant's run ends at its first failing test (--bail=1): that has caught it. Stryker's first run is whole, so a red
-# suite is told as it is. vitest 0.30 refuses the option, which would read as caught, so only 1.0 and later get it.
+# suite is told as it is. Only vitest 4 and later get it: 0.30 refuses the option, which would read as caught, and 3.2
+# with pool threads then takes 10 seconds to close, which can use up the mutation budget.
 VITEST_RUN = "".join((
     "const { spawnSync } = require('child_process'), fs = require('fs'), { env, platform } = process;",
     " const kept = '../ekit-npx-env.json', stdio = 'inherit';",
@@ -2334,7 +2335,7 @@ VITEST_RUN = "".join((
     " const bail = [];",
     " if (env.__STRYKER_ACTIVE_MUTANT__) try {",
     " const { name, version } = require('vitest/package.json');",
-    " if (name === 'vitest' && parseInt(version) > 0) bail.push('--bail=1') } catch {}",
+    " if (name === 'vitest' && parseInt(version) > 3) bail.push('--bail=1') } catch {}",
     " let run = { error: 1 };",
     " if (fs.existsSync(kept))",
     " run = spawnSync('vitest', ['run', ...bail], { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } });",

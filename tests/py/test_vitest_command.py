@@ -216,7 +216,7 @@ class OneNpx(unittest.TestCase):
                 os.remove(f"{self.log}.{what}")
 
     def test_a_mutants_run_stops_at_its_first_failing_test_and_the_first_run_does_not(self):
-        for version in ("5.0.5", "1.0.0", "12.0.0-beta.1"):
+        for version in ("5.0.5", "4.0.0", "12.0.0-beta.1"):
             with self.subTest(version):
                 self.installed(json.dumps({"name": "vitest", "version": version}))
                 r3 = self.r3(VITEST_ENDS1="1")
@@ -231,9 +231,9 @@ class OneNpx(unittest.TestCase):
         self.assertEqual(self.lines("npx")[1:], [["--no-install", "vitest", "run"]]
                          + 3 * [["--no-install", "vitest", "run", "--bail=1"]])
 
-    def test_a_vitest_not_known_to_have_the_option_runs_without_it(self):
-        """0.30 refuses --bail, and a refused option would read as a caught mutant"""
-        for manifest in ('{"name": "vitest", "version": "0.30.1"}', '{"name": "vitest", "version": "0.34.6"}',
+    def test_a_vitest_before_4_or_of_unknown_version_runs_without_the_option(self):
+        """0.30 refuses --bail, which would read as a caught mutant; 3.2 with pool threads takes 10 seconds to close after it"""
+        for manifest in ('{"name": "vitest", "version": "0.30.1"}', '{"name": "vitest", "version": "3.2.4"}',
                          '{"name": "vitest"}', '{"name": "a-fork", "version": "5.0.5"}', "not JSON", None):
             with self.subTest(manifest):
                 self.installed(manifest)
