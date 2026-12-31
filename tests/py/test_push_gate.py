@@ -158,6 +158,11 @@ class WhatIsAPush(Gate):
 
 
 class OpenMistakes(Gate):
+    def test_a_mistake_head_holds_is_open_with_the_log_gone_from_the_working_tree(self):
+        self.mistake()
+        os.remove(os.path.join(self.repo, LOG, "2026-12-30-mistake-a1b2.toml"))
+        self.assertIn(f"Open mistake: {MISTAKE_SHA}", self.refused("git push"))
+
     def test_a_push_with_an_open_mistake_is_refused_naming_it(self):
         self.mistake()
         err = self.refused("git push")
@@ -235,6 +240,10 @@ class GitQuestions(Gate):
         self.assertEqual(said, "")
         self.assertIn(("ls-tree", "-z", "HEAD:.ekit/mistakes"), seen)
         self.assertEqual([q for q in seen if q[0] in ("symbolic-ref", "merge-base", "rev-list")], [])
+
+    def test_no_entry_held_none_is_new_and_git_is_not_asked(self):
+        new, seen = self.asked(pg.ekit.new_entries, tv, self.repo, {})
+        self.assertEqual((new, seen), ({}, []))
 
     def test_an_answer_is_not_kept_for_the_next_push(self):
         self.mistake()
