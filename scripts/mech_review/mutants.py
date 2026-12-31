@@ -2331,14 +2331,14 @@ VITEST_RUN = "".join((
     " const npx = JSON.parse(spawnSync('npx', ['--no-install', '-c', ask], { encoding: 'utf8' }).stdout);",
     " delete npx.npm_config_call; npx.npm_lifecycle_script = 'vitest';",  # as `npx vitest run` has them
     " fs.writeFileSync(kept, JSON.stringify(npx), { mode: 0o600 }) } catch {}",
-    " const args = ['run'];",
+    " const bail = [];",
     " if (env.__STRYKER_ACTIVE_MUTANT__) try {",
     " const { name, version } = require('vitest/package.json');",
-    " if (name === 'vitest' && parseInt(version) > 0) args.push('--bail=1') } catch {}",
+    " if (name === 'vitest' && parseInt(version) > 0) bail.push('--bail=1') } catch {}",
     " let run = { error: 1 };",
     " if (fs.existsSync(kept))",
-    " run = spawnSync('vitest', args, { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } });",
-    " if (run.error) run = spawnSync('npx --no-install vitest ' + args.join(' '), { stdio, shell: true });",
+    " run = spawnSync('vitest', ['run', ...bail], { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } });",
+    " if (run.error) run = spawnSync(['npx --no-install vitest run', ...bail].join(' '), { stdio, shell: true });",
     " process.exit(run.status ?? 1)"))
 CJS = "--input-type=commonjs"  # NODE_OPTIONS can make node take -e for an ES module, which has no require
 VITEST_STRYKER_CONFIG = {"testRunner": "command", "commandRunner": {"command": f'node {CJS} -e "{VITEST_RUN}"'},

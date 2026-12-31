@@ -743,7 +743,7 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 ### TypeScript R3 (Stryker)
 
 - Stryker 10.0.0 breaks only changed lines and runs your tests. `Killed` is caught. `Survived` and `NoCoverage` (no test reaches the mutant) are MISSED. `Timeout`, `CompileError`, `RuntimeError`, `Ignored` and `Pending` are neither. Class methods are mutated like other lines.
-- **vitest without a Stryker config:** the whole suite runs for each mutant.
+- **vitest without a Stryker config:** the whole suite runs for each mutant, up to its first failing test.
 - **jest without a Stryker config:** Stryker's jest plugin runs, for each mutant, only the tests that reach it.
 - **Your own Stryker config** (`stryker.conf.*`, `stryker.config.*`) is kept, the test runner included. ekit sets only the lines to mutate, the reporter and the timeout, on the command line, which wins over the file. The report must stay at Stryker's default place, `reports/mutation/mutation.json`; if you move it (`jsonReporter.fileName`), R3 is `n/a (env)`. So is a missing or unreadable report.
 - `mutant-timeout` sets Stryker's `timeoutMS`: 120 seconds when you leave it empty.
