@@ -150,7 +150,8 @@ class OneNpx(unittest.TestCase):
         os.makedirs(os.path.join(box, "node_modules", ".bin"))  # the worktree is gone: the same folder once more
         self.program(os.path.join(box, "node_modules", ".bin", "vitest"), VITEST)
         for mutant, (argv, cwd, env) in zip(({}, {MUTANT: "0"}, {MUTANT: "1"}, {MUTANT: "2"}), runs):
-            subprocess.run(NPX, shell=True, cwd=box, env={**os.environ, **self.env, **mutant}, check=True)
+            with mock.patch.dict(os.environ, {**self.env, **mutant}):  # inherited, as in r3: readline, which pytest
+                subprocess.run(NPX, shell=True, cwd=box, check=True)  # loads, sets COLUMNS past os.environ
             by_npx = self.lines("vitest")[-1]
             for name in SHELLS_OWN:
                 env.pop(name, None), by_npx[2].pop(name, None)
