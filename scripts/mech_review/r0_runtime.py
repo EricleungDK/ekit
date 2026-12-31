@@ -814,12 +814,12 @@ def _r3_output(status, note, ents, missed):
 def own_build(project):
     """whether each copy of project (a cargo crate's {path: bytes}) is built in folders of its own: cargo, asked in one,
     names a target dir and a build dir inside it. A folder that its config or the environment names is one for all."""
-    with tempfile.TemporaryDirectory(prefix="ekit-r0-r3-") as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         _write_tree(tmp, project)
         try:
             rc, out = mutants.default_runner()(["cargo", "metadata", "--no-deps", "--format-version", "1"], tmp,
                                                mutants.PROBE_TIMEOUT)
-            said = loads(next((line for line in out.splitlines() if line.startswith("{")), ""))
+            (said,) = [loads(line) for line in out.splitlines() if line.startswith("{")]
             return rc == 0 and all(_inside(os.path.realpath(said[d]), (tmp,))
                                    for d in ("target_directory", "build_directory"))
         except (red.CannotStart, ValueError, KeyError, TypeError):  # no plain answer; an older cargo names no build dir
