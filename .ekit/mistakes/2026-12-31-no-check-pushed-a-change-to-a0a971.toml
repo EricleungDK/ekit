@@ -1,0 +1,7 @@
+result = "No check: pushed a change to gitio.py after its new test module alone, not the modules that already test it: worth its upkeep: before the push: nearly every module reaches gitio.py, so the check is the whole suite (4 minutes on 4 CPUs), which ci-local runs before the review and .ekit/pre-push.toml leaves out as not cheap"
+mistake = "pushed a change to gitio.py after its new test module alone, not the modules that already test it: worth its upkeep: before the push: nearly every module reaches gitio.py, so the check is the whole suite (4 minutes on 4 CPUs), which ci-local runs before the review and .ekit/pre-push.toml leaves out as not cheap"
+evidence = "https://github.com/EricleungDK/ekit/actions/runs/53044627516/job/164252117844"
+rounds = ["c13a2f70376fa584a13122c1602b18debda67271"]
+date = "2026-12-31"
+branch = "claude/loop-370-kept-answers"
+second_example = ".ekit/mistakes/2026-12-31-no-check-ran-only-the-changed-a7b441.toml"

@@ -1,0 +1,6 @@
+result = "No check: a new test compared a range only with its reverse, so a key of one end passed: a class: no second example; only the one-line breaks of the review show it, and the added case guards it"
+mistake = "a new test compared a range only with its reverse, so a key of one end passed: a class: no second example; only the one-line breaks of the review show it, and the added case guards it"
+evidence = "the one-line breaks of the review of PR #371 at c13a2f70"
+rounds = ["17a4b4d1eb3daa4926846b0879543c7b7372c0a6"]
+date = "2026-12-31"
+branch = "claude/loop-370-kept-answers"

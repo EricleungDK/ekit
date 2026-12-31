@@ -1,0 +1,6 @@
+result = "Not a mistake: 03403c9eea2cc20bfc1deae8463c3858d623445f: R3 survivors that no input tells apart (git takes -Q too, and the message -q hides is replaced); the line is main's again, behaviour unchanged"
+mistake = "R3 survivors that no input tells apart (git takes -Q too, and the message -q hides is replaced); the line is main's again, behaviour unchanged"
+evidence = "mech-review on 7a69cfee: R3-13376512, R3-4d1e7c7d, https://github.com/EricleungDK/ekit/pull/371#issuecomment-8266573963"
+rounds = ["03403c9eea2cc20bfc1deae8463c3858d623445f"]
+date = "2026-12-31"
+branch = "claude/loop-370-kept-answers"

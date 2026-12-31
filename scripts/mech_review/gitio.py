@@ -21,7 +21,39 @@ def git(repo, *args, data=None):
     return r.stdout.decode("utf-8", "surrogateescape")  # non-utf8 names/content survive; re-encoded on the way back to git
 
 
+# What git said in this run of the engine about commits it named by their full sha (#370): their content never changes, so
+# it is asked once. A name (`HEAD`) can move, and a failed question can have an answer later: neither is kept.
+_commits = set()  # (repo, full sha)
+_answers = {}  # (question, repo, shas or sha and path): the answer
+
+
+def forget():
+    """a new run of the engine asks everything itself, also in a process that ran it before"""
+    _commits.clear()
+    _answers.clear()
+
+
+def _once(question, repo, shas, *path):
+    """question(repo, *shas, *path), kept when git named each sha as a commit; None (no file, or git failed) is asked
+    again"""
+    key = (question, repo, *shas, *path)
+    got = _answers.get(key)
+    if got is None:
+        got = question(repo, *shas, *path)
+        if all((repo, sha) in _commits for sha in shas):
+            _answers[key] = got
+    return got
+
+
 def resolve(repo, ref):
+    """the full sha of the commit ref names"""
+    if (repo, ref) not in _commits:
+        ref = _resolve(repo, ref)
+        _commits.add((repo, ref))
+    return ref
+
+
+def _resolve(repo, ref):
     try:
         return git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}").strip()
     except Die:
@@ -41,6 +73,7 @@ def merge_base(repo, base_ref, head_ref):
         try:
             found = SYMMETRIC.fullmatch(git(repo, "rev-parse", f"{base_ref}^{{commit}}...{head_ref}^{{commit}}"))
             if found:
+                _commits.update((repo, sha) for sha in found.groups())
                 return found[2], found[1], found[3]
         except Die:
             pass  # asked again below, ref by ref
@@ -53,6 +86,11 @@ def merge_base(repo, base_ref, head_ref):
 
 
 def changes(repo, mb, head):
+    """[Change] of mb..head, two commits or trees"""
+    return list(_once(_changes, repo, (mb, head)))
+
+
+def _changes(repo, mb, head):
     toks = git(repo, "diff", "--no-ext-diff", "--no-textconv", "-z", "--name-status", "-M", mb, head).split("\0")
     out, i = [], 0
     while i < len(toks) and toks[i]:
@@ -122,6 +160,10 @@ def added_lines(repo, mb, head):
 
 
 def blob(repo, rev, path):
+    return _once(_blob, repo, (rev,), path)
+
+
+def _blob(repo, rev, path):
     return git(repo, "cat-file", "blob", f"{rev}:{path}")
 
 
@@ -176,6 +218,10 @@ def files_at(repo, rev, paths):
 
 def file_at(repo, rev, path):
     """the file's bytes at rev, or None when it is not a file there"""
+    return _once(_file, repo, (rev,), path)
+
+
+def _file(repo, rev, path):
     return files_at(repo, rev, [path])[path]
 
 
