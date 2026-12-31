@@ -1,4 +1,4 @@
-"""mistake-to-check/repeat: a logged instance, met again, is cited and resolved by the rule it becomes."""
+"""mistake-to-check/repeat: a logged mistake, met again, is cited and resolved by the rule it becomes."""
 import os
 import re
 import subprocess
@@ -99,28 +99,30 @@ sh("checkout", "-qb", "first")
 if seen():
     fail("--seen lists entries in a repo with no mistake log")
 
-# step 3: two instances, a not-a-mistake and an environment result, merged to main
+# step 3: two instances, a not-a-mistake, an environment result and an open mistake, merged to main
 DEEP = "No check: test relied on RecursionError at deep nesting: a class: an instance"
 LIST = "No check: module left out of a hand-kept list: a class: an instance"
 NOT = f"Not a mistake: {base}: the reviewer misread it, an instance of nothing"
 ENVL = "No check: tests failed on macOS only: environment: macOS CI covers it"
+MIS = f"Mistake: {base}: pushed before running the local check that fails on it"
 rule_line("--mistake", "test relied on RecursionError at deep nesting", "--evidence", "CI run 1", DEEP)
 rule_line("--mistake", "module left out of a hand-kept list", "--evidence", "CI run 2", LIST)
 rule_line(NOT)
 rule_line(ENVL)
-deep, lst, not_a, env_entry = (entry_of(x) for x in (DEEP, LIST, NOT, ENVL))
+rule_line(MIS)
+deep, lst, not_a, env_entry, mis = (entry_of(x) for x in (DEEP, LIST, NOT, ENVL, MIS))
 sh("add", "-A")
 sh("commit", "-qm", "mistake log")
 sh("checkout", "-q", "main")
 sh("merge", "-q", "--ff-only", "first")
 sh("checkout", "-qb", "second")
 
-# step 4: --seen lists the two instances only
+# step 4: --seen lists every past mistake a repeat may match: the instances, the environment result, the open mistake
 listed = seen()
-if listed != {deep: DEEP, lst: LIST}:
-    fail(f"--seen: want the two instance entries {[deep, lst]}, got {listed}")
+if listed != {deep: DEEP, lst: LIST, env_entry: ENVL, mis: MIS}:
+    fail(f"--seen: want the entries {[deep, lst, env_entry, mis]}, got {listed}")
 
-# step 5: misuse: paths that are no unresolved instance entry are refused, nothing written
+# step 5: misuse: paths that --seen does not list are refused, nothing written
 with open(os.path.join(R, "app.py"), "w") as f:
     f.write("X = 2\n")
 sh("add", "-A")
@@ -128,7 +130,6 @@ sh("commit", "-qm", "fix the deep nesting test")
 fix = sh("rev-parse", "HEAD")
 refused(".ekit/mistakes/no-such-entry.toml", "a missing path")
 refused(not_a, "a Not a mistake entry")
-refused(env_entry, "an environment entry")
 refused("", "an empty value")
 
 # step 6: the repeat cites the first instance with the rule it becomes
@@ -140,8 +141,8 @@ if field(added, "second_example") != deep:
 if field(deep, "resolved_by") != ADDED:
     fail(f"the cited entry's resolved_by is {field(deep, 'resolved_by')!r}, want {ADDED!r}")
 listed = seen()
-if listed != {lst: LIST}:
-    fail(f"--seen after the rule: want only {lst}, got {listed}")
+if listed != {lst: LIST, env_entry: ENVL, mis: MIS}:
+    fail(f"--seen after the rule: want {[lst, env_entry, mis]}, got {listed}")
 sh("add", "-A")
 sh("commit", "-qm", "rule deep-nesting")
 r = ekit("report", "--repo", R)
@@ -153,12 +154,23 @@ MADE = "Made impossible: module left out of a hand-kept list: the list is derive
 rule_line("--second-example", lst, MADE)
 if field(lst, "resolved_by") != MADE:
     fail(f"Made impossible did not resolve {lst}: resolved_by = {field(lst, 'resolved_by')!r}")
-if seen():
-    fail("--seen still lists entries after both instances were resolved")
+if seen() != {env_entry: ENVL, mis: MIS}:
+    fail(f"--seen after Made impossible: want {[env_entry, mis]}, got {seen()}")
 sh("add", "-A")
 sh("commit", "-qm", "made impossible")
 
-# step 8: a resolved entry cannot be cited again
+# step 8: a check moved before the push resolves the environment result and the open mistake
+for cite, rid in ((env_entry, "macos-before-push"), (mis, "local-check-before-push")):
+    line = f"Rule added: {rid} (.ekit/pre-push.toml), from {fix}"
+    rule_line("--second-example", cite, line)
+    if field(cite, "resolved_by") != line:
+        fail(f"{line!r} did not resolve {cite}: resolved_by = {field(cite, 'resolved_by')!r}")
+if seen():
+    fail(f"--seen still lists entries after every past mistake was resolved: {seen()}")
+sh("add", "-A")
+sh("commit", "-qm", "checks before the push")
+
+# step 9: a resolved entry cannot be cited again
 refused(deep, "a resolved entry")
 drive.keep(LOG)
 print("OK")

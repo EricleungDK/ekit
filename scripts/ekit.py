@@ -552,10 +552,51 @@ def rule_args(args):
 
 
 def instances(top):
-    """{entry path from the top: entry} of the log's unresolved instance entries (#221): a `No check:` line naming an
-    instance, with no `resolved_by` yet; no symlink, which a citation would write through"""
-    return {f"{LOG}/{n}": e for n, e in entries(top).items() if not os.path.islink(os.path.join(top, LOG, n))
-            and e["result"].startswith("No check: ") and "an instance" in e["result"].lower() and "resolved_by" not in e}
+    """{entry path from the top: entry} of the log's past mistakes a repeat may match (#221), with no `resolved_by` yet:
+    each `No check:` line, whatever stopped it, and each `Mistake: <sha>:` round line whose commit no result entry's
+    rounds name (an open mistake); no symlink, which a citation would write through"""
+    held = entries(top)
+    cited = [r for e in held.values() if e["result"].startswith(RESULTS) for r in rounds_of(e)]
+
+    def past(e):
+        m = ROUND_LINE.fullmatch(e["result"])
+        if not (m and e["result"].startswith("Mistake: ")):
+            return e["result"].startswith("No check: ")
+        sha = next((r for r in rounds_of(e) if r.startswith(m.group(1).lower())), m.group(1).lower())
+        return not any(r.startswith(sha) for r in cited)
+
+    return {f"{LOG}/{n}": e for n, e in held.items() if not os.path.islink(os.path.join(top, LOG, n))
+            and "resolved_by" not in e and past(e)}
+
+
+def own_round(tv, top, cited, rounds, line):
+    """True when the cited entry is of the mistake the line handles: it names one of the line's commits (its rounds, or
+    the incident a `from <sha>` names), or is the `Mistake:` line of one"""
+    incident = re.search(r"\bfrom ([0-9a-fA-F]{4,64})\b", line)
+    own = set(rounds)
+    if incident:  # a sha that names no commit is no incident of this repo
+        own |= {tv.git(top, "rev-parse", "--verify", incident.group(1) + "^{commit}")} - {""}
+    m = ROUND_LINE.fullmatch(cited["result"])
+    shas = rounds_of(cited) + ([m.group(1)] if m else [])  # --seen lists no `Not a mistake:` line
+    return any(c and r.startswith(c.lower()) for c in shas for r in own)
+
+
+def citable(tv, top, cited, open_ones, rounds, line):
+    """True when the line may cite the entry at cited as its second example: one --seen lists (open_ones), in rule-line's
+    form, of another round than the line's own (own_round); else False, said"""
+    if not (cited in open_ones and plain(open_ones[cited])):
+        print(f"ekit: nothing recorded, `{cited}` is no entry of {LOG} that --seen lists, in rule-line's form "
+              "(strings and lists of strings)", file=sys.stderr)
+        say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
+                 "none of the same mistake: record the line without `--second-example`.")
+        return False
+    if own_round(tv, top, open_ones[cited], rounds, line):
+        print(f"ekit: nothing recorded, `{cited}` is the entry of this mistake's own round, no second example of it",
+              file=sys.stderr)
+        say_next("cite a past entry of the same mistake from another round, as `--seen` lists it; none: record the "
+                 "line without `--second-example`.")
+        return False
+    return True
 
 
 def plain(held):
@@ -608,7 +649,7 @@ def rule_line(args):
     one mistake-log entry file for a mistake-to-check result line or a round line, for the agent to commit. `mistake`
     defaults to the line's text; a round line's own sha is its first round; each round is kept as its commit's full sha.
     The same line already in an entry of the working tree writes nothing, or adds each round it lacks to it when that
-    entry is new on the branch. ENTRY, an unresolved instance entry as `rule-line --seen` prints it, is kept as `second_example`; a `Rule added:` or `Made impossible:` line citing it
+    entry is new on the branch. ENTRY, an entry as `rule-line --seen` prints it, is kept as `second_example`; a `Rule added:` or `Made impossible:` line citing it
     writes itself into ENTRY as `resolved_by`."""
     opts, line = rule_args(args) or (None, "")
     seen = opts and opts["--seen"]
@@ -653,11 +694,7 @@ def rule_line(args):
         return write_entries(top, {(f"{LOG}/{name}", "w"): {**held, "rounds": rounds_of(held) + more}}, line)
     cited = from_top(top, opts["--second-example"][-1]) if opts["--second-example"] else None
     open_ones = instances(top)
-    if cited is not None and not (cited in open_ones and plain(open_ones[cited])):
-        print(f"ekit: nothing recorded, `{cited}` is no unresolved instance entry of {LOG} in rule-line's form "
-              "(strings and lists of strings)", file=sys.stderr)
-        say_next(f"cite an entry `{entry()} rule-line --repo {launcher.shown(top)} --seen` lists, as it prints it; "
-                 "none of the same mistake: record the line without `--second-example`.")
+    if cited is not None and not citable(tv, top, cited, open_ones, rounds, line):
         return 2
     date, branch = datetime.date.today().isoformat(), tv.git(top, "symbolic-ref", "--short", "HEAD")
     fields = {"result": line, "mistake": (opts["--mistake"] or [text])[-1],

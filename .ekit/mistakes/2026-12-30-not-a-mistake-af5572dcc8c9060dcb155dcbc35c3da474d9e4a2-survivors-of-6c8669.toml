@@ -1,0 +1,6 @@
+result = "Not a mistake: af5572dcc8c9060dcb155dcbc35c3da474d9e4a2: survivors of CI's R3, the R3 of record after the local run tested none in its budget; no step was skipped"
+mistake = "survivors of CI's R3, the R3 of record after the local run tested none in its budget; no step was skipped"
+evidence = "https://github.com/EricleungDK/ekit/pull/344#issuecomment-8235185058"
+rounds = ["af5572dcc8c9060dcb155dcbc35c3da474d9e4a2"]
+date = "2026-12-30"
+branch = "claude/project-thread-50rj6z"
