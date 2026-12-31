@@ -5,3 +5,4 @@ rounds = ["b423bcfbd985487244eef20fe41f9e311885a5d7"]
 date = "2026-12-31"
 branch = "claude/project-thread-50rj6z"
 second_example = ".ekit/mistakes/2026-12-28-no-check-a-split-was-pushed-47f4bc.toml"
+resolved_by = "Rule added: mutant-cap-before-push (.ekit/pre-push.toml), from 8f812948"

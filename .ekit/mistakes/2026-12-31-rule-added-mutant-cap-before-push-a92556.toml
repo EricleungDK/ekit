@@ -1,0 +1,7 @@
+result = "Rule added: mutant-cap-before-push (.ekit/pre-push.toml), from 8f812948"
+mistake = "mutant-cap-before-push (.ekit/pre-push.toml), from 8f812948"
+evidence = "red-first: python3 -I scripts/mutant-count.py exits 1 on the over-cap head, 0 on the fix head: 297 on 8f812948, 106 on 325d66a0"
+rounds = []
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
+second_example = ".ekit/mistakes/2026-12-31-no-check-a-pr-went-over-e4931d.toml"
