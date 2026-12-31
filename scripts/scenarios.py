@@ -124,16 +124,33 @@ def inner_worktrees(entries, top, gd):
     return [p for p in repos if linked_at(os.path.join(os.fsencode(top), p), shared)]
 
 
+FOLDERS = (("--absolute-git-dir",), ("--git-path", "objects"), ("--show-toplevel",))  # tree_hash's questions
+
+
+def folders(repo):
+    """(git dir, object dir, top folder) of the checkout `repo` is in, in one git call; None when git finds no
+    repo. Asked for one by one when that answer is not one line each: a bare repo, which has no top folder, or
+    a path with a line break."""
+    r = subprocess.run(["git", "-C", repo, "rev-parse", *sum(FOLDERS, ())], capture_output=True, text=True)
+    if not r.stdout:
+        return None
+    found = r.stdout.split("\n")[:-1]
+    if r.returncode or len(found) != len(FOLDERS):
+        found = [git(repo, "rev-parse", *q) for q in FOLDERS]
+    gd, objects, top = (p.strip() for p in found)
+    return (gd, os.path.join(repo, objects), top or repo) if os.path.isdir(gd) else None
+
+
 def tree_hash(repo):
     """Content id of the working tree: the git tree `git add -A` would write (tracked + untracked, ignore rules
     honoured, untracked Python bytecode and the repo's own worktrees inside it left out), whichever dir of the repo it
     is asked from. A commit, amend or rebase that keeps the files keeps the hash, so a PASS survives the commit that
     follows it. Read-only for the repo: a copy of its index and a throwaway object dir take the writes, and the repo's
     own objects are read through an alternate. Files git cannot add (unreadable, fifo, socket, device) are left out."""
-    gd = git(repo, "rev-parse", "--absolute-git-dir").strip()
-    if not os.path.isdir(gd):
+    found = folders(repo)
+    if not found:
         return ""
-    objects = os.path.join(repo, git(repo, "rev-parse", "--git-path", "objects").strip())
+    gd, objects, top = found
     with tempfile.TemporaryDirectory() as tmp:  # the throwaway object dir; the index copy sits in it too
         fd, index = tempfile.mkstemp(dir=tmp)
         os.close(fd)
@@ -149,7 +166,6 @@ def tree_hash(repo):
             os.unlink(index)  # no index yet (fresh repo): git starts from none, an empty file is an error
         genv = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
         genv.update(GIT_INDEX_FILE=index, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=alternates(objects))
-        top = git(repo, "rev-parse", "--show-toplevel").strip() or repo
 
         def run(*args, allowed=(0,), **kw):
             r = subprocess.run(["git", "-C", top, *args], env=genv, capture_output=True, **kw)
