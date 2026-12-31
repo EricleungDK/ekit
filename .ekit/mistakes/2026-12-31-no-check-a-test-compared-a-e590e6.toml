@@ -1,0 +1,6 @@
+result = "No check: a test compared a run that inherits the environment with one given os.environ, which lacks what GNU readline sets: question 3, only on a Python built with GNU readline: CI's R3 baseline is the check"
+mistake = "a test compared a run that inherits the environment with one given os.environ, which lacks what GNU readline sets: question 3, only on a Python built with GNU readline: CI's R3 baseline is the check"
+evidence = "R3 shard 0 of https://github.com/EricleungDK/ekit/actions/runs/52871926246"
+rounds = ["306214f124b1acbed33145b0ae7afe2f32f13776"]
+date = "2026-12-31"
+branch = "claude/loop-346-npx-once"
