@@ -204,6 +204,43 @@ class OneNpx(unittest.TestCase):
         self.assertEqual(self.mutants_of_runs(), [None, "0", "1", "2"])
         self.assertIn(", 0 caught", r3["checks"]["R3"]["note"])
 
+    def installed(self, manifest):
+        """the package.json of the vitest that is installed; none: it says nothing"""
+        path = os.path.join(self.repo, "node_modules", "vitest", "package.json")
+        if manifest is None:
+            shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+        else:
+            self.write(path, manifest)
+        for what in ("vitest", "npx"):  # the runs before this one
+            if os.path.exists(f"{self.log}.{what}"):
+                os.remove(f"{self.log}.{what}")
+
+    def test_a_mutants_run_stops_at_its_first_failing_test_and_the_first_run_does_not(self):
+        for version in ("5.0.5", "1.0.0", "12.0.0-beta.1"):
+            with self.subTest(version):
+                self.installed(json.dumps({"name": "vitest", "version": version}))
+                r3 = self.r3(VITEST_ENDS1="1")
+                self.assertEqual([(env.get(MUTANT), argv) for argv, _, env in self.lines("vitest")],
+                                 [(None, ["run"])] + [(k, ["run", "--bail=1"]) for k in "012"])
+                self.assertIn(": 2 missed in the diff, 0 missed outside the diff, 0 unlocated, 1 caught",
+                              r3["checks"]["R3"]["note"])
+
+    def test_a_mutants_run_through_npx_stops_there_too(self):
+        self.installed('{"name": "vitest", "version": "5.0.5"}')
+        self.r3(NPX_CANNOT="1")
+        self.assertEqual(self.lines("npx")[1:], [["--no-install", "vitest", "run"]]
+                         + 3 * [["--no-install", "vitest", "run", "--bail=1"]])
+
+    def test_a_vitest_not_known_to_have_the_option_runs_without_it(self):
+        """0.30 refuses --bail, and a refused option would read as a caught mutant"""
+        for manifest in ('{"name": "vitest", "version": "0.30.1"}', '{"name": "vitest", "version": "0.34.6"}',
+                         '{"name": "vitest"}', '{"name": "a-fork", "version": "5.0.5"}', "not JSON", None):
+            with self.subTest(manifest):
+                self.installed(manifest)
+                r3 = self.r3()
+                self.assertEqual([argv for argv, _, _ in self.lines("vitest")], 4 * [["run"]])
+                self.assertIn(", 0 caught", r3["checks"]["R3"]["note"])
+
     def test_windows_goes_through_npx(self):
         """node told that it runs on Windows, and a stand-in for the cmd.exe it then starts npx with"""
         self.write("../windows.js", "Object.defineProperty(process, 'platform', { value: 'win32' });\n")

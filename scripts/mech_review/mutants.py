@@ -2321,6 +2321,8 @@ STRYKER_CONFIG_NAMES = tuple(f"{p}stryker{s}.{e}" for p in ("", ".") for s in ("
 # What it sets there (node_modules/.bin on PATH, npm_*, INIT_CWD: the tests can read it) is kept beside the sandbox folder
 # all runs share, and vitest starts with it, in that run too: a wrong one shows as a red suite, never as caught mutants.
 # Nothing kept, or Windows: npx each time. The text goes through sh and cmd.exe: no double quote, $, % or ` in it.
+# A mutant's run ends at its first failing test (--bail=1): that has caught it. Stryker's first run is whole, so a red
+# suite is told as it is. vitest 0.30 refuses the option, which would read as caught, so only 1.0 and later get it.
 VITEST_RUN = "".join((
     "const { spawnSync } = require('child_process'), fs = require('fs'), { env, platform } = process;",
     " const kept = '../ekit-npx-env.json', stdio = 'inherit';",
@@ -2329,10 +2331,14 @@ VITEST_RUN = "".join((
     " const npx = JSON.parse(spawnSync('npx', ['--no-install', '-c', ask], { encoding: 'utf8' }).stdout);",
     " delete npx.npm_config_call; npx.npm_lifecycle_script = 'vitest';",  # as `npx vitest run` has them
     " fs.writeFileSync(kept, JSON.stringify(npx), { mode: 0o600 }) } catch {}",
+    " const args = ['run'];",
+    " if (env.__STRYKER_ACTIVE_MUTANT__) try {",
+    " const { name, version } = require('vitest/package.json');",
+    " if (name === 'vitest' && parseInt(version) > 0) args.push('--bail=1') } catch {}",
     " let run = { error: 1 };",
     " if (fs.existsSync(kept))",
-    " run = spawnSync('vitest', ['run'], { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } });",
-    " if (run.error) run = spawnSync('npx --no-install vitest run', { stdio, shell: true });",
+    " run = spawnSync('vitest', args, { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } });",
+    " if (run.error) run = spawnSync('npx --no-install vitest ' + args.join(' '), { stdio, shell: true });",
     " process.exit(run.status ?? 1)"))
 CJS = "--input-type=commonjs"  # NODE_OPTIONS can make node take -e for an ES module, which has no require
 VITEST_STRYKER_CONFIG = {"testRunner": "command", "commandRunner": {"command": f'node {CJS} -e "{VITEST_RUN}"'},
