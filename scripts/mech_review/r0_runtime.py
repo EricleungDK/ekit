@@ -350,7 +350,8 @@ def probe(argv, from_file, roots):
 
 
 def _probe_program(label, argv, prog, roots):
-    """probe's line for the program argv[0] names, prog: refused when it, or what it runs on, is in the checkout"""
+    """probe's line for the program argv[0] names, prog: refused when it, or what it runs on, is in the
+    checkout or cannot be told"""
     inside = mutation_tool._in_checkout(prog, roots)
     if inside:
         return f"{label}: not probed (in the reviewed checkout: {inside})"

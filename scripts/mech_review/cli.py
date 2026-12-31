@@ -648,7 +648,7 @@ def _resolved(args, adapter):
 
 
 def _say_stack(got, plan, bad):
-    """print resolve's answer. plan: the one that set its target_os; bad: why the base's own does not read, or None"""
+    """print resolve's answer. plan: the one that may set its target_os, or None; bad: why the base's does not read, or None"""
     if bad is not None and got["stack"] is not None:  # named, so a bad plan never moves the runner silently
         print(f"mech-review: {bad}", file=sys.stderr)
         print("mech-review: the base branch's stack plan does not read: " + (

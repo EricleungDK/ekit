@@ -195,9 +195,12 @@ class TimingLines(unittest.TestCase):
     def test_the_count_and_the_seconds_come_first_then_what_the_cap_cut_then_the_slowest(self):
         timing = {"wall_s": 9, "listing_s": 2, "mutant_build_s": 3, "mutant_test_s": 4.5, "avg_s_per_mutant": 1.25,
                   "baseline_build_s": 6, "baseline_test_s": 7, "slowest": [{"name": "a", "s": 5}, {"name": "b", "s": 2}]}
-        got = self.lines(status="partial", tested=6, total=8, timing=timing)
+        risk = {"branch": {"tested": 2, "total": 2}, "rest": {"tested": 4, "total": 6}}
+        got = self.lines(status="partial", tested=6, total=8, by_risk=risk, timing=timing)
         self.assertEqual(got, ["R3 timing: 6/8 mutants, 9s wall, 2s in the shards' listing, summed, avg 1.25s per mutant "
-                               "(build 3s, test 4.5s), baseline (build 6s, test 7s)", "R3 slowest: a 5s, b 2s"])
+                               "(build 3s, test 4.5s), baseline (build 6s, test 7s)",
+                               "R3 by risk class, tested/total: branch conditions 2/2, rest 4/6",
+                               "R3 slowest: a 5s, b 2s"])
         self.assertEqual(self.lines(status="pass", tested=6, total=8, timing=timing), got[:1])
 
     def test_with_no_count_and_no_seconds_there_is_no_timing_line(self):

@@ -229,7 +229,7 @@ def main(argv):
 
 
 def _run_checks(a, rest, head, push):
-    """main, once the head may be checked: the checks with the caller's inputs, their JSON printed, the verdict noted"""
+    """main, once the head may be checked: the checks with the caller's inputs, their JSON and the push line printed"""
     inputs = caller(a.repo)
     got = {**DEFAULTS, **inputs}
     stack = a.stack or got["stack"]
