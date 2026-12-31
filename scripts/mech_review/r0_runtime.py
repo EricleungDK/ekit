@@ -77,9 +77,7 @@ BUILTIN_PROBES = {
 # the built-ins whose R3 tool, given as an absolute --mutants-cmd, is probed `<it> --version` in r3 (ts: Stryker prints
 # its version; mutmut's fails outside a project, so python's is not)
 PROBED_MUTANTS_CMD = ("ts",)
-# the built-ins whose two R3 control runs (#252) and whose runner controls (#359) go side by side: the caches they
-# share hold
-AT_ONCE = ("python", "ts")
+AT_ONCE = ("python", "ts")  # the built-ins whose two R3 control runs go side by side: the caches they share hold (#252)
 
 # dirs as {relpath: bytes}; globs: the fixture project's test paths (controls.json's test-paths, else TEST_GLOBS)
 Runtime = namedtuple("Runtime", "controls project build r3_base weak strong where globs", defaults=(TEST_GLOBS,))
@@ -736,8 +734,9 @@ def _skip_idiom(rt, scan):
 def controls(adapter, rt, runner, cmd, src, results):
     """the fixture census, the runner controls and the skip idiom on the fixture project: results gets one case each;
     returns the fixture Census or None. src: the reviewed project dir (worktree_setup links its installs).
-    With ekit's own test command (no cmd) the built-ins of AT_ONCE run the listing and the controls side by side, each
-    control in a copy of the project. What else a runner writes or locks is not known, so elsewhere they go in turn."""
+    ts with ekit's own test command: the controls run side by side, each in a copy of the project, once the listing is
+    done (vitest 5 clears a cache in the shared node_modules when a first run finds another lockfile). Elsewhere what
+    the runs share is not known (python: a file PYTEST_ADDOPTS names, #359), so they go in turn."""
     found = None
     with tempfile.TemporaryDirectory(prefix="ekit-r0-run-") as tmp:
         proj = os.path.join(tmp, "project")
@@ -747,19 +746,17 @@ def controls(adapter, rt, runner, cmd, src, results):
         use = cmd or adapter.test_cmd_in(proj)
         texts = {p: raw.decode("utf-8", "surrogateescape") for p, raw in rt.project.items()}
         scan = found_tests(adapter, {p: t for p, t in texts.items() if adapter.classify(p, list(rt.globs)) is not None})
-        at_once = not cmd and adapter.name in AT_ONCE and not adapter.from_file  # a file may be named like a built-in
-        homes = [shutil.copytree(proj, f"{proj}-{name}", symlinks=True) if at_once else proj for name in CONTROLS]
-        with ThreadPoolExecutor() as pool:  # at least 5 threads; not used, and none started, one at a time
-            cases = (pool.map if at_once else map)(  # map starts nothing before list() asks: the listing goes first
-                lambda name, at: _control(adapter, rt, runner, use, name, tmp, at), CONTROLS, homes)
-            listed, why, st = listing(adapter, runner, use, proj)
-            cases = list(cases)
+        listed, why, st = listing(adapter, runner, use, proj)
         if listed is None:
             results.append(_case("census-fixtures", "census", st, "every listed test found", why))
         else:
             found = census(adapter, listed, scan)
             results.append(census_case("census-fixtures", adapter, found, 100, "every listed test found"))
-        results += cases
+        at_once = adapter.name == "ts" and not (cmd or adapter.from_file)  # a file may be named like a built-in
+        homes = [shutil.copytree(proj, f"{proj}-{name}", symlinks=True) if at_once else proj for name in CONTROLS]
+        with ThreadPoolExecutor() as pool:  # at least 5 threads; not used, and none started, in turn
+            results += (pool.map if at_once else map)(
+                lambda name, at: _control(adapter, rt, runner, use, name, tmp, at), CONTROLS, homes)
         if "skipped" in rt.controls:
             results.append(_skip_idiom(rt, scan))
     return found

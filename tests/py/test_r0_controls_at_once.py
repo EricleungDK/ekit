@@ -1,6 +1,6 @@
-"""#359: R0 lists the tests of its fixture project and runs its five runner controls at once for python and ts with
-ekit's own test command, and one after the other for rust, for an adapter file and for a given test command, whose runs
-may write one place. The runner is a fake here that answers as pytest, vitest and cargo do: the tests see which runs
+"""#359: R0 lists the tests of its fixture project, then runs its five runner controls: at once for ts with ekit's own
+test command, and one after the other for python, for rust, for an adapter file and for a given test command, whose runs
+may write one place (python: a coverage file PYTEST_ADDOPTS asks for). The runner is a fake here that answers as pytest, vitest and cargo do: the tests see which runs
 are under way together, where, and what `controls` makes of the answers. The real runners: tests/samples.py."""
 import contextlib
 import io
@@ -34,8 +34,8 @@ SAYS = {  # what each runner prints, by stack and run: (exit code, output)
 
 
 def file_adapter():
-    """python's adapter as an adapter file that took its name would be"""
-    adapter = ADAPTERS["python"]()
+    """ts's adapter as an adapter file that took its name would be"""
+    adapter = ADAPTERS["ts"]()
     adapter.from_file = True
     return adapter
 
@@ -63,39 +63,44 @@ class ControlsAtOnce(unittest.TestCase):
         self.assertEqual([(r["case"], r["status"]) for r in results], WANT, results)
         self.assertEqual((found.found, found.listed), (2, 2))
 
-    def test_the_listing_and_the_controls_of_python_and_of_ts_are_under_way_together(self):
-        for stack in ("python", "ts"):
-            for cmd in (None, ""):  # "": no command given, as on the command line
-                every = threading.Barrier(len(RUNS), timeout=WAIT)
-                with self.subTest(stack=stack, cmd=cmd):
-                    # passes only when all the others are waiting here too
-                    results, found, started, _ = self.controls(stack, lambda run, cwd: every.wait(), cmd=cmd)
-                    self.right(results, found)
-                    self.assertEqual(sorted(run for run, _ in started), sorted(RUNS))
-
-    def test_each_run_at_once_has_a_project_folder_of_its_own(self):
-        for stack in ("python", "ts"):
-            seen, links, all_up = {}, set(), threading.Barrier(len(RUNS), timeout=WAIT)
+    def test_the_controls_of_ts_are_under_way_together_once_the_listing_is_done(self):
+        for cmd in (None, ""):  # "": no command given, as on the command line
+            every, log = threading.Barrier(len(RUNS) - 1, timeout=WAIT), []
 
             def during(run, cwd):
-                with open(os.path.join(cwd, "written-by"), "x") as f:  # "x": fails when another run wrote it
-                    f.write(run)
-                links.add(os.path.islink(os.path.join(cwd, "node_modules")))
-                all_up.wait()
-                with open(os.path.join(cwd, "written-by")) as f:
-                    seen[run] = (f.read(), os.listdir(os.path.join(cwd, "tests")))
-            with self.subTest(stack=stack):
-                results, found, started, _ = self.controls(stack, during)
+                if run != "listing":
+                    every.wait()  # passes only when all the other controls are waiting here too
+                log.append(run)
+            with self.subTest(cmd=cmd):
+                results, found, started, _ = self.controls("ts", during, cmd=cmd)
                 self.right(results, found)
-                self.assertEqual({run: by for run, (by, _) in seen.items()}, {run: run for run in RUNS})
-                self.assertEqual(len({cwd for _, cwd in started}), len(RUNS))
-                self.assertEqual(links, {stack == "ts"})  # ts: linked into each folder, never copied
-                # the file that does not build is laid over the build control's folder alone
-                self.assertEqual([run for run in RUNS if len(seen[run][1]) > 1], ["build"])
-                self.assertEqual([cwd for _, cwd in started if os.path.exists(cwd)], [])
+                self.assertEqual((started[0][0], log[0]), ("listing", "listing"))  # it ended before a control started
+                self.assertEqual(sorted(log), sorted(RUNS))
+
+    def test_each_control_at_once_has_a_project_folder_of_its_own(self):
+        seen, links, all_up = {}, set(), threading.Barrier(len(RUNS) - 1, timeout=WAIT)
+
+        def during(run, cwd):
+            with open(os.path.join(cwd, "written-by"), "x") as f:  # "x": fails when another run wrote it
+                f.write(run)
+            links.add(os.path.islink(os.path.join(cwd, "node_modules")))
+            if run == "listing":
+                os.remove(os.path.join(cwd, "written-by"))
+                return
+            all_up.wait()
+            with open(os.path.join(cwd, "written-by")) as f:
+                seen[run] = (f.read(), os.listdir(os.path.join(cwd, "tests")))
+        results, found, started, _ = self.controls("ts", during)
+        self.right(results, found)
+        self.assertEqual({run: by for run, (by, _) in seen.items()}, {run: run for run in RUNS[1:]})
+        self.assertEqual(len({cwd for _, cwd in started}), len(RUNS))
+        self.assertEqual(links, {True})  # the installs are linked into each folder, never copied
+        # the file that does not build is laid over the build control's folder alone
+        self.assertEqual([run for run in RUNS[1:] if len(seen[run][1]) > 1], ["build"])
+        self.assertEqual([cwd for _, cwd in started if os.path.exists(cwd)], [])
 
     def test_runs_that_may_write_one_place_go_in_turn(self):
-        for stack, adapter, cmd in (("rust", None, None), ("python", file_adapter(), None),
+        for stack, adapter, cmd in (("python", None, None), ("rust", None, None), ("ts", file_adapter(), None),
                                     ("python", None, "python3 -m pytest"), ("ts", None, "npx vitest run")):
             threads = set()  # all on the thread that called: no two can overlap
 
@@ -123,9 +128,8 @@ class ControlsAtOnce(unittest.TestCase):
                 self.assertIn("R0 control `pass` read fail (want pass)", err)
                 self.assertIn("R0 control `skipped` read pass (want none)", err)
 
-    def test_the_engines_own_error_in_the_listing_ends_the_controls(self):
-        # in turn: no control is started, as before #359
-        for stack, ran in (("python", RUNS), ("rust", ["listing"])):
+    def test_the_engines_own_error_in_the_listing_starts_no_control(self):
+        for stack in ("ts", "python"):
             seen = []
 
             def during(run, cwd):
@@ -133,7 +137,7 @@ class ControlsAtOnce(unittest.TestCase):
                 raise gitio.Die(f"the engine's own error in {run}")
             with self.subTest(stack=stack), self.assertRaisesRegex(gitio.Die, "own error in listing"):
                 self.controls(stack, during)
-            self.assertEqual(sorted(seen), sorted(ran))
+            self.assertEqual(seen, ["listing"])
 
 
 if __name__ == "__main__":
