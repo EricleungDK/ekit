@@ -1,0 +1,7 @@
+result = "No check: a loop-log row took the suite job's whole time for suite_s, which is the tests/run.sh step: before the push: which run and step a row's number came from is in no file a command reads; tests/scoreboard.py reads suite_s from CI itself, so a wrong row does not move its now"
+mistake = "a loop-log row took the suite job's whole time for suite_s, which is the tests/run.sh step: before the push: which run and step a row's number came from is in no file a command reads; tests/scoreboard.py reads suite_s from CI itself, so a wrong row does not move its now"
+evidence = "loop-317 review"
+rounds = ["9dba0bc0d1de2f8fad38c5aa9aac225253c09542"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
+second_example = ".ekit/mistakes/2026-12-28-no-check-a-loop-log-row-feefc5.toml"

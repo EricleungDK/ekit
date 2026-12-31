@@ -1,0 +1,6 @@
+result = "No check: a test gave a signalled process 0.3 seconds to end, so it timed the machine: decidable: whether a wait in a test measures the machine needs judgment (#267 and #293 were the same, each by a different wait); hooks-macos, the slowest runner, is the check"
+mistake = "a test gave a signalled process 0.3 seconds to end, so it timed the machine: decidable: whether a wait in a test measures the machine needs judgment (#267 and #293 were the same, each by a different wait); hooks-macos, the slowest runner, is the check"
+evidence = "PR #308, hooks-macos (2) on b2c95b1d"
+rounds = ["cb8fc107f0d5d22b56f595352271fe80d923d136"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"

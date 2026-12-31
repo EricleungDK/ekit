@@ -1,0 +1,6 @@
+result = "No check: bound sleep by name but not the calling thread, which gevent swaps: a class: no second example; the test with gevent.monkey.patch_all guards it"
+mistake = "bound sleep by name but not the calling thread, which gevent swaps: a class: no second example; the test with gevent.monkey.patch_all guards it"
+evidence = "review of 7dbfc729 on PR #308"
+rounds = ["c2274d60b87bb05c75091f7883b185c73c2b1de7"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"

@@ -4,3 +4,4 @@ evidence = "PR #255, mech-review on 8b13a829: 6 R2 fail entries"
 rounds = ["bc149b8e7bc15c20487f75115a35fa7f0b269ba2"]
 date = "2026-12-26"
 branch = "claude/loop-254-tests-stop-sleeping"
+resolved_by = "Rule added: r2-before-push (.ekit/pre-push.toml), from 5d96918e"

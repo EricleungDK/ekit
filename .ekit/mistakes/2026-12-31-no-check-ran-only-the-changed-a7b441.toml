@@ -1,0 +1,6 @@
+result = "No check: ran only the changed test modules, not those of modules that import them: worth its upkeep: before the push it is the whole suite (4.4 min on CI), which ci-local before the review request already runs (AGENTS.md, loop section 5)"
+mistake = "ran only the changed test modules, not those of modules that import them: worth its upkeep: before the push it is the whole suite (4.4 min on CI), which ci-local before the review request already runs (AGENTS.md, loop section 5)"
+evidence = "loop-315, CI suite"
+rounds = ["f6b1e4e96d602f9610f62002fd7587cd0945f01e"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"

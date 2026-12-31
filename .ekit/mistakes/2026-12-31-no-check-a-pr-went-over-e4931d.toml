@@ -1,0 +1,7 @@
+result = "No check: a PR went over R3's cap of 160 mutants, found only after the push: before the push: no command counts a diff's mutants without running them yet; #352 asks for one, to go in .ekit/pre-push.toml"
+mistake = "a PR went over R3's cap of 160 mutants, found only after the push: before the push: no command counts a diff's mutants without running them yet; #352 asks for one, to go in .ekit/pre-push.toml"
+evidence = "mech-review on 8f812948 (#336): 156 of 297 mutants tested"
+rounds = ["b423bcfbd985487244eef20fe41f9e311885a5d7"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
+second_example = ".ekit/mistakes/2026-12-28-no-check-a-split-was-pushed-47f4bc.toml"

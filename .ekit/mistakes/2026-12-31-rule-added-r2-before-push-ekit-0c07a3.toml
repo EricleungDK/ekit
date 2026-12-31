@@ -1,0 +1,7 @@
+result = "Rule added: r2-before-push (.ekit/pre-push.toml), from 5d96918e"
+mistake = "r2-before-push (.ekit/pre-push.toml), from 5d96918e"
+evidence = "PR #308; red-first: mech-review r2 exits 1 on 8e80915c (before the fix, 8 fail), 0 on 5d96918e"
+rounds = ["5d96918eada0dc5fe9f5a968027acf073b2b0b23"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
+second_example = ".ekit/mistakes/2026-12-26-no-check-new-tests-marked-skipped-498f35.toml"

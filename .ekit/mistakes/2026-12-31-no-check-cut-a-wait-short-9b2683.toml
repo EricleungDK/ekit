@@ -1,0 +1,6 @@
+result = "No check: cut a wait short in two tests without asking what else it checked, so a limit 5 times too long passed: decidable: what else a wait checks needs judgment; the breaks against main's tests (loop section 5 step 4) found it"
+mistake = "cut a wait short in two tests without asking what else it checked, so a limit 5 times too long passed: decidable: what else a wait checks needs judgment; the breaks against main's tests (loop section 5 step 4) found it"
+evidence = "loop-315 review, criterion 3"
+rounds = ["daaf64a7efa775a7aed0f6762d7e270f6d4a6991"]
+date = "2026-12-31"
+branch = "claude/project-thread-50rj6z"
