@@ -264,7 +264,7 @@ The causes, in the order the entry names them:
 
 | Cause | What to do |
 |---|---|
-| `past the cap` | More mutants than `max-mutants`. Make the PR smaller, or raise `max-mutants` for a deliberate deep run. |
+| `past the cap` | More mutants than `max-mutants`. Make the PR smaller, or raise `max-mutants` for a deliberate deep run. Python: `scripts/mutant-count.py --base <ref> --max-mutants N` counts them before the push (R3's pinned mutmut, none run) and exits 1 over N. |
 | `budget hit` | Time ran out. Make the PR smaller, then make the tests faster or narrower, and raise `mutation-budget` last. |
 | `N unconfirmed survivors` | Python: mutants that no test has caught, but that could not be tried in full. Each has its own entry: add a test that kills it. |
 | `left unrun by the mutation tool` | None of the above. The note of R3 and the job log say why. |
