@@ -679,6 +679,13 @@ Test settings in the project folder (`pytest.ini`, `tox.ini`, `conftest.py`) app
 
 **Retries: then the whole suite**, once per survivor (`python3 -B -m pytest -x -q -p no:cacheprovider --ignore=mutants`), after one clean run. A failing run has caught the mutant (`N more caught only by the whole suite`: a nudge, not a blocker). A suite that is red without a mutant is not used, and the job log says so. A run over 5 times the clean run (at least 30 s) is hung (`N hung the whole suite`), neither caught nor missed.
 
+- **Two or more survivors go at once** after the clean run, at most as many as the machine has CPUs, each in a copy of the checkout.
+  - The suite passes there: missed, as in a run alone.
+  - Anything else: two suites at once can want the same port or file, so nothing is caught there. The clean run goes again, then these mutants one at a time, as said above. A suite that is red by then is not used, and the mutants stay missed.
+  - The runs at once take only the budget that one run at a time would leave: a clean run, one run for each survivor and one to spare. When less is left, all go one at a time.
+  - A run there may take 30 s more than 5 times the clean run, as the runs share the machine.
+  - Never at once: one survivor, a checkout that cannot be copied (the disk is full, or a test left a pipe in it), and the sweep's retries.
+
 **What the budget holds.** All of this happens within `mutation-budget`.
 
 - The suite's expected seconds are the sum of the times per test in `mutants/mutmut-stats.json`. That is not wall time: collection, imports and fixtures outside a test are not in it. A shard whose stats do not read has no expected seconds, and starts a clean run whenever any budget is left.

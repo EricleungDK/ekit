@@ -277,6 +277,7 @@ def _confirm(runner, base, crate, project_dir, found, left, targets=None, order=
                 clean.append(rc)
             at[0] = None
         return rc, text
+    watch.real = None  # its runs are read one after the other: none at once
     _, state = mutants.retry_survivors(watch, base, crate, project_dir, found, left, targets, order, suite_s)
     red = any(rc not in (0, "timeout") for rc in clean)
     out = {}

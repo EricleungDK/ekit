@@ -152,6 +152,29 @@ class Writing(unittest.TestCase):
         with open(os.path.join(self.crate, "other.py"), encoding="utf-8") as f:
             self.assertEqual(f.read(), SOURCE)
 
+    def test_the_folder_the_command_is_for_is_the_one_written(self):
+        """#366: a copy of the checkout, asked by the runner of the checkout itself; and it says whether it is real"""
+        copy = os.path.join(self.crate, "copy")
+        for name in ("shop.py", "mutants/shop.py", "mutants/shop.py.spans", "mutants/shop.py.meta"):
+            with open(os.path.join(self.crate, name), encoding="utf-8", newline="") as f:
+                write(copy, name, f.read())
+
+        def runner(argv, cwd, limit):  # mutmut 3.8.1 writes the first function of a name: another one than the mutant's
+            write(cwd, "shop.py", twice.replace("n * 3", "n * 4"))
+            return 0, ""
+        twice = SOURCE + "\n\nclass Fair:\n    def cost(self, n):\n        return n * 3\n"
+        for real in (True, False):
+            runner.real = real
+            run = mutmut_apply.writing(runner, BASE, self.crate, ("shop.py",), VERSION)
+            self.assertEqual(run.real, real)
+        for source in (SOURCE, twice):
+            with self.subTest(twice=source == twice):
+                write(copy, "shop.py", source)
+                self.assertEqual(run(BASE + ["apply", COST], copy, 60), (0, ""))
+                with open(os.path.join(copy, "shop.py"), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), source.replace('"""\nof n"""', '"""XX\nof nXX"""'))
+                self.assertEqual(self.source(), SOURCE)
+
     def test_every_other_command_goes_to_the_runner(self):
         self.assertEqual(self.apply(COST, verb="show"), (7, "asked"))
         self.assertEqual(self.started, [(BASE + ["show", COST], self.crate, 60)])

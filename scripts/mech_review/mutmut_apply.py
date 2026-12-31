@@ -121,6 +121,7 @@ def writing(runner, base, crate, paths, version):
     known = version.strip() == mutmut_results.VERSION
 
     def run(argv, cwd, limit):
+        crate = cwd  # the checkout, or a copy of it (#366)
         if argv[:-1] != base + ["apply"]:
             return runner(argv, cwd, limit)
         name = argv[-1]
@@ -135,4 +136,5 @@ def writing(runner, base, crate, paths, version):
         if known and _write(crate, paths, name, _placed):
             return 0, ""
         return 1, f"ekit: no certain place in the source for {name}"
+    run.real = getattr(runner, "real", None)
     return run

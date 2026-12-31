@@ -39,6 +39,7 @@ import time
 from pathlib import Path
 
 from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
+from . import suite_copies
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -1191,6 +1192,40 @@ def _spent(spare):
     return spare is not None and spare <= 0
 
 
+def _suite_at_once(where, rest, took, left, turns, state, missed):
+    """step 2 of retry_survivors for two or more mutants (rest): the whole suite runs on several at once, each in a copy
+    of the checkout (suite_copies). Only a suite that passed counts, in state and missed: one alone would pass too. A
+    failure can come from two suites that want the same port or file, so the other mutants are returned, for one run at
+    a time; the clean run goes again first, as such a clash may have left something behind. took: the clean run's
+    seconds. What is done here takes only the budget that all of rest, one at a time, would leave. A run here may take
+    30 s more than 5x the clean run: they share the machine. where: runner, base, crate and project_dir; a runner with
+    no true `real` starts a test's stand-in: one at a time."""
+    runner, base, crate, project_dir = where
+    limit, keep, again = SUITE_FLOOR + SUITE_FACTOR * took, (len(rest) + 2) * took, []
+
+    def spare():
+        seconds = left()
+        return seconds and seconds - keep
+
+    def retry(item, folder):
+        return _retry_one(runner, base, folder, project_dir, item, SUITE, limit, spare(), next(turns))
+    if not (rest[1:] and runner.real) or _spent(spare()):
+        return rest
+    got = suite_copies.at_once(retry, rest, crate, project_dir)
+    if not got:
+        return rest
+    for item, result in got:
+        if result == "passed":
+            missed.append(item)
+            state["passed"].add(item[0])
+        else:
+            again.append(item)
+    if again and _clean_run(runner, SUITE, crate, left(), len(again))[0] == "red":
+        missed += again
+        return []
+    return again
+
+
 def retry_survivors(runner, base, crate, project_dir, found, left, targets=None, order=None, suite_s=None):
     """mutmut credits a test with a mutant only when the test calls the function inside mutmut's own process, under
     the module name mutmut derives from the file path. A test that reaches the code another way (it starts the program,
@@ -1207,6 +1242,7 @@ def retry_survivors(runner, base, crate, project_dir, found, left, targets=None,
        suite_s is known and twice it does not fit the budget left (the clean run and one retry); a failing suite has
        caught it. A retry starts only while the budget left holds one clean run's seconds (a passing retry costs
        about that); a run over 5x the clean run (at least 30 s) is a hang, neither caught nor missed.
+       Two or more mutants go at once first (_suite_at_once, #366).
     found: [(name, repo file, line, desc, status)]; left(): seconds of budget left, or None.
     Returns (still missed, state): state["passed"] holds the names the whole suite ran against and passed;
     state["unreached"] the items no retry confirmed, untested (#26), each an unconfirmed survivor (#79), with
@@ -1276,6 +1312,7 @@ def retry_survivors(runner, base, crate, project_dir, found, left, targets=None,
             elif status == "red":
                 missed += rest
                 rest = []
+            rest = _suite_at_once((runner, base, crate, project_dir), rest, took, left, turns, state, missed)
         limit = max(SUITE_FLOOR, SUITE_FACTOR * took) if rest else 0
         for item in rest:
             spare = left()
