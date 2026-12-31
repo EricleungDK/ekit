@@ -1,0 +1,6 @@
+result = "No check: an option given to an outside tool was compared by exit code only, not by time, over the versions users have: question 2, an instance: no second example; the version test in test_vitest_command.py guards this one"
+mistake = "an option given to an outside tool was compared by exit code only, not by time, over the versions users have: question 2, an instance: no second example; the version test in test_vitest_command.py guards this one"
+evidence = "the review of PR #351 at 7a30763b: vitest 3.2.4 with pool threads took 11 seconds to end after --bail, 2 without, with the same exit code"
+rounds = ["9204725516280d3122e258016b4410c62926f950"]
+date = "2026-12-31"
+branch = "claude/loop-350-bail"
