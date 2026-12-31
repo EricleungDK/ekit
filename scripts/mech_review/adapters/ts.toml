@@ -116,7 +116,8 @@ timeout = 120
 baseline_failed = 'There were failed tests in the initial test run'
 
 # vitest with no repo Stryker config: the command runner runs the suite per mutant (the vitest plugin of Stryker 10.0.0
-# completes no test nested in describe on vitest 5), per-test coverage off
+# completes no test nested in describe on vitest 5), per-test coverage off. The command is the built-in's: mutants.py's
+# VITEST_RUN says what it does
 [mutation.tool.runners.vitest]
 needs = "node_modules/.bin/vitest"
 config_file = "stryker.conf.json"
@@ -124,7 +125,7 @@ config = '''
 {
   "testRunner": "command",
   "commandRunner": {
-    "command": "npx --no-install vitest run"
+    "command": "node --input-type=commonjs -e \"const { spawnSync } = require('child_process'), fs = require('fs'), { env, platform } = process; const kept = '../ekit-npx-env.json', stdio = 'inherit'; if (platform !== 'win32' && !env.__STRYKER_ACTIVE_MUTANT__) try { const ask = 'node -p ' + JSON.stringify('JSON.stringify(process.env)'); const npx = JSON.parse(spawnSync('npx', ['--no-install', '-c', ask], { encoding: 'utf8' }).stdout); delete npx.npm_config_call; npx.npm_lifecycle_script = 'vitest'; fs.writeFileSync(kept, JSON.stringify(npx), { mode: 0o600 }) } catch {} let run = { error: 1 }; if (fs.existsSync(kept)) run = spawnSync('vitest', ['run'], { stdio, env: { ...env, ...JSON.parse(fs.readFileSync(kept)) } }); if (run.error) run = spawnSync('npx --no-install vitest run', { stdio, shell: true }); process.exit(run.status ?? 1)\""
   },
   "coverageAnalysis": "off",
   "checkers": [],

@@ -1,0 +1,6 @@
+result = "No check: new tests carried a skipIf through a constant of the test kit, which R2 reads as a skip: question 1, the check exists: R2 failed it before the review"
+mistake = "new tests carried a skipIf through a constant of the test kit, which R2 reads as a skip: question 1, the check exists: R2 failed it before the review"
+evidence = "ci-local --step mech on 2b11a124: nine R2 fails"
+rounds = ["c7a7ec312a846fef5202844aca23638425d44ff5"]
+date = "2026-12-31"
+branch = "claude/loop-346-npx-once"
