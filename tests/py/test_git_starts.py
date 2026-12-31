@@ -108,6 +108,11 @@ class TheTreeHash(Repo):
         repo = self.made("two lines" if os.name == "nt" else "two\nlines")  # Windows allows no such name
         self.assertEqual(scenarios.tree_hash(repo), self.head_tree(repo))
 
+    def test_a_folder_name_with_a_carriage_return_has_no_hash(self):
+        # read as text, git's answer has a line break there, and names a folder that is not there
+        repo = self.made("two words" if os.name == "nt" else "two\rwords")  # Windows allows no such name
+        self.assertEqual(scenarios.tree_hash(repo), self.head_tree(repo) if os.name == "nt" else "")
+
     def test_a_folder_below_the_top_and_a_linked_worktree(self):
         sub, tree = os.path.join(self.repo, "sub"), os.path.join(self.base, "tree")
         os.mkdir(sub)
