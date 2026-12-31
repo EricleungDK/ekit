@@ -46,14 +46,18 @@ def _once(question, repo, shas, *path):
 
 
 def resolve(repo, ref):
-    if (repo, ref) in _commits:
-        return ref
+    """the full sha of the commit ref names"""
+    if (repo, ref) not in _commits:
+        ref = _resolve(repo, ref)
+        _commits.add((repo, ref))
+    return ref
+
+
+def _resolve(repo, ref):
     try:
-        sha = git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}").strip()
+        return git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}").strip()
     except Die:
         raise Die(f"unknown ref: {ref}")
-    _commits.add((repo, sha))
-    return sha
 
 
 # a ref that means the same beside a second one: no option, no range
