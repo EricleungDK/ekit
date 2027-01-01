@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ci-local: what CI runs on ekit's own PRs, on this machine, in CI's order (#84). ekit's development only: not part
+"""ci-local: what CI runs on ekit's own PRs, on this machine (#84). ekit's development only: not part
 of the plugin, and no other OS is simulated (the macOS job stays CI's).
 
 usage: python3 -I scripts/ci-local.py [--base REF] [--head-branch NAME] [--r3-env-dir DIR] [--repo DIR]
@@ -33,6 +33,9 @@ scenarios:
          on PATH, with CI=true; the verdict line ends `(python3 without pytest, CI=true)`. No venv, or a venv python3
          that still finds pytest (a PYTHONPATH), is not run here, naming it; no scenario runs on the developer's
          python3.
+mech runs first and alone. Then r3 starts, and the suite and after it the scenarios run while it works (#375): r3 begins
+with the whole suite, one test after the other, which leaves the other CPUs idle. Its output comes last; the step lines
+at the end are in CI's order.
 mech and r3 test the HEAD commit (uncommitted changes are not in them); suite and scenarios run the working tree.
 Each step ends as `<step>: passed|failed|not run here: <detail>`; a step that could not run is not a pass.
 --r3-env-dir keeps r3-local's tool and results (its --env-dir; your own dir, never one another run uses).
@@ -48,6 +51,7 @@ an unreadable results.json, or another step's).
 exit: 0 every step passed; 1 a step failed or could not run here; 2 usage, or a base that is not a commit (no step ran).
 """
 import argparse
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -202,11 +206,14 @@ def suite(run, a):
     return PASSED, f"{ran} (Python {CI_PYTHON})"
 
 
-def r3(run, a):
+def _r3_argv(a):
     argv = [sys.executable, "-I", R3_LOCAL] + _inputs(a)
     argv += ["--mutation-budget", MUTATION_BUDGET, "--max-mutants", MAX_MUTANTS]
-    argv += ["--env-dir", a.r3_env_dir] if a.r3_env_dir else []
-    rc, out, err = run(argv)
+    return argv + (["--env-dir", a.r3_env_dir] if a.r3_env_dir else [])
+
+
+def r3(run, a):
+    rc, out, err = run(_r3_argv(a))
     _show(out, err)
     summary = next(iter(out.splitlines()), "")
     if rc == 0:
@@ -365,6 +372,29 @@ def _read_rows(repo):
 STEPS = (("mech", mech), ("suite", suite), ("r3", r3), ("scenarios", scenarios))
 
 
+def _run_steps(run, a, at_once):
+    """[(step, what it gave)] of the steps to run, in CI's order. at_once (#375): r3's command starts once mech has ended,
+    the suite and then the scenarios run while it works, and its output is shown after theirs"""
+    steps = {name: step for name, step in STEPS if not a.step or name in a.step}
+    gave = {}
+
+    def do(names, run):
+        for name in names:
+            if name in steps:
+                print(f"== {name}", flush=True)
+                gave[name] = steps[name](run, a)
+
+    do(["mech"], run)  # alone: it and r3 both add and prune worktrees of this checkout
+    if at_once and "r3" in steps:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            ends = pool.submit(run, _r3_argv(a))
+            do(["suite", "scenarios"], run)
+            do(["r3"], lambda _: ends.result())
+    else:
+        do(["suite", "r3", "scenarios"], run)
+    return [(name, gave[name]) for name in steps]
+
+
 def _sha(run, repo, ref):
     rc, out, err = run(["git", "-C", repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"])
     if rc != 0:
@@ -406,7 +436,7 @@ def parse(argv):
     return p.parse_args(argv)
 
 
-def main(argv, run=run_cmd):
+def main(argv, run=run_cmd, at_once=False):
     a = parse(argv)
     a.repo = os.path.abspath(a.repo)
     try:
@@ -420,11 +450,7 @@ def main(argv, run=run_cmd):
         print(f"ci-local: uncommitted changes are not in mech and r3 (they test {a.head_sha})", file=sys.stderr)
     debt = _left_out(run, a)  # read before the steps, printed after them
     results = []
-    for name, step in STEPS:
-        if a.step and name not in a.step:
-            continue
-        print(f"== {name}", flush=True)
-        verdict, detail, *why = step(run, a)
+    for name, (verdict, detail, *why) in _run_steps(run, a, at_once):
         results.append((name, verdict, detail, why == [True] and a.unrunnable_ok))
     for name, verdict, detail, _ in results:
         print(f"{name}: {verdict}: {detail}")
@@ -434,4 +460,4 @@ def main(argv, run=run_cmd):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], at_once=True))
