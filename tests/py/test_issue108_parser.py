@@ -11,11 +11,13 @@ Through cli.main in this process, on the fixture repos of test_parser_cli (R2), 
 test_r0_runtime (R0), the parser being the stub tests/fixtures/parser/mini_facts.py, installed where the core looks
 for it ($EKIT_PARSER_HOME) or by the real install step."""
 import errno
+import functools
 import json
 import os
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -414,8 +416,40 @@ def wheel(at):
             z.writestr(p, text)
 
 
+@functools.lru_cache(maxsize=None)
+def _venv():
+    """a temp dir whose `venv` is what `python3 -m venv` makes here, its pip with it, made once in this process"""
+    tmp = tempfile.TemporaryDirectory()  # removed with the cache, when the process ends
+    subprocess.run(["python3", "-m", "venv", os.path.join(tmp.name, "venv")], check=True, capture_output=True)
+    return tmp
+
+
+# `python3 -m venv DIR` leaves a copy of the venv {made} at DIR, over what is there; any other command is python3's own
+COPIED_VENV = """#!{python}
+import os, shutil, sys
+made, to = {made!r}, sys.argv[-1]
+if sys.argv[1:] != ["-m", "venv", to]:
+    os.execv({real!r}, [{real!r}] + sys.argv[1:])
+shutil.copytree(made, to, symlinks=True, dirs_exist_ok=True, ignore=lambda at, names: [
+    n for n in names if os.path.islink(os.path.join(to, os.path.relpath(at, made), n))])
+"""
+
+
 class InstallStep(Fixture):
     """B5: `parser-install --run` on a repo whose base declares the parser; then `red` on the same machine."""
+
+    def copied_venv(self):
+        """for a test about what comes after the venv step (#377): that step copies a venv instead of making one, most
+        of an install's seconds. pip's step is its own. Windows, where the step starts another program, makes each."""
+        tools = os.path.join(self.tmp, "venv-tools")
+        os.makedirs(tools)
+        with open(os.path.join(tools, "python3"), "w") as f:
+            f.write(COPIED_VENV.format(python=sys.executable, made=os.path.join(_venv().name, "venv"),
+                                       real=shutil.which("python3")))
+        os.chmod(os.path.join(tools, "python3"), 0o755)
+        env = mock.patch.dict(os.environ, {"PATH": tools + os.pathsep + os.environ["PATH"]})
+        env.start()
+        self.addCleanup(env.stop)
 
     def setUp(self):
         super().setUp()
@@ -456,6 +490,7 @@ class InstallStep(Fixture):
         return r.returncode, env["checks"], env["entries"]
 
     def test_a_failed_install_step_is_named_in_the_r1_and_r4_note(self):
+        self.copied_venv()
         rc, got = self.install()
         prefix = f"{self.home}/pip/mini-facts/1.0.0"
         step = [f"{prefix}/bin/python", "-m", "pip", "install", "mini-facts==1.0.0"]
@@ -478,6 +513,7 @@ class InstallStep(Fixture):
             "install record: the install step's log says why)"))
 
     def test_steps_that_ran_and_left_no_program_say_so(self):
+        self.copied_venv()
         wheel(self.wheels)  # installs `mini-facts`; the file names another program
         self.git("checkout", "-q", "--detach", self.base)
         base = self.commit({".ekit/adapters/mini.toml": self.text.replace('command = "mini-facts ',
@@ -491,6 +527,7 @@ class InstallStep(Fixture):
     def test_run_exits_1_when_a_step_failed_or_left_no_program_file(self):
         """review F2: `--run` exits 1 when a step failed, even with a program already there (a stale or planted one),
         and when what is at the program path is no file (a dir), as the docs say."""
+        self.copied_venv()
         prefix = f"{self.home}/pip/mini-facts/1.0.0"
         os.makedirs(f"{prefix}/bin")
         with open(f"{prefix}/bin/mini-facts", "w") as f:  # a program already there; no wheel: pip's step fails

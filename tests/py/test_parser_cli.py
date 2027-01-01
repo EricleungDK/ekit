@@ -3,6 +3,7 @@
 The stub (tests/fixtures/parser/mini_facts.py) reads `mini` files the way tests/fixtures/adapters/mini.toml does, so
 the parser-backed file and the pattern file must give the same R2 entries. A parser that cannot run, or prints what the
 fact schema refuses, gives one blocking `CI` entry and never a pattern fallback. Through cli.main in this process."""
+import functools
 import hashlib
 import json
 import os
@@ -26,14 +27,22 @@ MACOS_ADDS = ("__CF_USER_TEXT_ENCODING",)  # set by macOS in a process's environ
 HOME_VAR = "EKIT_PARSER_HOME"  # where the core looks for installed parsers: the tests point it at a temp dir
 WRAPPER = """#!{python} -I
 # an installed-style parser for the tests: `--stub=<id>` picks the stub script and its options from beside it
-import json, os, runpy, sys
+import json, os, sys
 args = sys.argv[1:]
 sid = next(a.split("=", 1)[1] for a in args if a.startswith("--stub="))
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs", sid + ".json")) as f:
-    target, opts = json.load(f)
+    target, opts, kept = json.load(f)
 sys.argv = [target] + opts + [a for a in args if not a.startswith("--stub=")]
-runpy.run_path(target, run_name="__main__")
+with open(target, "rb") as f:
+    code = compile(f.read(), target, "exec")
+exec(code, {{"__name__": "__main__", "__file__": target, "KEPT": kept}})
 """
+
+
+@functools.lru_cache(maxsize=None)
+def _facts_kept():
+    """a temp dir for the facts the stub parser found, for every test of this process (mini_facts.py: KEPT)"""
+    return tempfile.TemporaryDirectory()  # removed with the cache, when the process ends
 
 
 def install_stub(opts="", target=STUB, package="mini-facts", home=None, installer="pip"):
@@ -46,7 +55,7 @@ def install_stub(opts="", target=STUB, package="mini-facts", home=None, installe
     sid = hashlib.sha1(json.dumps([target, words]).encode()).hexdigest()[:12]
     os.makedirs(os.path.join(os.path.dirname(program), "stubs"), exist_ok=True)
     with open(os.path.join(os.path.dirname(program), "stubs", sid + ".json"), "w") as f:
-        json.dump([target, words], f)
+        json.dump([target, words, _facts_kept().name], f)
     with open(program, "w") as f:
         f.write(WRAPPER.format(python=sys.executable))
     os.chmod(program, 0o755)
@@ -311,9 +320,10 @@ class ParserR2(unittest.TestCase):
             (dict(good, tests=[dict(test, line=1, end_line=1)], asserts=[dict(ast, line=2, test="a")]),
              "asserts[0].line: 2 is outside test `a` (lines 1 to 1)"),
         ]
+        head = self.removed_head()  # one for every row (#377)
         for doc, want in cases:
             with self.subTest(want=want):
-                _, problem = self.failed(self.emit(json.dumps(doc)))
+                _, problem = self.failed(self.emit(json.dumps(doc)), head)
                 self.assertIn("printed facts the schema refuses: " + want, problem)
         for raw, want in ((b'{"format": 1, "format": 1}', "key `format` given twice"), (b"NaN", "`NaN` is not JSON"),
                           (b"\xff", "not UTF-8"), (b"[" * 100000, "nested too deep"), (b"", "Expecting value"),
@@ -323,10 +333,10 @@ class ParserR2(unittest.TestCase):
                           # only brackets count: other characters outside strings neither open nor close a level
                           (b"X" * 40, "Expecting value"), (b"[" * 20 + b"X" * 20 + b"[" * 20, "nested too deep")):
             with self.subTest(want=want):
-                _, problem = self.failed(self.emit(raw))
+                _, problem = self.failed(self.emit(raw), head)
                 self.assertIn("printed invalid JSON: " + want, problem)
         # 32 levels are within the limit: the schema, not the depth check, refuses them
-        _, problem = self.failed(self.emit(b"[" * 32 + b"]" * 32))
+        _, problem = self.failed(self.emit(b"[" * 32 + b"]" * 32), head)
         self.assertIn("printed facts the schema refuses: facts: want an object", problem)
         # 65536 characters, a no-break space (U+00A0, past C1) and 100000 entries are within the limits
         name = "x" * 65535 + "\xa0"
