@@ -3,16 +3,18 @@ watch, make, the ld-linux and musl loaders) is refused as an adapter file's pars
 `.exe` or not, each program in its own subtest for each rule; the owner's decision on it (docs/adr/0002): the mutation
 tool is one the engine lists (adapter_file.TOOLS), the deny list a second check beside it (the parser's allowlist is
 #161). Through cli.main in this process: the load error, the result's entries, exit codes."""
+import contextlib
 import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
-from scripts.mech_review import adapter_file, programs
+from scripts.mech_review import adapter_file, programs, red
 from test_adapter_cli import BASE, Repo, r2
 from test_adapter_mutation_cli import ELEMENTS, STUB, Case, adapter_text
 from test_parser_cli import parser_toml
@@ -76,6 +78,26 @@ class ParserLaunchers(unittest.TestCase):
                 self.refused(prog)
 
 
+@contextlib.contextmanager
+def one_checkout(test):
+    """the engine's worktrees while the block runs: each commit's is made once, for all the runs, by the engine's own
+    red.worktree (#377). Only for runs that are refused before anything starts in it: at the end it must be as git made
+    it, ignored files too."""
+    real, made = red.worktree, {}
+    with contextlib.ExitStack() as held:
+        @contextlib.contextmanager
+        def worktree(repo, sha):
+            if (repo, sha) not in made:
+                made[repo, sha] = held.enter_context(real(repo, sha))
+            yield made[repo, sha]
+        with mock.patch.object(red, "worktree", worktree):
+            yield made
+        for wt in made.values():
+            left = subprocess.run(["git", "-C", wt, "status", "--porcelain", "--ignored"], check=True,
+                                  capture_output=True, text=True).stdout
+            test.assertEqual(left, "", "a refused run left something in the checkout")
+
+
 class ToolLaunchers(Case):
     """the mutation tool rule: a launcher as [mutation.tool].command's first word is a load error; as what --mutants-cmd
     names, or what a listed name on PATH links to, it is one needs-human fail and nothing runs."""
@@ -115,10 +137,18 @@ class ToolLaunchers(Case):
                     self.assertEqual(self.calls(), "", "a launcher ran")
 
     def test_each_launcher_is_refused(self):
+        self.each_refused(LAUNCHERS)
+
+    def each_refused(self, progs):
+        """the first of progs with a worktree of its own for each run, the others with one for them all"""
         self.pr()
-        for prog in LAUNCHERS:
-            with self.subTest(prog=prog):
-                self.refused(prog)
+        with self.subTest(prog=progs[0]):
+            self.refused(progs[0])
+        with one_checkout(self) as made:
+            for prog in progs[1:]:
+                with self.subTest(prog=prog):
+                    self.refused(prog)
+        self.assertEqual(len(made), 1)  # the runs came by it, and it was made once
 
 
 LISTED = "stryker, dotnet-stryker, mull-runner, mvn, gradle"
@@ -326,13 +356,10 @@ class ParserShells(unittest.TestCase):
 
 class ToolShells(Case):
     """a shell is refused as the mutation tool as a launcher is, each name in its own subtest."""
-    refused = ToolLaunchers.refused
+    refused, each_refused = ToolLaunchers.refused, ToolLaunchers.each_refused
 
     def test_each_shell_is_refused(self):
-        self.pr()
-        for prog in SHELLS:
-            with self.subTest(prog=prog):
-                self.refused(prog)
+        self.each_refused(SHELLS)
 
 
 # review G3: names that start like a launcher or a shell but are other programs: the deny list matches whole names only

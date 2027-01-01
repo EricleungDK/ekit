@@ -10,10 +10,12 @@ entries are expected of both. Options before the path, for the failure and safet
   --spawn FILE   start a background child that writes FILE after 2 s, and do not wait for it (the core must kill it);
                  its process id goes to FILE.pid
   --record FILE  append one JSON line {cwd, cwd_files, env, argv, stdin} to FILE, then print the facts
+Run with a global KEPT (test_parser_cli's installed-style program sets it), a dir: the facts of a text are kept there,
+and the next start that reads the same text with the same table prints them without importing ekit (#377).
 Fact schema: docs/mech-review-ci.md#parser."""
+import hashlib
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -21,11 +23,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 MINI = os.path.join(ROOT, "tests", "fixtures", "adapters", "mini.toml")
 sys.path.insert(0, ROOT)
 
-from scripts.mech_review import adapter_file
-from scripts.mech_review.scan import line_of
-
 
 def facts(text, table=MINI):
+    from scripts.mech_review import adapter_file  # most of a start's time, and --emit does without (#377)
+    from scripts.mech_review.scan import line_of
     a = adapter_file.load(table)
     n_lines = text.count("\n") + 1
     err = a.parse_error(text)
@@ -50,6 +51,22 @@ def facts(text, table=MINI):
             "mutation_skips": skips}
 
 
+def kept_facts(text, table):
+    """facts(text, table) as JSON, from KEPT when an earlier start left it there"""
+    kept = globals().get("KEPT")
+    if not kept:
+        return json.dumps(facts(text, table))
+    with open(table, "rb") as f:
+        key = hashlib.sha256(hashlib.sha256(f.read()).digest() + text.encode("utf-8", "surrogateescape")).hexdigest()
+    path = os.path.join(kept, key + ".json")
+    if not os.path.exists(path):
+        with open(f"{path}.{os.getpid()}", "w") as f:
+            f.write(json.dumps(facts(text, table)))
+        os.replace(f.name, path)  # whole or not there: a start may be killed as it writes
+    with open(path) as f:
+        return f.read()
+
+
 def main(argv):
     text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
     args, code, table = argv[:-1], 0, MINI
@@ -62,6 +79,7 @@ def main(argv):
         if opt == "--exit":
             code = int(args.pop(0))
         elif opt == "--spawn":
+            import subprocess  # no other start needs it
             late = args.pop(0)
             child = subprocess.Popen(
                 [sys.executable, "-I", "-c", "import sys, time; time.sleep(2); open(sys.argv[1], 'w').close()", late],
@@ -76,7 +94,7 @@ def main(argv):
             with open(args.pop(0), "a") as f:
                 f.write(json.dumps({"cwd": os.getcwd(), "cwd_files": sorted(os.listdir(".")), "env": dict(os.environ),
                                     "argv": argv, "stdin": text}) + "\n")
-    print(json.dumps(facts(text, table)))
+    print(kept_facts(text, table))
     return code
 
 
