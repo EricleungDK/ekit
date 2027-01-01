@@ -119,12 +119,17 @@ class ForkedStub(subprocess.Popen):
     forked from this one, with no exec. A new Python takes 20 ms to start, longer than any stub runs (#383). The stub
     sees this process's modules, a test's patches of them too. Any other program is started as always."""
 
+    @staticmethod
+    def stub(args):
+        """the stub and its arguments, when args start one"""
+        return args[1:] if args[:2] == [sys.executable, os.environ.get("MECH_TEST_STUB")] else []
+
     def __init__(self, args, *rest, **kw):
-        stub = os.environ.get("MECH_TEST_STUB")
-        if stub and list(args[:2]) == [sys.executable, stub] and os.path.isfile(stub):
-            with open(stub, encoding="utf-8") as f:
-                code = compile(f.read(), stub, "exec")
-            kw["preexec_fn"] = lambda: _run_here(code, list(args[1:]), kw.get("env"))
+        argv = self.stub(list(args))
+        if argv and os.path.isfile(argv[0]):
+            with open(argv[0], encoding="utf-8") as f:
+                code = compile(f.read(), argv[0], "exec")
+            kw["preexec_fn"] = lambda: _run_here(code, argv, kw.get("env"))
         super().__init__(args, *rest, **kw)
 
 
@@ -164,11 +169,12 @@ def _run_here(code, argv, env):
         os._exit(rc & 0xFF)
 
 
-def forked_stub():
+def forked_stub(of=ForkedStub):
     """A patch for one test module: start it in setUpModule, stop it in tearDownModule. Not for a test of the start
-    itself (a program the OS refuses). Windows has no fork: a stub is a new Python there, as without the patch."""
+    itself (a program the OS refuses). Windows has no fork: a stub is a new Python there, as without the patch.
+    of: a ForkedStub whose `stub` knows the module's own stand-ins, where MECH_TEST_STUB names none."""
     from unittest import mock
-    return mock.patch.object(subprocess, "Popen", subprocess.Popen if WIN else ForkedStub)
+    return mock.patch.object(subprocess, "Popen", subprocess.Popen if WIN else of)
 
 
 LONG = 30  # seconds: the shortest sleep of a stub that stands still. A limit as long would let it end by itself

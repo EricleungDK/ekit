@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _kit
 
@@ -118,11 +119,11 @@ class RustCap(unittest.TestCase):
             json.dump(ms, f)
 
     def cli(self, *args, rc=(0, 1), **env):
-        e = dict(os.environ, MECH_TEST_STUB=self.stub, STUB_LOG=self.log, STUB_LIST=self.list_path, **env)
+        e = dict(MECH_TEST_STUB=self.stub, STUB_LOG=self.log, STUB_LIST=self.list_path, **env)
         open(self.log, "w").close()
-        p = subprocess.run([sys.executable, "-I", os.path.join(_kit.SCRIPTS, "mech-review.py"), *args, "--repo", self.repo,
-                            "--base", "HEAD~1", "--head", "HEAD", "--stack", "rust", "--test-paths", "tests/**"],
-                           env=e, capture_output=True, text=True)
+        with mock.patch.dict(os.environ, e):
+            p = _kit.run_cli([*args, "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "rust",
+                              "--test-paths", "tests/**"])
         self.assertIn(p.returncode, rc, p.stderr)
         return json.loads(p.stdout) if p.returncode in (0, 1) else None
 

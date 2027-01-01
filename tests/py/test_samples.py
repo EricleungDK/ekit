@@ -1,6 +1,7 @@
 """tests/samples.py on the real sample repos, with a stand-in engine: it takes the seconds a test gives it, and finds what
 a test puts in it."""
 import contextlib
+import hashlib  # noqa: F401 - the stand-ins use it: ForkedEngine
 import io
 import os
 import shutil
@@ -83,6 +84,26 @@ with open(os.path.join(tools, "out", "mech-review-mutants-merged.json"), "w") as
     json.dump({"checks": {"R3": {"status": "fail", "note": "NOTE", "tested": 5, "timing": {"wall_s": os.getpid()}}}, "entries": []}, f)
 sys.exit(1)
 """
+
+
+class ForkedEngine(_kit.ForkedStub):
+    """samples.py starts a stand-in about 400 times in these tests (#386), several at once from threads of its own. That is
+    safe here: what a stand-in imports, this module has imported, so a fork never waits for another thread's import"""
+    @staticmethod
+    def stub(args):
+        script = os.path.basename(args[2]) if args[:2] == [sys.executable, "-I"] and args[2:] else None
+        return args[2:] if script in ("mech-review.py", "r3-local.py") else []
+
+
+_FORKED = _kit.forked_stub(ForkedEngine)
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
 
 
 @unittest.skipIf(sys.platform == "win32", "POSIX: r3-local.py runs nowhere else")
