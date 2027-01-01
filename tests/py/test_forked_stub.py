@@ -11,12 +11,15 @@ from unittest import mock
 
 import _kit
 
-# what a stub reads of its start, and the files it leaves
+# what a new program gets beside the environment it is given: GNU readline's two, once pytest has imported it, and macOS's
+ADDED = ("LINES", "COLUMNS", "__CF_USER_TEXT_ENCODING")
+# what a stub reads of its start
 SAYS = """
 import json, os, sys
-print(json.dumps([sys.argv, os.path.realpath(os.getcwd()), sorted(os.environ.items()), __name__, __file__]))
+env = sorted((k, v) for k, v in os.environ.items() if k not in %r)
+print(json.dumps([sys.argv, os.path.realpath(os.getcwd()), env, __name__, __file__]))
 print("to stderr", file=sys.stderr)
-"""
+""" % (ADDED,)
 ENDS = {  # {name: (the stub's last lines, its exit code)}
     "at its end": ("", 0),
     "exit 0": ("sys.exit(0)", 0),
@@ -25,6 +28,7 @@ ENDS = {  # {name: (the stub's last lines, its exit code)}
     "exit 259": ("sys.exit(259)", 3),
     "exit with a text": ("sys.exit('no such mutant')", 1),
     "exit with an empty text": ("sys.exit('')", 1),
+    "its last words without a line end": ("sys.stderr.write('boom'); sys.exit(1)", 1),
     "an error": ("raise ValueError('boom')", 1),
 }
 
@@ -103,10 +107,12 @@ class Same(Case):
                 run(cwd=os.path.join(self.tmp, "gone"))
 
     def test_it_is_a_process_of_its_own_and_ends_when_its_session_is_stopped(self):
-        """as the engine stops a run at its time limit"""
+        """as the engine stops a run at its time limit; a handler some test before left in this process is not the stub's"""
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, lambda *_: sys.exit(143)))
         self.write("""
             import os, time
             print(os.getpid(), os.getsid(0), flush=True)
+            print("lost with it", end="")
             time.sleep(600)
             """)
         with _kit.forked_stub():
@@ -115,6 +121,7 @@ class Same(Case):
             self.assertEqual(proc.stdout.readline().split(), [str(proc.pid)] * 2)
             self.assertIsNone(proc.poll())  # Popen did not wait for its end
             os.killpg(proc.pid, signal.SIGTERM)
+            self.assertEqual(proc.stdout.read(), "")
         self.assertEqual(proc.returncode, -signal.SIGTERM)
 
 

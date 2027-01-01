@@ -140,6 +140,9 @@ def _run_here(code, argv, env):
         if env is not None:
             os.environ.clear()
             os.environ.update(env)
+        for sig in signal.valid_signals():  # an exec drops handlers, and a test before this one may have left one
+            if callable(signal.getsignal(sig)):
+                signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else signal.SIG_DFL)
         warnings.simplefilter("ignore")  # unittest turns on those a Python of its own keeps quiet
         sys.argv = argv
         sys.stdin, sys.stdout = open(0, closefd=False), open(1, "w", closefd=False)
@@ -156,6 +159,7 @@ def _run_here(code, argv, env):
             traceback.print_exc()
         main.clear()  # a file the stub left open is written out, as at a Python's end
         sys.stdout.flush()
+        sys.stderr.flush()
     finally:
         os._exit(rc & 0xFF)
 
