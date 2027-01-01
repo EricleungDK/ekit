@@ -1,0 +1,6 @@
+result = "Not a mistake: 75da82b6: a bug of the task, found by the first whole local run: two scenarios start an r3-local and waited for the machine's one R3 run; and R3's survivors in the same new code, a flush no test saw and a pool size that changes nothing"
+mistake = "a bug of the task, found by the first whole local run: two scenarios start an r3-local and waited for the machine's one R3 run; and R3's survivors in the same new code, a flush no test saw and a pool size that changes nothing"
+evidence = "https://github.com/EricleungDK/ekit/actions/runs/53122426046/job/164511748838"
+rounds = ["75da82b6c5a039dd67d8944c0cd1744ffcaddcd0"]
+date = "2027-01-01"
+branch = "claude/loop-375-steps-at-once"
