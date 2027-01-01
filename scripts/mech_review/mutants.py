@@ -38,7 +38,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
+from . import ended, mutant_copies, mutated_files, mutmut_apply, mutmut_results, mutmut_version, red, stryker_version
 from .gitio import Die, added_lines, git
 from .report import entry, finalize
 from .scan import PYTHON, lf_line, source_lines
@@ -672,7 +672,7 @@ def default_runner():
             except (OSError, ValueError) as e:  # red's split: the program's own errors env, the run's CannotStart
                 return red.start_failed(argv, cwd, e)
             try:
-                proc.wait(timeout=budget)
+                ended.wait(proc, budget)
                 rc = proc.returncode
             except subprocess.TimeoutExpired:
                 _stop(proc)

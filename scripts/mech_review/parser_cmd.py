@@ -32,7 +32,7 @@ import sys
 import tempfile
 import unicodedata
 
-from . import parser_provenance
+from . import ended, parser_provenance
 
 try:
     import resource  # POSIX: what the parser may write is bounded (#108 round 4)
@@ -455,7 +455,7 @@ def _printed(argv, path, text, timeout, extra_env):
             except (OSError, ValueError) as e:
                 raise ParserError(f"cannot run `{argv[0]}`: {getattr(e, 'strerror', None) or e}") from None
             try:
-                rc = proc.wait(timeout=timeout)
+                rc = ended.wait(proc, timeout)
             except subprocess.TimeoutExpired:
                 _kill(proc)
                 raise ParserError(f"timed out after {timeout}s") from None
