@@ -13,6 +13,16 @@ from unittest import mock
 import _kit
 from scripts.mech_review import adapter_file
 
+_FORKED = _kit.forked_stub()
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
+
 TS_FILE = os.path.join(_kit.ROOT, "scripts", "mech_review", "adapters", "ts.toml")
 MINI = os.path.join(_kit.ROOT, "tests", "fixtures", "adapters", "mini.toml")
 FX = os.path.join(_kit.ROOT, "tests", "fixtures")

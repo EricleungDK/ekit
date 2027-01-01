@@ -1,0 +1,6 @@
+result = "Not a mistake: 06c370b3defc49f0b86113cb4d298528132eae50: bugs of the new helper and its test that no local step shows: GNU readline and macOS add variables to a new program, and a handler left by another test shows only when all tests share one process"
+mistake = "bugs of the new helper and its test that no local step shows: GNU readline and macOS add variables to a new program, and a handler left by another test shows only when all tests share one process"
+evidence = "https://github.com/EricleungDK/ekit/actions/runs/53181009189"
+rounds = ["06c370b3defc49f0b86113cb4d298528132eae50"]
+date = "2027-01-01"
+branch = "claude/loop-383-forked-stub"

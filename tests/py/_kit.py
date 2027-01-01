@@ -15,7 +15,9 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import types
+import warnings
 
 # The repos these tests build are throwaway: no user or system git config reaches them (signing, hooks, templates).
 os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
@@ -109,6 +111,64 @@ def short_waits(start, asked, most=1):
         proc.wait = wait
         return proc
     return started
+
+
+class ForkedStub(subprocess.Popen):
+    """subprocess.Popen whose child runs the stub itself when the engine starts it, `[sys.executable, $MECH_TEST_STUB, ...]`
+    (red.stubbed): a process like any other, with the arguments, folder, environment, files and session asked for, but
+    forked from this one, with no exec. A new Python takes 20 ms to start, longer than any stub runs (#383). The stub
+    sees this process's modules, a test's patches of them too. Any other program is started as always."""
+
+    def __init__(self, args, *rest, **kw):
+        stub = os.environ.get("MECH_TEST_STUB")
+        if stub and list(args[:2]) == [sys.executable, stub] and os.path.isfile(stub):
+            with open(stub, encoding="utf-8") as f:
+                code = compile(f.read(), stub, "exec")
+            kw["preexec_fn"] = lambda: _run_here(code, list(args[1:]), kw.get("env"))
+        super().__init__(args, *rest, **kw)
+
+
+def _run_here(code, argv, env):
+    """In a forked child whose folder, outputs and session are set: code runs as `python3 argv...` runs it, and the
+    process ends with its exit code."""
+    rc = 1
+    try:
+        for fd in os.listdir("/dev/fd"):  # the last pipe Popen waits on too: it goes on here, as after an exec
+            if int(fd) > 2:
+                with contextlib.suppress(OSError):  # the one that read the list is closed by now
+                    os.close(int(fd))
+        if env is not None:
+            os.environ.clear()
+            os.environ.update(env)
+        for sig in signal.valid_signals():  # an exec drops handlers, and a test before this one may have left one
+            if callable(signal.getsignal(sig)):
+                signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else signal.SIG_DFL)
+        warnings.simplefilter("ignore")  # unittest turns on those a Python of its own keeps quiet
+        sys.argv = argv
+        sys.stdin, sys.stdout = open(0, closefd=False), open(1, "w", closefd=False)
+        sys.stderr = open(2, "w", buffering=1, errors="backslashreplace", closefd=False)
+        main = {"__name__": "__main__", "__file__": argv[0]}
+        try:
+            exec(code, main)
+            rc = 0
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else int(e.code is not None)
+            if rc and rc is not e.code:
+                print(e.code, file=sys.stderr)
+        except BaseException:
+            traceback.print_exc()
+        main.clear()  # a file the stub left open is written out, as at a Python's end
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(rc & 0xFF)
+
+
+def forked_stub():
+    """A patch for one test module: start it in setUpModule, stop it in tearDownModule. Not for a test of the start
+    itself (a program the OS refuses). Windows has no fork: a stub is a new Python there, as without the patch."""
+    from unittest import mock
+    return mock.patch.object(subprocess, "Popen", subprocess.Popen if WIN else ForkedStub)
 
 
 LONG = 30  # seconds: the shortest sleep of a stub that stands still. A limit as long would let it end by itself

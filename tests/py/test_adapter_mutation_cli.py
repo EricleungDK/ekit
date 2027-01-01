@@ -15,14 +15,17 @@ from unittest import mock
 import _kit
 
 _TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+_FORKED = _kit.forked_stub()
 
 
 def setUpModule():
     _TOOLS.start()
+    _FORKED.start()
 
 
 def tearDownModule():
     _TOOLS.stop()
+    _FORKED.stop()
 
 
 FX = os.path.join(_kit.ROOT, "tests", "fixtures", "mutation-reports")
