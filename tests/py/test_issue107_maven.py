@@ -10,14 +10,17 @@ from scripts.mech_review import report
 from test_adapter_mutation_cli import ELEMENTS, Case, adapter_text
 
 _TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+_FORKED = _kit.forked_stub()
 
 
 def setUpModule():
     _TOOLS.start()
+    _FORKED.start()
 
 
 def tearDownModule():
     _TOOLS.stop()
+    _FORKED.stop()
 
 
 GOAL_RESOLVE = ("[ERROR] Failed to execute goal on project calc: Could not resolve dependencies for project "

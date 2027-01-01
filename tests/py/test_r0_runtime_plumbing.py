@@ -16,14 +16,17 @@ from test_r3_cap import LISTED, STUB as CARGO_STUB, git
 from test_r0_runtime import HOST, MINIRUN, MINIRUN_FX, TESTS, SRC, Case, adapter_text, host_plan
 
 _TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+_FORKED = _kit.forked_stub()
 
 
 def setUpModule():
     _TOOLS.start()
+    _FORKED.start()
 
 
 def tearDownModule():
     _TOOLS.stop()
+    _FORKED.stop()
 
 
 OTHER = "linux" if HOST != "linux" else "macos"

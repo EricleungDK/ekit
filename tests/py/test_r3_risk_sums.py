@@ -6,9 +6,20 @@ import os
 import tempfile
 import unittest
 
+import _kit
 import test_r3_cap as cap
 import test_r3_risk_counts as counts
 from scripts.mech_review import comment
+
+_FORKED = _kit.forked_stub()
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
 
 N_MUTANTS = len(cap.PY_MUTANTS)  # 5
 

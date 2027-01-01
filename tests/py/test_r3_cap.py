@@ -13,6 +13,16 @@ import unittest
 
 import _kit
 
+_FORKED = _kit.forked_stub()
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
+
 STUB = r'''#!/usr/bin/env python3
 import json, os, re, sys
 args = sys.argv[1:]

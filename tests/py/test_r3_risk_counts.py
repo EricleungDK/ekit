@@ -13,6 +13,16 @@ import test_r3_unconfirmed as unconfirmed
 from scripts.mech_review import comment
 from scripts.mech_review.report import summarize
 
+_FORKED = _kit.forked_stub()
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
+
 # cap.PY_MUTANTS by class: branch 1 and 5, return 4, arithmetic 2, string 3; the cap of 3 takes 1, 5 and 4
 PY_CAP3 = {"branch": {"tested": 2, "total": 2}, "return": {"tested": 1, "total": 1},
            "arithmetic": {"tested": 0, "total": 1}, "string": {"tested": 0, "total": 1}}

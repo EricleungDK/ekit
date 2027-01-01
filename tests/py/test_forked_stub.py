@@ -1,0 +1,158 @@
+"""_kit.forked_stub (#383): the stand-in program of the engine's tests, MECH_TEST_STUB, runs in the forked child, without
+a new Python, and gives what a new Python gives. Each case runs one stub both ways and compares the two."""
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+
+import _kit
+
+# what a stub reads of its start, and the files it leaves
+SAYS = """
+import json, os, sys
+print(json.dumps([sys.argv, os.path.realpath(os.getcwd()), sorted(os.environ.items()), __name__, __file__]))
+print("to stderr", file=sys.stderr)
+"""
+ENDS = {  # {name: (the stub's last lines, its exit code)}
+    "at its end": ("", 0),
+    "exit 0": ("sys.exit(0)", 0),
+    "exit with nothing": ("sys.exit()", 0),
+    "exit 3": ("sys.exit(3)", 3),
+    "exit 259": ("sys.exit(259)", 3),
+    "exit with a text": ("sys.exit('no such mutant')", 1),
+    "exit with an empty text": ("sys.exit('')", 1),
+    "an error": ("raise ValueError('boom')", 1),
+}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = os.path.realpath(tmp.name)
+        self.stub = os.path.join(self.tmp, "stub.py")
+        env = mock.patch.dict(os.environ, {"MECH_TEST_STUB": self.stub})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def write(self, text):
+        with open(self.stub, "w", encoding="utf-8") as f:
+            f.write(textwrap.dedent(text))
+
+    def started(self, *args, program=None, **kw):
+        kw = {"cwd": self.tmp, "capture_output": True, "text": True, **kw}
+        return subprocess.run([sys.executable, program or self.stub, *args], **kw)
+
+    def forked(self, *args, **kw):
+        with _kit.forked_stub():
+            return self.started(*args, **kw)
+
+    def same(self, *args, **kw):
+        """the result of both ways, which is one"""
+        new, here = self.started(*args, **kw), self.forked(*args, **kw)
+        self.assertEqual((here.returncode, here.stdout), (new.returncode, new.stdout))
+        return here, new
+
+
+class Same(Case):
+    def test_its_arguments_folder_and_environment(self):
+        self.write(SAYS)
+        # with LC_ALL set, a new Python adds no LC_CTYPE of its own
+        for name, env in (("its own", {"ONLY": "this", "LC_ALL": "C.UTF-8", "PATH": os.environ["PATH"]}), ("the test's", None)):
+            with self.subTest(name):
+                here, new = self.same("run", "--re", "a b|ü", env=env)
+                self.assertIn('"run", "--re"', here.stdout)
+                self.assertEqual(here.stderr, new.stderr)
+
+    def test_each_way_to_end(self):
+        for name, (last, code) in ENDS.items():
+            with self.subTest(name):
+                self.write(SAYS + last)
+                here, new = self.same()
+                self.assertEqual(here.returncode, code)
+                # a new Python quotes the line of an error below its place, and the frames here are more
+                self.assertEqual(here.stderr.splitlines()[-1:], new.stderr.splitlines()[-1:])
+                self.assertEqual(here.stderr.splitlines()[0], "to stderr")
+
+    def test_more_output_than_a_pipe_holds_and_a_file_left_open(self):
+        self.write("""
+            import json, sys
+            left = open("left.txt", "w")
+            left.write("all of it")
+            json.load(open("list.json"))  # never closed, as the stubs do: no warning
+            print("x" * 300_000)
+            sys.stderr.write("y" * 300_000)
+            """)
+        with open(os.path.join(self.tmp, "list.json"), "w") as f:
+            f.write("[]")
+        here, new = self.same()
+        self.assertEqual((len(here.stdout), here.stderr == new.stderr == "y" * 300_000), (300_001, True), here.stderr[-400:])
+        os.remove(os.path.join(self.tmp, "left.txt"))
+        self.forked()
+        with open(os.path.join(self.tmp, "left.txt")) as f:
+            self.assertEqual(f.read(), "all of it")
+
+    def test_a_folder_that_is_gone(self):
+        self.write(SAYS)
+        for run in (self.started, self.forked):
+            with self.subTest(run.__name__), self.assertRaises(FileNotFoundError):
+                run(cwd=os.path.join(self.tmp, "gone"))
+
+    def test_it_is_a_process_of_its_own_and_ends_when_its_session_is_stopped(self):
+        """as the engine stops a run at its time limit"""
+        self.write("""
+            import os, time
+            print(os.getpid(), os.getsid(0), flush=True)
+            time.sleep(600)
+            """)
+        with _kit.forked_stub():
+            proc = subprocess.Popen([sys.executable, self.stub], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        with proc:
+            self.assertEqual(proc.stdout.readline().split(), [str(proc.pid)] * 2)
+            self.assertIsNone(proc.poll())  # Popen did not wait for its end
+            os.killpg(proc.pid, signal.SIGTERM)
+        self.assertEqual(proc.returncode, -signal.SIGTERM)
+
+
+class Where(Case):
+    """which starts are forked: a stub that runs here sees the modules of this test"""
+
+    def setUp(self):
+        super().setUp()
+        self.write("import sys\nprint('_kit' in sys.modules)\n")
+
+    def test_the_stub_needs_no_new_python_where_the_os_can_fork(self):
+        self.assertEqual(self.started().stdout, "False\n")
+        self.assertEqual(self.forked().stdout, f"{not _kit.WIN}\n")
+
+    def test_it_reads_the_stub_as_it_is_now(self):
+        self.forked()
+        self.write("print('a later one')\n")
+        self.assertEqual(self.forked().stdout, "a later one\n")
+
+    def test_any_other_program_is_started_as_always(self):
+        other = os.path.join(self.tmp, "other.py")
+        os.rename(self.stub, other)
+        self.assertEqual(self.forked(program=other).stdout, "False\n")
+        self.assertEqual(self.forked().returncode, 2)  # no stub there: Python says so
+        with mock.patch.dict(os.environ):
+            del os.environ["MECH_TEST_STUB"]
+            self.assertEqual(self.forked(program=other).stdout, "False\n")
+
+    def test_windows_keeps_its_own_start(self):
+        with mock.patch.object(_kit, "WIN", True):
+            self.assertEqual(self.forked().stdout, "False\n")
+
+    def test_the_patch_ends(self):
+        before = subprocess.Popen
+        with _kit.forked_stub():
+            pass
+        self.assertIs(subprocess.Popen, before)
+
+
+if __name__ == "__main__":
+    unittest.main()
