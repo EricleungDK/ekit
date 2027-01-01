@@ -1,9 +1,9 @@
-"""scripts/ci-local.py (#375): R3 works while the suite and the scenarios run, as the script runs it; what each step
-says, the verdict lines and the exit code are those of a run one step after the other.
+"""scripts/ci-local.py (#375): the suite and R3 are under way together, as the script runs them; what is printed and the
+exit code are those of a run one step after the other.
 
-test_ci_local's fake stands for every command. No clock tells what ran together: here R3's command ends only once the
-scenarios' has started, and the suite's only once R3's has."""
-import contextlib
+test_ci_local's fake stands for every command. No clock tells what ran together: here the suite's command and R3's each
+end only once the other one has started."""
+import io
 import os
 import runpy
 import subprocess
@@ -13,38 +13,37 @@ import unittest
 from unittest import mock
 
 import _kit
-from test_ci_local import AS_CI, HEAD, Fake, Tmp, ci
+from test_ci_local import Fake, Tmp, ci
 
 WAIT = 10  # seconds: what never comes fails the test, it does not hang it
 
 
 class Together(Fake):
-    """a Fake that notes when each step's command starts and ends. hold: r3 ends only when the scenarios have started
-    (or, with the scenarios left out, the suite), and the suite only when r3 has started"""
+    """a Fake that notes when each step's command starts and ends. hold: the suite and r3 wait for each other"""
 
-    def __init__(self, hold=True, last="scenarios", **answers):
+    def __init__(self, hold=True, **answers):
         super().__init__(**answers)
-        self.hold, self.last = hold, last
+        self.hold = hold
         self.seen = []  # "suite starts", "suite ends", ...
-        self.started = {step: threading.Event() for step in ("suite", "r3", "scenarios")}
+        self.started = {"suite": threading.Event(), "r3": threading.Event()}
         self.late = []  # the steps whose command waited in vain for the other one
 
-    def waits_for(self, kind):
-        return {"suite": "r3", "r3": self.last}.get(kind) if self.hold else None
-
     def __call__(self, argv, cwd=None, env=None):
-        before = len(self.kinds)
-        answer = super().__call__(argv, cwd, env)
-        kind = next(iter(self.kinds[before:]), None)
-        if kind in (None, "probe"):
-            return answer
-        self.seen.append(f"{kind} starts")
-        if kind in self.started:
+        kinds = []
+        for kind, program in (("mech", "mech-review.py"), ("suite", "tests/run.sh"), ("r3", "r3-local.py"),
+                              ("scenarios", "scenarios.py")):
+            if any(a.endswith(program) for a in argv):
+                kinds.append(kind)
+        for kind in kinds:
+            self.seen.append(f"{kind} starts")
+        for kind in set(kinds) & set(self.started):
             self.started[kind].set()
-        other = self.waits_for(kind)
-        if other and not self.started[other].wait(WAIT):
-            self.late.append(f"{kind} waited for {other}")
-        self.seen.append(f"{kind} ends")
+            other = {"suite": "r3", "r3": "suite"}[kind]
+            if self.hold and not self.started[other].wait(WAIT):
+                self.late.append(f"{kind} waited for {other}")
+        answer = super().__call__(argv, cwd, env)
+        for kind in kinds:
+            self.seen.append(f"{kind} ends")
         return answer
 
 
@@ -54,29 +53,27 @@ class AtOnce(Tmp):
         return _kit.run_cli(argv, main=lambda a: ci.main(a, run=fake, at_once=at_once))
 
     def same_as_in_turn(self, *extra, **answers):
-        """runs it both ways; (the exit code, the verdict lines), which both gave"""
-        both = [self.main(Together(hold=False, **answers), *extra, at_once=at_once) for at_once in (False, True)]
-        for stream in ("stdout", "stderr"):  # every line of it, whichever step's output came first
-            in_turn, together = (sorted(getattr(r, stream).splitlines()) for r in both)
-            self.assertEqual(together, in_turn)
-        in_turn, together = ((r.returncode, self.verdicts(r)) for r in both)
+        """runs it both ways and holds them to the same commands, exit code and output, line by line; what both gave"""
+        fakes = [Together(hold=False, **answers) for _ in range(2)]
+        in_turn, together = [self.main(fake, *extra, at_once=a) for fake, a in zip(fakes, (False, True))]
         self.assertEqual(together, in_turn)
+        self.assertEqual(*(sorted(fake.kinds) for fake in fakes))
         return together
 
-    def test_r3_is_under_way_while_the_suite_and_the_scenarios_run(self):
+    def test_the_suite_and_r3_are_under_way_together_after_mech_and_before_the_scenarios(self):
         fake = Together()
         r = self.main(fake)
         self.assertEqual((fake.late, r.returncode), ([], 0), r.stdout + r.stderr)
-        self.assertLess(fake.seen.index("suite ends"), fake.seen.index("scenarios starts"))  # those two in turn
+        self.assertEqual(fake.seen[:2], ["mech starts", "mech ends"])  # it and r3 both prune the checkout's worktrees
+        self.assertEqual(sorted(fake.seen[2:6]), ["r3 ends", "r3 starts", "suite ends", "suite starts"])
+        self.assertEqual(fake.seen[6:], ["scenarios starts", "scenarios ends"])  # some take r3-local's machine lock
 
-    def test_r3_starts_only_when_the_mech_step_has_ended(self):
-        # both add and prune worktrees of this checkout
+    def test_the_two_named_alone_are_under_way_together_too(self):
         fake = Together()
-        self.main(fake)
-        self.assertEqual(fake.seen[:2], ["mech starts", "mech ends"])
-        self.assertEqual(sorted(fake.kinds), ["mech", "probe", "r3", "scenarios", "suite"])  # each command once
+        r = self.main(fake, "--step", "suite", "--step", "r3")
+        self.assertEqual((fake.late, r.returncode), ([], 0), r.stdout + r.stderr)
 
-    def test_the_script_itself_runs_them_at_once(self):
+    def test_the_script_itself_runs_them_together(self):
         fake = Together()
 
         def run(argv, cwd=None, env=None, **_):
@@ -88,20 +85,7 @@ class AtOnce(Tmp):
         r = _kit.run_cli(["--repo", self.tmp, "--base", "main"], main=script)
         self.assertEqual((fake.late, r.returncode), ([], 0), r.stdout + r.stderr)
 
-    def test_the_verdict_lines_come_in_cis_order_and_each_steps_output_under_its_own_name(self):
-        r = self.main(Together())
-        self.assertEqual(self.verdicts(r), [
-            f"mech: passed: all pass {HEAD}",
-            "suite: passed: Ran 4 tests in 0.1s (Python 3.14)",
-            f"r3: passed: all pass {HEAD}",
-            "scenarios: passed: 2/2 scenarios" + AS_CI,
-        ])
-        lines = r.stdout.splitlines()
-        self.assertEqual([l for l in lines if l.startswith("==")], ["== mech", "== suite", "== scenarios", "== r3"])
-        self.assertEqual(lines[lines.index("== r3") + 1:][:3],
-                         [f"all pass {HEAD}", "R3 pass (3/3 tested)", "merged: not kept"])
-
-    def test_a_step_that_fails_or_cannot_run_reads_as_it_does_in_turn(self):
+    def test_it_prints_what_a_run_one_step_after_the_other_prints(self):
         red_suite = (1, "mech-modules.test.sh\n  FAIL x\n", "Ran 4 tests in 0.1s\n\nFAILED (failures=1)\n")
         for name, answers, code in (
                 ("all pass", {}, 0),
@@ -111,30 +95,40 @@ class AtOnce(Tmp):
                 ("no uv", {"probe": (127, "", "uv: not found\n")}, 1),
                 ("a scenario fails", {"scenarios": (1, "FAIL a: exit 1\nFAIL: 0/1 scenarios\n", "")}, 1)):
             with self.subTest(name):
-                got, verdicts = self.same_as_in_turn(**answers)
-                self.assertEqual((got, len(verdicts)), (code, 4))
+                r = self.same_as_in_turn(**answers)
+                self.assertEqual((r.returncode, len(self.verdicts(r))), (code, 4))
 
     def test_only_the_steps_named_run(self):
-        for steps in (["r3"], ["suite"], ["scenarios"], ["mech", "r3"], ["r3", "suite"], ["scenarios", "suite"]):
+        for steps in (["r3"], ["suite"], ["mech", "r3"], ["r3", "suite"], ["scenarios", "suite"]):
             with self.subTest(steps):
-                extra = [x for s in steps for x in ("--step", s)]
-                _, verdicts = self.same_as_in_turn(*extra)
-                self.assertEqual([v.split(":")[0] for v in verdicts],
+                r = self.same_as_in_turn(*[x for s in steps for x in ("--step", s)])
+                self.assertEqual([v.split(":")[0] for v in self.verdicts(r)],
                                  [s for s in ("mech", "suite", "r3", "scenarios") if s in steps])
 
-    def test_r3_and_the_suite_alone_run_at_once_too(self):
-        fake = Together(last="suite")
-        r = self.main(fake, "--step", "suite", "--step", "r3")
-        self.assertEqual((fake.late, r.returncode), ([], 0), r.stdout + r.stderr)
+    def test_a_steps_name_is_out_before_its_command_starts(self):
+        """a run of many minutes, its output in a file: the name says which step it is in"""
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw)  # keeps what is written until it is flushed
+        named = []
 
-    def test_an_error_in_another_step_ends_the_run_and_not_before_r3_did(self):
+        class Reads(Fake):
+            def __call__(self, argv, cwd=None, env=None):
+                before = len(self.kinds)
+                answer = super().__call__(argv, cwd, env)
+                named.extend((kind, f"== {kind}\n" in raw.getvalue().decode()) for kind in self.kinds[before:])
+                return answer
+        with mock.patch.object(sys, "stdout", out):
+            ci.main(["--repo", self.tmp, "--base", "main"], run=Reads())
+        self.assertEqual(named, [("mech", True), ("probe", False), ("suite", True), ("r3", True), ("scenarios", True)])
+
+    def test_an_error_in_the_suite_step_ends_the_run_once_r3_has_ended(self):
         class Broken(Together):
             def __call__(self, argv, cwd=None, env=None):
                 if argv[:2] == ["uv", "run"]:
                     raise ZeroDivisionError
                 return super().__call__(argv, cwd, env)
         fake = Broken(hold=False)
-        with self.assertRaises(ZeroDivisionError), contextlib.redirect_stdout(None):
+        with self.assertRaises(ZeroDivisionError):
             self.main(fake)
         self.assertEqual(fake.seen, ["mech starts", "mech ends", "r3 starts", "r3 ends"])
 

@@ -1038,9 +1038,9 @@ python3 -I scripts/r3-local.py --base origin/main --stack python --test-paths 't
 - Output: merged summary, R3 status (`tested/total`), each shard's note and wall time, the fail entries, each unconfirmed survivor (`unconfirmed <id> <file>:<line> <problem>`); results in `<env-dir>/out/` (without `--env-dir` removed, as output says). Tests head commit, not uncommitted changes.
 - Exit 0: no fail entry, no unconfirmed survivor. 1: fail entry or unconfirmed survivor (the merged result exits 0 here, this run does not, so it is never read as `0 MISSED`). 2: setup failed, usage or git error, env dir in use by another run, a step gave no usable result, native Windows, machine lock path holding no plain file this run can open or lock. 3: waited past `--wait-limit` (R3 not run).
 
-ekit's own development (not part of the plugin): `python3 scripts/ci-local.py --base origin/main [--head-branch NAME] [--r3-env-dir DIR] [--step NAME ...] [--unrunnable-ok]` runs what CI runs on ekit's PRs, with inputs of `mech-review-self.yml`:
+ekit's own development (not part of the plugin): `python3 scripts/ci-local.py --base origin/main [--head-branch NAME] [--r3-env-dir DIR] [--step NAME ...] [--unrunnable-ok]` runs what CI runs on ekit's PRs, in CI's order, with inputs of `mech-review-self.yml`:
 
-- Order (#375): `mech` alone, then `r3`, with `suite` and after it `scenarios` running while it works. `r3` begins with the whole suite one test after the other, which leaves the other CPUs idle. Its output comes last; the step lines at the end are in CI's order.
+- `suite` and `r3` start together (#375): `r3` begins with the whole suite one test after the other, which leaves the other CPUs idle. `mech` runs before them (it and `r3` both add and prune worktrees of the checkout), `scenarios` after them (some start an `r3-local.py`, one at a time on a machine).
 - `mech`: `mech-review.py all` with the checkout's own engine (beside the script, never an installed copy), `--stack python`, both test paths, `--protected-paths '.github/**'`, `--r0` with fresh temp dir (R0's runtime half, as `red-first` runs it on cache miss), `--agent-prefix '*'` (local branch names differ from the PR's).
 - `suite`: `bash tests/run.sh`, tests workflow's `suite` job: every `tests/*.test.sh`, `tests/py`'s unittests among them (`py.test.sh`), on CI's Python 3.14 (first on `PATH`) via `uv run --no-project` (a `uv.lock` or `.venv` the run leaves in the repo fails the step).
   - Each failing test file gets a `FAIL` line: `suite: failed: Ran 2835 tests, FAIL in mech-modules.test.sh (Python 3.14)`.
@@ -1088,7 +1088,7 @@ Each step ends `<step>: passed|failed|not run here: <detail>`.
 - Exit 0 every step passed, 1 a step failed or did not run here, 2 usage or base not a commit (no step ran).
 - Runs as root in a cloud session as is. No other OS simulated: macOS job stays CI's.
 
-`--step NAME` (repeatable: `mech`, `suite`, `r3`, `scenarios`) runs only those steps, whatever order they are named in.
+`--step NAME` (repeatable: `mech`, `suite`, `r3`, `scenarios`) runs only those steps, in CI's order.
 
 - When the base's diff to HEAD (`git diff --name-only base...HEAD`: from merge base, the range mech and r3 test) changes a file under `scripts/`, a run leaving a step out ends with one more line naming each left-out step in CI's order: `not run here for this base: r3, scenarios (left out by --step; a change under scripts/ runs every step: verification debt)`;
   - so does a diff git cannot read (`the change could not be read (<git's error>), so it may be under scripts/`).
