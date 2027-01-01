@@ -154,7 +154,9 @@ def early_limits():
             proc.wait = wait
             return proc
 
-        with mock.patch.object(subprocess, "Popen", started), mock.patch.dict(os.environ, STANDS_STILL=early.file):
+        # the engine's wait (ended.py) asks the OS first: refused, it is Python's own, the one watched here
+        with mock.patch.object(subprocess, "Popen", started), mock.patch.dict(os.environ, STANDS_STILL=early.file), \
+                mock.patch.object(os, "pidfd_open", mock.Mock(side_effect=OSError), create=True):
             yield early
 
 
