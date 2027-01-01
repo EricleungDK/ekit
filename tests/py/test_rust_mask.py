@@ -1,5 +1,6 @@
 """What stack.mask blanks of a Rust text: comments and the nested ones in them, strings, raw strings and char literals. A
 lifetime, a label and the code stay, and so do the line ends and the length."""
+import tracemalloc
 import unittest
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
@@ -14,7 +15,7 @@ class Mask(unittest.TestCase):
                 self.assertEqual(stack.mask(text), want.replace(".", " "))
 
     def test_a_line_comment_ends_before_its_line_end(self):
-        self.same(("a//b\nc", "a...\nc"), ("//\"\n'a'", "...\n..."), ("a//b", "a..."), ("a/b", "a/b"), ("", ""))
+        self.same(("a//b\nc", "a...\nc"), ("//\"\n'a'", "...\n..."), ("a//b", "a..."), ("a/b", "a/b"), ("", ""), ("XxX", "XxX"))
 
     def test_a_block_comment_ends_with_the_ones_nested_in_it(self):
         self.same(("a/*b*/c", "a.....c"), ("/*a/*b*/c*/d", "...........d"), ("/*/*/**/*/*/a*/", "............a*/"),
@@ -38,6 +39,17 @@ class Mask(unittest.TestCase):
         self.same(("'a'b", "...b"), ("'''b", "...b"), ("'\"'b", "...b"), ("'\n'b", ".\n.b"), (r"'\''b", "....b"),
                   (r"'\\'b", "....b"), (r"'\u{1F}'b", "........b"), ("<'a, 'b>", "<'a, 'b>"), ("'ab'c'", "'ab..."),
                   ("'a: loop", "'a: loop"), ("'a", "'a"), ("'", "'"), ("'\\", ".."), ("'\\n", "..."), ("'\\nb", "...."))
+
+    def test_a_long_literal_needs_no_memory_for_each_of_its_characters(self):
+        # the list of the characters and the text joined again: 9 bytes each
+        for name, body in (("plain", "a" * 200000), ("escapes", "\\n" * 100000)):
+            with self.subTest(name):
+                text = f'a"{body}"b'
+                tracemalloc.start()
+                self.addCleanup(tracemalloc.stop)
+                self.assertEqual(stack.mask(text), "a" + " " * 200002 + "b")
+                self.assertLess(tracemalloc.get_traced_memory()[1], 20 * len(text))
+                tracemalloc.stop()
 
 
 if __name__ == "__main__":

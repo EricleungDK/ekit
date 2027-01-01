@@ -78,10 +78,12 @@ R3Tool = namedtuple("R3Tool", "kind packages env mutants_cmd")
 RESULT = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed")
 RUST_LISTED = re.compile(r"^(\S+): test$", re.M)
 BUILD = re.compile(r"could not compile|error\[E\d{4}\]")
-RAW = re.compile(r'(?:br|cr|r)(#*)"')
-# a string, or a char literal: an escape's first character is never its closing quote, and with no closing quote either
-# one runs to the text's end. A lifetime or label ('a with no quote after it) is neither
-LITERAL = re.compile(r""""(?:\\.|[^"\\])*["\\]?|'(?:\\(?:.[^']*'?)?|.')""", re.S)
+RAW = re.compile(r'(?<!\w)(?:br|cr|r)(#*)"')
+RAW_FIRST = "rbc"  # RAW's first letters: no other character is worth a try
+# where a string ends, and the escapes in it, which hide a quote; a char literal: an escape's first character is never
+# its closing quote, and with no closing quote it runs to the text's end
+STRING_MARK = re.compile(r'\\.|"', re.S)
+CHAR = re.compile(r"'(?:\\(?:.[^']*'?)?|.')", re.S)
 COMMENT_MARK = re.compile(r"/\*|\*/")
 FN = re.compile(r'((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)')
 ATTR_START = re.compile(r"#!?\[")
@@ -121,9 +123,18 @@ def _comment_end(text, i):
     depth = 0
     for m in COMMENT_MARK.finditer(text, i):
         depth += 1 if m.group() == "/*" else -1
-        if not depth:
+        if depth < 1:
             return m.end()
     return len(text)
+
+
+def _literal_end(text, i):
+    """past the string or char literal that opens at i, or the text's end when it is not closed. None for the quote of a
+    lifetime or label: no quote closes it."""
+    if text[i] == "'":
+        m = CHAR.match(text, i)
+        return m and m.end()
+    return next((m.end() for m in STRING_MARK.finditer(text, i + 1) if m.group() == '"'), len(text))
 
 
 def mask(text):
@@ -149,15 +160,13 @@ def mask(text):
             j = _comment_end(text, i)
             blank(i, j)
             i = j
-        elif c in "rbc" and not _ident(text[i - 1:i]) and RAW.match(text, i):
-            m = RAW.match(text, i)
+        elif c in RAW_FIRST and (m := RAW.match(text, i)):
             close = '"' + m.group(1)
             j = text.find(close, m.end())
             j = n if j < 0 else j + len(close)
             blank(i, j)
             i = j
-        elif c in "\"'" and LITERAL.match(text, i):
-            j = LITERAL.match(text, i).end()
+        elif c in "\"'" and (j := _literal_end(text, i)):
             blank(i, j)
             i = j
         else:
