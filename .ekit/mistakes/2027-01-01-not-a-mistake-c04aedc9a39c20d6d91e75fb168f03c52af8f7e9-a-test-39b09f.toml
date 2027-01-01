@@ -1,0 +1,6 @@
+result = "Not a mistake: c04aedc9a39c20d6d91e75fb168f03c52af8f7e9: a test on main read the day at import and compared it after midnight UTC, and CI's baseline ran across it"
+mistake = "a test on main read the day at import and compared it after midnight UTC, and CI's baseline ran across it"
+evidence = "https://github.com/EricleungDK/ekit/actions/runs/53058746337/job/164298366735"
+rounds = ["c04aedc9a39c20d6d91e75fb168f03c52af8f7e9"]
+date = "2027-01-01"
+branch = "claude/loop-372-four-splits"

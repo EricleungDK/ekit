@@ -64,6 +64,28 @@ class TestSummary(unittest.TestCase):
         self.assertEqual(report.summarize("abc", dict(every, D={"status": "fail", "note": ""}), []),
                          "fail abc (0 fail, 0 confirm; ran: R1 R2 R3 R4 D)")
 
+    def test_each_status_is_named_after_the_checks_that_ran_in_a_fixed_order(self):
+        checks = dict(self.checks(R1="pass", R2="n/a"), R0={"status": "unproven", "note": ""},
+                      R3={"status": "partial", "note": "", "tested": 3, "total": 8})
+        self.assertEqual(report.summarize("abc", checks, []),
+                         "pass abc (0 fail, 0 confirm; ran: R0 R1 R3; partial: R3 (3/8); unproven: R0; skipped: R4; n/a: R2)")
+
+    def test_several_checks_with_one_status_are_listed_with_single_spaces(self):
+        for status, shown in (("unproven", "ran: R1 R2 R3 R4; unproven: R2 R4"), ("skipped", "ran: R1 R3; skipped: R2 R4"),
+                              ("n/a", "ran: R1 R3; n/a: R2 R4"), ("partial", "ran: R1 R2 R3 R4; partial: R2 R4")):
+            checks = dict(self.checks(R1="pass", R3="pass"), R2={"status": status}, R4={"status": status})
+            self.assertEqual(report.summarize("abc", checks, []), f"pass abc (0 fail, 0 confirm; {shown})")
+
+    def test_a_partial_check_with_no_list_of_mutants_shows_a_question_mark(self):
+        checks = dict(self.checks(R1="pass", R2="pass", R4="pass"), R3={"status": "partial", "tested": 0, "total": None})
+        self.assertEqual(report.summarize("abc", checks, []),
+                         "pass abc (0 fail, 0 confirm; ran: R1 R2 R3 R4; partial: R3 (0/?))")
+
+    def test_waived_entries_are_counted_apart(self):
+        entries = [{"severity": s} for s in ("fail", "waived", "confirm", "waived", "waived", "confirm")]
+        self.assertEqual(report.summarize("abc", self.checks(R2="fail"), entries),
+                         "fail abc (1 fail, 2 confirm, 3 waived; ran: R2; skipped: R1 R3 R4)")
+
 
 class Repo:
     """a throwaway git repo: one commit on `main`, then branch `feat` checked out; its state in a temp EKIT_STATE"""

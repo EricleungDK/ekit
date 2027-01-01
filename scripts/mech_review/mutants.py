@@ -592,7 +592,12 @@ def verdict(mo, rc, text, adapter, test_globs, wall_s=None, project_dir=".", tim
             check["timing"] = timing
         return check, ents
 
-    base = _baseline(doc)
+    return (_cut_short(rc, done, _baseline(doc), tested, total, missed, entries, timeout_s, skipped_baseline)
+            or _ended(rc, done, doc, tested, total, counts, missed, entries, text))
+
+
+def _cut_short(rc, done, base, tested, total, missed, entries, timeout_s, skipped_baseline):
+    """verdict's answer when the budget killed the run or its baseline did not pass; None for any other exit code."""
     if rc == "timeout":
         shown = f"{tested}/{total if total is not None else '?'}"
         if base is None and not skipped_baseline:  # killed before the baseline ended: no mutant ran
@@ -608,6 +613,10 @@ def verdict(mo, rc, text, adapter, test_globs, wall_s=None, project_dir=".", tim
             finalize([entry("R3", "", 0, "baseline", "agent-fixable", "fail", "baseline tests fail at head: mutants not run",
                             "fix the failing tests first: mutation needs an unmutated tree that passes",
                             "a mutation check that did not run")])[0]])
+
+
+def _ended(rc, done, doc, tested, total, counts, missed, entries, text):
+    """verdict's answer when the run came to its end: its outcomes, none written, or an exit code it does not know."""
     if rc in (0, 2, 3):
         if doc is None:
             if rc == 0 and not total:
