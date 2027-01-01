@@ -79,6 +79,10 @@ RESULT = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed")
 RUST_LISTED = re.compile(r"^(\S+): test$", re.M)
 BUILD = re.compile(r"could not compile|error\[E\d{4}\]")
 RAW = re.compile(r'(?:br|cr|r)(#*)"')
+# a string, or a char literal: an escape's first character is never its closing quote, and with no closing quote either
+# one runs to the text's end. A lifetime or label ('a with no quote after it) is neither
+LITERAL = re.compile(r""""(?:\\.|[^"\\])*["\\]?|'(?:\\(?:.[^']*'?)?|.')""", re.S)
+COMMENT_MARK = re.compile(r"/\*|\*/")
 FN = re.compile(r'((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)')
 ATTR_START = re.compile(r"#!?\[")
 ASSERT = re.compile(r"\b(\w*assert\w*)!\s*[(\[{]")
@@ -112,6 +116,16 @@ def _ident(ch):
     return ch.isalnum() or ch == "_"
 
 
+def _comment_end(text, i):
+    """past the block comment that opens at i and those nested in it, or the text's end when it is not closed."""
+    depth = 0
+    for m in COMMENT_MARK.finditer(text, i):
+        depth += 1 if m.group() == "/*" else -1
+        if not depth:
+            return m.end()
+    return len(text)
+
+
 def mask(text):
     """blank comments (nested block comments too) and literal contents; newlines and length kept.
     Strings may span lines. Char literals are told apart from lifetimes by the closing quote."""
@@ -132,43 +146,22 @@ def mask(text):
             blank(i, j)
             i = j
         elif c == "/" and text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
+            j = _comment_end(text, i)
             blank(i, j)
             i = j
-        elif c in "rbc" and (i == 0 or not _ident(text[i - 1])) and RAW.match(text, i):
+        elif c in "rbc" and not _ident(text[i - 1:i]) and RAW.match(text, i):
             m = RAW.match(text, i)
             close = '"' + m.group(1)
             j = text.find(close, m.end())
             j = n if j < 0 else j + len(close)
             blank(i, j)
             i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            j = min(j + 1, n)
+        elif c in "\"'" and LITERAL.match(text, i):
+            j = LITERAL.match(text, i).end()
             blank(i, j)
             i = j
-        elif c == "'":
-            if text.startswith("\\", i + 1):
-                j = text.find("'", i + 3)
-                j = n if j < 0 else j + 1
-                blank(i, j)
-                i = j
-            elif i + 2 < n and text[i + 2] == "'":
-                blank(i, i + 3)
-                i += 3
-            else:
-                i += 1  # lifetime or label
         else:
-            i += 1
+            i += 1  # code, and the quote of a lifetime or label
     return "".join(out)
 
 

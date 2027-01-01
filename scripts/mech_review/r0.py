@@ -848,6 +848,24 @@ def _workflow_texts(repo, sha):
     return {p: (raw or b"").decode(errors="replace") for p, raw in found.items()}
 
 
+def _loosened_jobs(p, b, h, bl, hl, closed):
+    """[item] of each limit a caller job of the workflow p loosens (b, h: its two texts; bl, hl: their caller_limits,
+    of the same jobs), or closed when a value that changed is not a whole number."""
+    mine = []
+    for job in sorted(bl):
+        bj, hj = bl[job], hl[job]
+        for key in WF_LIMITS:
+            bv, hv = bj.get(key, LIMITS[key][1]), hj.get(key, LIMITS[key][1])
+            if bv is UNSURE or hv is UNSURE:
+                if (bv is UNSURE) != (hv is UNSURE) or _raw_differs(b, h, key):
+                    return closed
+                continue
+            way = LIMITS[key][0]
+            if (hv < bv) if way == "lower" else (hv > bv):
+                mine.append(f"`{key}` {bv} -> {hv} in {p}, job `{job}`")
+    return mine
+
+
 def _workflow_items(repo, mb, head):
     """[(workflow path, [item])]: the loosened caller limits of mb..head, fail closed. Only workflow files that differ between the two sides and
     mention mech-review.yml on either side are read; per job, a limit missing on a side reads its default. A file the
@@ -866,24 +884,10 @@ def _workflow_items(repo, mb, head):
             out.append((p, closed))
             continue
         if b is None or h is None or set(bl) != set(hl):  # no partner: compare nothing, unless no limit is set at all
-            if any(v for side in (bl, hl) for v in side.values()):
+            if any([*bl.values(), *hl.values()]):
                 out.append((p, closed))
             continue
-        mine = []
-        for job in sorted(bl):
-            bj, hj = bl[job], hl[job]
-            for key in WF_LIMITS:
-                bv, hv = bj.get(key, LIMITS[key][1]), hj.get(key, LIMITS[key][1])
-                if bv is UNSURE or hv is UNSURE:
-                    if (bv is UNSURE) != (hv is UNSURE) or _raw_differs(b, h, key):
-                        mine = closed
-                        break
-                    continue
-                way = LIMITS[key][0]
-                if (hv < bv) if way == "lower" else (hv > bv):
-                    mine.append(f"`{key}` {bv} -> {hv} in {p}, job `{job}`")
-            if mine is closed:
-                break
+        mine = _loosened_jobs(p, b, h, bl, hl, closed)
         if mine:
             out.append((p, mine))
     return out

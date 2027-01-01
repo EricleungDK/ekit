@@ -25,17 +25,14 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/mutants.py Mutmut._check": 84,
             "scripts/mech_review/mutants.py Stryker.check": 78,
             "scripts/mech_review/mutants.py retry_survivors": 41,
-            "scripts/mech_review/r0.py _workflow_items": 26,
             "scripts/mech_review/r0.py editing": 62,
             "scripts/mech_review/r0.py static": 54,
             "scripts/mech_review/r2.py _renames": 37,
             "scripts/mech_review/scan.py Lexer.mask": 27,
             "scripts/mech_review/scan.py Lexer.parse_shape": 43,
             "scripts/mech_review/stack.py js_scan": 49,
-            "scripts/mech_review/stack.py mask": 27,
             "scripts/mech_review/stack_plan.py parse": 39,
             "scripts/mech_review/sweep.py run": 49,
-            "scripts/task-verify.py main": 27,
         }
         found = scoreboard.functions(CHECKOUT)
         over = [f"{name}: {n}, its limit is {limits.get(name, scoreboard.LIMIT)}" for name, n in found.items()
