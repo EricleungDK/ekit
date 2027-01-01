@@ -150,6 +150,25 @@ class Where(Case):
             del os.environ["MECH_TEST_STUB"]
             self.assertEqual(self.forked(program=other).stdout, "False\n")
 
+    def test_a_modules_own_stand_in_is_forked_and_mech_test_stub_then_is_not(self):  # #386: samples.py's engines
+        class Own(_kit.ForkedStub):
+            @staticmethod
+            def stub(args):
+                return args[2:] if args[1:2] == ["-I"] else []
+        own = os.path.join(self.tmp, "own.py")
+        with open(own, "w", encoding="utf-8") as f:
+            f.write(SAYS + "print('_kit' in sys.modules)\nsys.exit(3)\n")
+        env = {"ONLY": "this", "LC_ALL": "C.UTF-8", "PATH": os.environ["PATH"]}
+        argv = {"args": [sys.executable, "-I", own, "all", "--r0", "a b"], "cwd": self.tmp, "env": env, "capture_output": True,
+                "text": True}
+        new = subprocess.run(**argv)
+        with _kit.forked_stub(Own):
+            here, stub = subprocess.run(**argv), self.started()
+        self.assertEqual((new.stdout.splitlines()[1], here.stdout.splitlines()[1]), ("False", str(not _kit.WIN)))
+        self.assertEqual((here.returncode, here.stdout.splitlines()[0], here.stderr),
+                         (new.returncode, new.stdout.splitlines()[0], new.stderr))
+        self.assertEqual((here.returncode, stub.stdout), (3, "False\n"))
+
     def test_windows_keeps_its_own_start(self):
         with mock.patch.object(_kit, "WIN", True):
             self.assertEqual(self.forked().stdout, "False\n")

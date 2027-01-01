@@ -1,0 +1,6 @@
+result = "Not a mistake: 6764c449ef628f0ced54b51b38d40ab1d41bbd29: a gap in the change that only breaks put in by hand show, which is the review's step: no test of this module started the engine for real any more"
+mistake = "a gap in the change that only breaks put in by hand show, which is the review's step: no test of this module started the engine for real any more"
+evidence = "https://github.com/EricleungDK/ekit/pull/387"
+rounds = ["6764c449ef628f0ced54b51b38d40ab1d41bbd29"]
+date = "2027-01-01"
+branch = "claude/loop-386-no-new-python"

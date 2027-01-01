@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import _kit
 
@@ -117,12 +118,12 @@ class RustCap(unittest.TestCase):
         with open(self.list_path, "w") as f:
             json.dump(ms, f)
 
-    def cli(self, *args, rc=(0, 1), **env):
-        e = dict(os.environ, MECH_TEST_STUB=self.stub, STUB_LOG=self.log, STUB_LIST=self.list_path, **env)
+    def cli(self, *args, rc=(0, 1), start=_kit.run_cli, **env):
+        e = dict(MECH_TEST_STUB=self.stub, STUB_LOG=self.log, STUB_LIST=self.list_path, **env)
         open(self.log, "w").close()
-        p = subprocess.run([sys.executable, "-I", os.path.join(_kit.SCRIPTS, "mech-review.py"), *args, "--repo", self.repo,
-                            "--base", "HEAD~1", "--head", "HEAD", "--stack", "rust", "--test-paths", "tests/**"],
-                           env=e, capture_output=True, text=True)
+        with mock.patch.dict(os.environ, e):
+            p = start([*args, "--repo", self.repo, "--base", "HEAD~1", "--head", "HEAD", "--stack", "rust",
+                       "--test-paths", "tests/**"])
         self.assertIn(p.returncode, rc, p.stderr)
         return json.loads(p.stdout) if p.returncode in (0, 1) else None
 
@@ -150,6 +151,19 @@ class TestRustCap(RustCap):
         self.assertEqual((r3["status"], r3["tested"], r3["total"]), ("partial", 4, 7))
         self.assertIn("partial: R3 (4/7)", env["summary"])
         self.assertEqual(self.picked(), names(RISK_ORDER[:4]))
+
+    def test_an_engine_started_as_ci_starts_it_says_the_same(self):  # #386: the other tests call it in this process
+        def started(argv):
+            return subprocess.run([sys.executable, "-I", os.path.join(_kit.SCRIPTS, "mech-review.py"), *argv],
+                                  capture_output=True, text=True)
+        said = []
+        for start in (started, _kit.run_cli):
+            env = self.cli("mutants", "--max-mutants", "4", start=start)
+            self.assertEqual(self.picked(), names(RISK_ORDER[:4]))
+            env["checks"]["R3"].pop("timing")
+            said.append(env)
+        self.assertEqual(*said)
+        self.assertEqual(said[0]["checks"]["R3"]["status"], "partial")
 
     def test_the_same_mutants_are_picked_on_every_run_whatever_the_tools_order(self):
         self.cli("mutants", "--max-mutants", "4")
