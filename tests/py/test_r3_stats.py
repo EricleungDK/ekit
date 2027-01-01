@@ -61,7 +61,7 @@ class StatsMutmut(Timed):
     (stats_runs counts them) and saves the file; the baseline's suite run writes its JUnit time."""
 
     def __init__(self, statuses, version="mutmut, version 3.8.1", mark="shard", env=ENV, env_rc=0, **kw):
-        super().__init__(statuses, Clock(), {"list": LIST_S, "run": 1, "suite": 1}, **kw)
+        super().__init__(statuses, Clock(), {"list": LIST_S, "run": 1, "suite": 1, "targeted": 1}, **kw)
         self.version, self.mark, self.env, self.env_rc, self.stats_runs, self.loaded = version, mark, env, env_rc, 0, []
         self.probes = []
 

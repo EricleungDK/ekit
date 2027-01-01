@@ -1834,10 +1834,41 @@ def _touched_first(runner, rv, files, cmd, version):
     return run
 
 
+def _list_mutants(runner, argv, crate, budget):
+    """(rc, text, a clause for the note, or "") of the baseline's listing (argv). One whose tests fail (_clean_failed) runs
+    once more (#374), so that one flaky test does not leave every shard without its stats: when the budget left (seconds,
+    or None) holds another run of what the failed one took, and the tests pytest recorded as failed pass alone (a red suite
+    costs that short run, no second listing). Without a second listing that ends as one, the first one's end stands."""
+    t0 = time.monotonic()
+    rc, text = _mutmut_run(runner, argv, crate, budget)
+    took = time.monotonic() - t0
+    spare = _left(budget, t0) - took  # what the failed tests may take, so that a listing still fits after them
+    failed = failed_tests(crate, text) if spare > 0 and _clean_failed(rc, text) else []
+    if failed and _passes(runner, SUITE + failed, crate, min(spare, took + SUITE_FLOOR)):
+        again, retried = _mutmut_run(runner, argv, crate, budget and _left(budget, t0))
+        if again != "timeout" and not _run_stopped(again, retried, (EARLY, NO_MATCH)):
+            diag_output("mutmut", "clean run failed once, retry passed", text)
+            return again, retried, f"; the listing's clean run failed ({_named(failed)}), its retry passed"
+    return rc, text, ""
+
+
+def _passes(runner, cmd, crate, limit):
+    """True when the tests cmd runs pass in crate; not when they cannot start (a test's name past the OS's limit)"""
+    try:
+        return runner(cmd, crate, limit)[0] == 0
+    except red.CannotStart:
+        return False
+
+
+def _left(budget, t0):
+    """the seconds left of budget, counted from t0; no end to them without one (None)"""
+    return math.inf if budget is None else budget - (time.monotonic() - t0)
+
+
 def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
-    """(the suite's test seconds, mutants on changed lines) in the worktree wt at head, or why not (a str). files: the
-    changed production files under project-dir (repo-root paths). stats_out (#130): where the listing's stats go, with
-    their key, for the shards."""
+    """(the suite's test seconds, mutants on changed lines, the note's clause on a listing that ran twice, or "") in the
+    worktree wt at head, or why not (a str). files: the changed production files under project-dir (repo-root paths).
+    stats_out (#130): where the listing's stats go, with their key, for the shards."""
     repo, mb, head, adapter, test_globs, project_dir = rv
     crate, bad = crate_check(rv, wt)
     if bad:
@@ -1853,7 +1884,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     version = ask.text
     runner = _touched_first(runner, rv, files, cmd, version)
     untouched = mutated_files.watch(wt, crate)
-    rc, text = runner(base + ["run", LIST_ONLY], crate, budget)
+    rc, text, flaky = _list_mutants(runner, base + ["run", LIST_ONLY], crate, budget)
     if ask.missing(sure=not _listed(rc, text)):
         return f"mutmut not runnable: `{cmd}`"
     if rc == "timeout":
@@ -1874,7 +1905,7 @@ def _py_measure(rv, files, cmd, runner, wt, budget, stats_out=None):
     sources = {f: _read(os.path.join(crate, _crate_path(project_dir, f))) for f in files}
     inside = [n for n, _ in parse_results(rtext) if not outside_diff(n, sources, changed)]
     kept, _ = changed_line_mutants(inside, MutantFiles(crate, paths), sources, changed, project_dir)
-    return test_s, len(kept)
+    return test_s, len(kept), flaky
 
 
 # #130: mutmut 3.8.1 keeps its stats (which tests reach which function, each test's time) in mutants/mutmut-stats.json
@@ -2102,7 +2133,7 @@ class Mutmut:
             got = _py_measure(rv, files, cmd, runner, wt, budget, stats_out)
         if isinstance(got, str):
             return _unmeasured(rv, shards, got)
-        test_s, mutants = got
+        test_s, mutants, flaky = got
         if not mutants:  # as rust: no mutant, no shard
             return _payload(False, 0, 0, None, _check("pass", "0 mutants on changed lines", 0, 0), [])
         tested = min(mutants, max_mutants)
@@ -2111,6 +2142,7 @@ class Mutmut:
         chk = _check("skipped", f"baseline ok: {mutants} mutants on changed lines, {tested} under max-mutants "
                                 f"{max_mutants}, in {count} shard(s) (estimated {est_min:.1f} min: the suite's test "
                                 f"time per mutant)")
+        chk["note"] += flaky
         chk["timing"] = {"wall_s": round(time.monotonic() - t0, 2), "baseline_test_s": round(test_s, 2)}
         return _payload(True, count, mutants, None, chk, [])
 
