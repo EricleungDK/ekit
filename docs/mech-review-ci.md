@@ -2365,7 +2365,7 @@ python3 -I scripts/mech-review.py r0 --repo . --base main --head HEAD --stack py
 python3 -I scripts/mech-review.py r0 --repo . --base main --head HEAD --stack mini --adapter .ekit/adapters/mini.toml
 ```
 
-- **Cases.** Each runs as one PR in throwaway git repo: seed on base, case on head, as new files at `.ekit/scenarios/r0/<case><ext>` (never patches to real files).
+- **Cases.** Each runs as one PR in throwaway git repo: seed on base, case on head, as new files at `.ekit/scenarios/r0/<case><ext>` (never patches to real files). One `git fast-import` writes both commits, never files on disk: no ignore or attributes file of the user's reaches them.
 
   | Case | Kind | Must give |
   |---|---|---|

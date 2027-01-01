@@ -188,19 +188,29 @@ GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GI
            "GIT_AUTHOR_EMAIL": "r0@ekit.invalid", "GIT_COMMITTER_NAME": "ekit-r0", "GIT_COMMITTER_EMAIL": "r0@ekit.invalid"}
 
 
-def _git(repo, *args):
-    """git in the throwaway repo: no user or system config (hooks, signing, templates) reaches it."""
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, env=dict(os.environ, **GIT_ENV))
+def _git(repo, *args, data=None):
+    """git in the throwaway repo: no user or system config (hooks, signing, templates) reaches it. data: bytes for its
+    stdin."""
+    r = subprocess.run(["git", "-C", repo, *args], input=data, capture_output=True, env=dict(os.environ, **GIT_ENV))
     if r.returncode:
         raise gitio.Die(r.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
     return r.stdout.decode("utf-8", "surrogateescape")
 
 
-def _write(repo, rel, text):
-    full = os.path.join(repo, rel)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+# one commit on top of the one before, and its sha asked for; the limit keeps the import in its one pack, where git
+# starts a second process to unpack a small one
+IMPORT = ("-c", "fastimport.unpackLimit=1", "fast-import", "--quiet")
+COMMIT = b"commit refs/heads/r0\nmark :1\ncommitter ekit-r0 <r0@ekit.invalid> 0 +0000\ndata 0\n%b\nget-mark :1\n"
+FILE = b'M 100644 inline "%b"\ndata %d\n%b\n'
+
+
+def _commits(repo, *trees):
+    """the sha of a commit per tree, {path: text}, each the child of the one before: written by one git, past the index
+    and the working tree (#385). Every byte of a path goes as an octal escape, so no name can read as a command."""
+    def added(path, text):
+        data = text.encode()
+        return FILE % (b"".join(b"\\%03o" % byte for byte in os.fsencode(path)), len(data), data)
+    return _git(repo, *IMPORT, data=b"".join(COMMIT % b"".join(map(added, tree, tree.values())) for tree in trees)).split()
 
 
 def _r2_on(adapter, test_globs, ext, seed, heads):
@@ -209,16 +219,7 @@ def _r2_on(adapter, test_globs, ext, seed, heads):
     with tempfile.TemporaryDirectory(prefix="ekit-r0-") as tmp:
         _git(tmp, "init", "-q", "--template=")
         paths = {c: f"{FIXTURE_DIR}/{c}{ext}" for c in heads}
-        for p in paths.values():
-            _write(tmp, p, seed)
-        _git(tmp, "add", "-A")
-        _git(tmp, "commit", "-q", "--allow-empty", "--no-verify", "-m", "r0 base")
-        mb = _git(tmp, "rev-parse", "HEAD").strip()
-        for c, p in paths.items():
-            _write(tmp, p, heads[c])
-        _git(tmp, "add", "-A")
-        _git(tmp, "commit", "-q", "--allow-empty", "--no-verify", "-m", "r0 head")
-        head = _git(tmp, "rev-parse", "HEAD").strip()
+        mb, head = _commits(tmp, dict.fromkeys(paths.values(), seed), {p: heads[c] for c, p in paths.items()})
         got = r2(Review(tmp, mb, head, adapter, list(test_globs)), [])
     return {c: [e for e in got if e["file"] == p] for c, p in paths.items()}
 
