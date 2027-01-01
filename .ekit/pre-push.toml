@@ -2,9 +2,9 @@
 # `ekit task-verify --repo . run -- '<run>'` on the files at HEAD. Format: docs/reference.md, Push gate.
 # Only cheap commands (seconds, a few minutes at most) that would each have refused a push behind a repeat mistake of
 # .ekit/mistakes/. The full ci-local run stays AGENTS.md's rule before a review request; it is not asked here.
-# Left out, with no cheap command that catches them: a PR over R3's cap of 160 mutants (python's mutant listing runs
-# the whole suite under mutmut), and a change whose importers' tests were not run (only the whole tests/py suite
-# finds it).
+# Left out, with no cheap command that catches it: a change whose importers' tests were not run (only the whole
+# tests/py suite finds it). mutant-count asks the venv it sets up in ~/.cache/ekit/mutant-count (the first run
+# installs mutmut 3.8.1 from PyPI); a stacked layer counts from its own base (`task-verify covers`).
 # R2 runs without --protected-paths: a change under .github/ is the owner's, waived on the PR, and would refuse every
 # push of it here.
 format = 1
@@ -20,3 +20,7 @@ why = "dd021dec (#308): a new module with an import inside a function pushed wit
 [[command]]
 run = "python3 -m unittest discover -s tests/py -p test_clock.py"
 why = "96a5ac46 (#359): a new test that gave the next run 0.1 seconds to start pushed before the test that counts such places ran"
+
+[[command]]
+run = "python3 -I scripts/mutant-count.py --base origin/main --test-paths 'tests/**' --test-paths '.ekit/scenarios/**' --max-mutants 160"
+why = "c70a973e (#320), 8f812948 (#337), 72afe037 (#290): over R3's cap of 160 mutants, found only after the push"
