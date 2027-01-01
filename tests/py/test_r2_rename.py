@@ -6,6 +6,8 @@ import tempfile
 import unittest
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
+from scripts.mech_review import r2 as rename
+from scripts.mech_review.stack import ADAPTERS
 from test_adapter_cli import MINI, Repo, r2
 
 # prettier splits a call with a long name: the name, `async () => {` and `},` get lines of their own
@@ -392,6 +394,10 @@ class R2Rename(unittest.TestCase):
                          (0, [("confirm", "test `budget > keeps missed` renamed to `budget > leaves untested`, "
                                           "assertions changed")]))
 
+    def test_a_ts_rename_whose_assertions_only_got_other_spaces_gives_no_entry(self):
+        self.assertEqual(self.removal("tests/refund.test.ts", "it('a', () => { expect(f(1, 2)).toBe(3) })\n",
+                                      "it('z', () => {\n  expect( f(1,\n    2) ).toBe( 3 )\n})\n", stack="ts"), (0, []))
+
     def test_a_prettier_split_ts_call_shares_no_lines_of_its_own_with_another(self):
         self.assertEqual(self.removal("tests/refund.test.ts", TS_SPLIT_BASE, TS_SPLIT_HEAD, stack="ts"),
                          (1, [("fail", "test fn `refund is never negative, whatever the input amount is` removed")]))
@@ -568,6 +574,87 @@ class R2ShortRename(unittest.TestCase):
         head = FACTORY_HEAD.replace("class RoundOne", "class RoundTwo")
         self.assertEqual(self.entries("tests/test_declared.py", FACTORY_BASE, head),
                          (1, [("fail", "test fn `RoundOne::test_test_factory_is_no_case` removed")]))
+
+
+def module(*tests, end="\n"):
+    """the text of a test file with these tests, (name, line of its body, ...) each"""
+    return end.join(line for name, *body in tests for line in (f"def {name}():", *(f"    {b}" for b in body), ""))
+
+
+SETUP = ("shop = make()", "order = shop.order(1)", "refund = shop.refund(order)")
+
+
+class Matched(unittest.TestCase):
+    """which new test each removed one became, and in what order the three ways to tell take their pick"""
+
+    def matched(self, old, new, *texts):
+        """(names left as removed, {new name: old name}, [(old name, new name) with changed asserts])"""
+        python = ADAPTERS["python"]()
+        gone, renamed, changed = rename._renames(
+            python.test_fns(old), python.test_fns(new), python.assertions(old), python.assertions(new),
+            *(texts or (old, new)), "python")
+        return [f.name for f in gone], {n: f.name for n, f in renamed.items()}, [(o.name, n.name) for o, n in changed]
+
+    def test_a_removed_test_is_the_first_new_one_with_its_asserts_and_no_second(self):
+        before = module(("test_a", "assert f(1)  ==  2"), ("test_b", "assert f(1) == 2"), ("test_c", "assert g()"))
+        after = module(("test_x", "assert f( 1 ) == 2"), ("test_c", "assert g()"), ("test_y", "assert f(1)==2"),
+                       ("test_z", "assert f(1) == 2"))
+        self.assertEqual(self.matched(before, after), ([], {"test_x": "test_a", "test_y": "test_b"}, []))
+
+    def test_the_order_of_the_asserts_does_not_count(self):
+        self.assertEqual(self.matched(module(("test_a", "assert f()", "assert g()")),
+                                      module(("test_x", "assert g()", "assert f()"))), ([], {"test_x": "test_a"}, []))
+
+    def test_a_new_test_without_asserts_is_no_rename_and_the_next_one_is_still_read(self):
+        before = module(("test_a", "run()"), ("test_b", "assert f()"))
+        after = module(("test_x", "run()"), ("test_y", "assert f()"))
+        self.assertEqual(self.matched(before, after), (["test_a"], {"test_y": "test_b"}, []))
+
+    def test_a_kept_test_is_never_a_rename(self):
+        kept = ("test_a", *SETUP, "assert refund == 0")
+        self.assertEqual(self.matched(module(kept, ("test_b", *SETUP, "assert refund == 1")), module(kept)),
+                         (["test_b"], {}, []))
+        self.assertEqual(self.matched(module(kept), module(kept, ("test_b", *SETUP, "assert refund == 0"))),
+                         ([], {}, []))
+
+    def test_each_removed_test_gets_the_new_one_whose_body_is_most_like_it(self):
+        before = module(("test_a", *SETUP, "log(order)", "assert refund == 0"), ("test_b", *SETUP, "assert refund == 1"))
+        after = module(("test_x", *SETUP, "assert refund == 2"), ("test_y", *SETUP, "log(order)", "assert refund == 3"))
+        self.assertEqual(self.matched(before, after), ([], {"test_x": "test_b", "test_y": "test_a"},
+                                                       [("test_a", "test_y"), ("test_b", "test_x")]))
+
+    def test_a_test_with_the_same_asserts_is_taken_before_the_bodies_are_read(self):
+        before = module(("test_a", "assert refund == 0"), ("test_b", *SETUP, "assert refund == 1"))
+        after = module(("test_x", *SETUP, "assert refund == 0"), ("test_y", *SETUP, "assert refund == 2"))
+        self.assertEqual(self.matched(before, after), ([], {"test_x": "test_a", "test_y": "test_b"},
+                                                       [("test_b", "test_y")]))
+
+    def test_the_asserts_are_no_part_of_the_body(self):
+        before = module(("test_a", *SETUP[:2], "assert shop", "assert order == 1"))
+        after = module(("test_x", *SETUP[:2], "assert shop", "assert order == 2"))
+        self.assertEqual(self.matched(before, after), (["test_a"], {}, []))
+
+    def test_a_near_name_gets_what_the_bodies_left(self):
+        before = module(("test_cap_of_one_refund", *SETUP, "assert refund == 0"), ("test_cap_of_one_order", "assert cap(1)"))
+        after = module(("test_cap_of_one_order_only", *SETUP, "assert refund == 1"),
+                       ("test_cap_of_one_order_now", "assert cap(2) == 2"))
+        self.assertEqual(self.matched(before, after), ([], {"test_cap_of_one_order_only": "test_cap_of_one_refund",
+                                                            "test_cap_of_one_order_now": "test_cap_of_one_order"},
+                                                       [("test_cap_of_one_refund", "test_cap_of_one_order_only"),
+                                                        ("test_cap_of_one_order", "test_cap_of_one_order_now")]))
+
+    def test_bodies_are_read_only_with_both_texts(self):
+        before, after = (module(("test_a", *SETUP, "assert refund == 0")), module(("test_x", *SETUP, "assert refund == 1")))
+        want = (["test_a"], {}, [])
+        self.assertEqual(self.matched(before, after, before, None), want)
+        self.assertEqual(self.matched(before, after, None, after), want)
+        self.assertEqual(self.matched(before, after, before, after), ([], {"test_x": "test_a"}, [("test_a", "test_x")]))
+
+    def test_a_lone_cr_ends_a_line_of_python_on_both_sides(self):
+        before, after = (("test_a", *SETUP, "assert refund == 0"), ("test_x", *SETUP, "assert refund == 1"))
+        want = ([], {"test_x": "test_a"}, [("test_a", "test_x")])
+        self.assertEqual(self.matched(module(before, end="\r"), module(after)), want)
+        self.assertEqual(self.matched(module(before), module(after, end="\r")), want)
 
 
 if __name__ == "__main__":
