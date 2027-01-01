@@ -574,6 +574,10 @@ class TestRun(unittest.TestCase):
         self.assertIs(failed, True)
         self.assertEqual(doc["scenarios"][0]["artifacts"], [os.path.join(art, "broken.png")])
 
+    def test_artifacts_are_listed_in_the_order_of_their_paths(self):
+        _, _, doc = self.run_all('mkdir "$EKIT_ARTIFACT_DIR/a"; touch "$EKIT_ARTIFACT_DIR/z" "$EKIT_ARTIFACT_DIR/a/b"\n')
+        self.assertEqual([p.split("/one/")[1] for p in doc["scenarios"][0]["artifacts"]], ["a/b", "z"])
+
     def test_a_rerun_on_the_same_tree_lists_only_its_own_artifacts(self):
         write(self.repo, ".ekit/scenarios/one/run.sh",
               'if [ -e "$EKIT_STATE/second" ]; then echo b > "$EKIT_ARTIFACT_DIR/b.png"; '

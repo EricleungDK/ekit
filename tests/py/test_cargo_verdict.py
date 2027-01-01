@@ -87,15 +87,27 @@ class CargoVerdict(unittest.TestCase):
         self.assertEqual(self.verdict("timeout", [BASE, outcome("CaughtMutant")], listed=5), (
             {"status": "partial", "note": "1/5 tested: budget hit, no MISSED so far", "tested": 1, "total": 5}, []))
 
+    def test_the_budget_hit_with_a_missed_mutant_in_test_code_alone_fails_with_no_entry(self):
+        missed = outcome("MissedMutant", "src/tests/b.rs:1:1: x", "src/tests/b.rs", 1)
+        self.assertEqual(self.verdict("timeout", [BASE, missed], listed=5), (
+            {"status": "fail", "note": "1/5 tested: budget hit, 1 missed", "tested": 1, "total": 5}, []))
+
+    def test_exit_code_3_is_a_run_to_the_end(self):
+        self.assertEqual(self.verdict(3, [BASE, outcome("Timeout")], listed=1), (
+            {"status": "pass", "note": "1/1 tested: 0 missed, 0 caught, 1 timeout, 0 unviable", "tested": 1, "total": 1}, []))
+
     def test_the_runners_clock_is_in_the_timing_of_a_run_that_was_judged(self):
         for rc, outcomes in ((0, [BASE, outcome("CaughtMutant")]), ("timeout", [BASE, outcome("CaughtMutant")]),
-                             ("timeout", None)):
+                             ("timeout", None), (4, [dict(BASE, summary="Timeout")]), (4, [dict(BASE, summary="Failure")])):
             self.assertEqual(self.verdict(rc, outcomes, wall_s=7.5)[0]["timing"]["wall_s"], 7.5)
+        self.assertEqual(self.verdict(0, listed=0, wall_s=7.5)[0]["timing"]["wall_s"], 7.5)
         self.assertNotIn("timing", self.verdict(2, None, wall_s=7.5)[0])
 
     def test_no_outcomes_and_an_unknown_exit_code_are_na(self):
         self.assertEqual(self.verdict(2), (
             {"status": "n/a", "note": "cargo-mutants wrote no outcomes (env), exit 2; see the job log"}, []))
+        self.assertEqual(self.verdict(0), (
+            {"status": "n/a", "note": "cargo-mutants wrote no outcomes (env), exit 0; see the job log"}, []))
         self.assertEqual(self.verdict(0, listed=0)[0], {"status": "pass", "note": "0 mutants in the diff", "tested": 0,
                                                        "total": 0})
         self.assertEqual(self.verdict(9, text="boom"), (
@@ -106,8 +118,9 @@ class CargoVerdict(unittest.TestCase):
         self.assertEqual((late[0]["status"], late[1]), ("n/a", []))
         self.assertIn("20", late[0]["note"])
         check, entries = self.verdict(4, [dict(BASE, summary="Failure")])
-        self.assertEqual((check["status"], [e["problem"] for e in entries]),
-                         ("fail", ["baseline tests fail at head: mutants not run"]))
+        self.assertEqual((check, [e["problem"] for e in entries]), (
+            {"status": "fail", "note": "baseline tests fail at head: mutants not run"},
+            ["baseline tests fail at head: mutants not run"]))
 
 
 if __name__ == "__main__":

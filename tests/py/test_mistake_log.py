@@ -24,6 +24,10 @@ RESULTS = ("Rule added: a (x), from #1", "Rule promoted: b to fail, after #2 and
            "No check: f: a class: an instance")
 
 
+DAY = datetime.date.today()
+TODAY = DAY.isoformat()
+
+
 def run(*argv):
     return _kit.run_cli(argv, main=ekit.main)
 
@@ -41,8 +45,11 @@ class Repo:
         self.commit("one")
         env = mock.patch.dict(os.environ, {"EKIT_STATE": os.path.join(os.path.realpath(tmp.name), "state"),
                                            "EKIT_PY": "python3"})
-        env.start()
-        test.addCleanup(env.stop)
+        # ekit's clock stands at the day of this module's import: the suite can run past midnight
+        clock = mock.patch.object(ekit, "datetime", mock.Mock(**{"date.today.return_value": DAY}))
+        for patch in (env, clock):
+            patch.start()
+            test.addCleanup(patch.stop)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.top, "-c", "user.email=t@t", "-c", "user.name=t",
@@ -71,9 +78,6 @@ class Repo:
 
 def record(repo, *words):
     return run("rule-line", "--repo", repo.top, *words)
-
-
-TODAY = datetime.date.today().isoformat()
 
 
 def named(slug, line, branch="main"):
