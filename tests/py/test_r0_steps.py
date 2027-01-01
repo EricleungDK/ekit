@@ -1,6 +1,7 @@
 """What R0's steps say, value for value: the cases the core makes from a seed, a proof on both sides of a PR, a fixture
 made easier to pass, the parts put in one check, and the limits a caller workflow sets. Pure but for one git repo."""
 import unittest
+from unittest import mock
 
 import _kit  # noqa: F401 - the import puts the repo root on sys.path
 from scripts.mech_review import r0
@@ -279,6 +280,18 @@ class WorkflowItems(unittest.TestCase):
         self.assertEqual(self.items({"a.yml": jobs(job("a", "max-mutants: 60"), job("b", "max-mutants: 60"))},
                                     {"a.yml": jobs(job("a", "max-mutants: 50"), job("b", "max-mutants: x"))}),
                          [self.closed("a.yml")])
+
+    def test_a_value_that_cannot_be_read_and_moves_to_another_job_changed_both(self):
+        expr = "max-mutants: ${{ vars.M }}"
+        self.assertEqual(self.items({"a.yml": jobs(job("a", expr), job("b", "stack: python"))},
+                                    {"a.yml": jobs(job("a", "stack: python"), job("b", expr))}), [self.closed("a.yml")])
+
+    def test_a_limit_that_is_looser_when_higher_is_named_when_it_rises(self):
+        with mock.patch.object(r0, "WF_LIMITS", ("max-mutants", "assert-density")):
+            base = jobs(*(job(n, "assert-density: 20") for n in "abc"))
+            head = jobs(*(job(n, f"assert-density: {v}") for n, v in zip("abc", (19, 20, 21))))
+            self.assertEqual(self.items({"a.yml": base}, {"a.yml": head}),
+                             [(self.DIR + "a.yml", [f"`assert-density` 20 -> 21 in {self.DIR}a.yml, job `c`"])])
 
     def test_bytes_that_are_no_text_are_replaced(self):
         repo, _ = tmp_repo(self)

@@ -593,6 +593,16 @@ USAGE = ("usage: task-verify.py [--repo DIR] declare -- CMD... | covers COVERED 
 VERBS = ("declare", "run", "covers")
 
 
+def _must_fit(a, bare, covered):
+    """IndexError when the words from the verb on, COVERED taken out, are not what the usage line names"""
+    if bare:  # check takes one word more (an older caller's session id, ignored), finish --hook
+        fits = len(a) == 1 or a[0] == "check" and len(a) == 2 or a == ["finish", "--hook"]
+    else:
+        fits = a[0] in VERBS and a[1] == "--" and any(w.strip() for w in a[2:]) and (covered is None or covered.strip())
+    if not fits:
+        raise IndexError
+
+
 def main():
     a = sys.argv[1:]
     if a == ["--hook"]:
@@ -608,16 +618,11 @@ def main():
                 old = True
             a = a[2:]
         bare = a[0] in ("check", "finish", "install-pre-push")
-        if bare and not (len(a) == 1 or a[0] == "check" and len(a) == 2 or a[0] == "finish" and a[1:] == ["--hook"]):
-            raise IndexError  # check takes one word more (an older caller's session id, ignored), finish --hook
         covered = None
         if a[0] == "covers":  # `covers COVERED -- CMD...`: the same checks as declare's, past the covered command
             covered = a[1]
-            if not covered.split():
-                raise IndexError
             a = ["covers"] + a[2:]
-        if not bare and (a[0] not in VERBS or a[1] != "--" or not any(w.strip() for w in a[2:])):
-            raise IndexError
+        _must_fit(a, bare, covered)
     except IndexError:  # a word is missing, or is not the one the usage line names
         print(USAGE, file=sys.stderr)
         return 2
