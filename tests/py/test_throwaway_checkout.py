@@ -78,7 +78,10 @@ class Throwaway(unittest.TestCase):
         self.assertGone(wt)
 
     def test_one_that_git_cannot_remove_is_pruned_once_its_folder_is_gone(self):
-        wt, started = self.ended(lambda wt: os.remove(os.path.join(wt, ".git")))
+        def garble(wt):  # as long as this file is there, prune keeps the entry: the folder goes first
+            with open(os.path.join(wt, ".git"), "w") as f:
+                f.write("not git's\n")
+        wt, started = self.ended(garble)
         self.assertEqual(started, [self.removal(wt),
                                    (["git", "-C", self.repo, "worktree", "prune"], {"capture_output": True})])
         self.assertGone(wt)
