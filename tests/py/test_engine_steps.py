@@ -490,6 +490,59 @@ class LexerSteps(unittest.TestCase):
                 self.assertEqual(self.shapes(shape, text), want)
         self.assertEqual(self.shapes("let NAME :... =? BODY", "let a: int"), (10, "a", 10))
 
+    def parsed(self, shape):
+        """the (kind, value, optional) of each element of the shape, or what is wrong with it"""
+        try:
+            return [tuple(e) for e in self.lexer().parse_shape(shape).elems]
+        except scan.ShapeError as e:
+            return str(e)
+
+    def test_what_each_element_of_a_shape_stands_for(self):
+        for element, kind, value in (("ID", "id", None), ("BODY", "body", None), ("fn", "word", ("fn",)),
+                                     ("fn|def|$a_1", "word", ("fn", "def", "$a_1")), ("NAMES", "word", ("NAMES",)),
+                                     ("(...)", "group", "("), ("{...}", "group", "{"), ("...(...)", "block", "("),
+                                     ("...{...}", "block", "{"), ("=>", "punct", "=>"), ("?", "punct", "?"),
+                                     ("()", "punct", "()"), ("|+", "punct", "|+")):
+            for written, optional in ((element, False), (element + "?", True)):
+                with self.subTest(element=written):
+                    self.assertEqual(self.parsed(f"let {written} NAME (...)"),
+                                     [("word", ("let",), False), (kind, value, optional), ("name", None, False),
+                                      ("group", "(", False)])
+
+    def test_a_run_is_the_literal_before_its_dots(self):
+        for written, value, optional in ((":...", ":", False), ("->...", "->", False), ("....", ".", False), (":...?", ":", True),
+                                         ("(...]...", "(...]", False), (")...(...", ")...(", False)):
+            with self.subTest(element=written):
+                self.assertEqual(self.parsed(f"let NAME {written} = BODY"),
+                                 [("word", ("let",), False), ("name", None, False), ("run", value, optional),
+                                  ("punct", "=", False), ("body", None, False)])
+
+    def test_an_element_that_stands_for_nothing_is_named_as_it_is_written(self):
+        for element in ("...", "<...>", "(...}", "...(...}", "{...)", "(...)x", "x(...)", "a|", "|a", "a||b", "a+", "+a", "a.b",
+                        "+.", "a...", "+a...", "...a...", "a...?"):
+            with self.subTest(element=element):
+                self.assertEqual(self.parsed(f"let {element} NAME (...)"), f"unknown element `{element}`")
+
+    def test_elements_that_are_no_shape_together(self):
+        one = "want exactly one NAME"
+        body = "must end with a body: `{...}`, `...{...}` or BODY"
+        word = "the first required element must be a word"
+        for shape, want in (("", one), ("fn (...)", one), ("fn NAME NAME (...)", one), ("fn NAME NAME? (...)", one),
+                            ("fn NAME? (...)", "NAME cannot be optional"), ("fn NAME", body), ("fn NAME (...) =", body),
+                            ("fn NAME (...)?", body), ("fn NAME BODY?", body), ("fn NAME (...) :...", body),
+                            ("NAME (...)", word), ("fn? NAME (...)", word), ("= fn NAME (...)", word), ("ID NAME (...)", word),
+                            ("fn NAME :... (...)", "`:...` must be followed by a literal"),
+                            ("fn NAME = ->...? fn = BODY", "`->...` must be followed by a literal")):
+            with self.subTest(shape=shape):
+                self.assertEqual(self.parsed(shape), want)
+
+    def test_a_shape_can_start_with_optional_elements_and_end_with_each_kind_of_body(self):
+        for end, last in (("(...)", ("group", "(", False)), ("...{...}", ("block", "{", False)), ("BODY", ("body", None, False))):
+            with self.subTest(end=end):
+                self.assertEqual(self.parsed(f"=? pub? fn NAME (...)? {end}"),
+                                 [("punct", "=", True), ("word", ("pub",), True), ("word", ("fn",), False),
+                                  ("name", None, False), ("group", "(", True), last])
+
 
 if __name__ == "__main__":
     unittest.main()

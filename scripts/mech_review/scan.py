@@ -12,6 +12,8 @@ Call = namedtuple("Call", "kind name start end skip only args")
 Shape = namedtuple("Shape", "elems")
 # one shape element: kind word|punct|name|id|group|block|body|run; value: words / literal / opener; opt: may be absent
 Elem = namedtuple("Elem", "kind value opt")
+NAMED = {"NAME": "name", "ID": "id", "BODY": "body"}  # the elements written as a word of their own: their kind
+BRACKETED = re.compile(r"(\.{3})?(.)\.{3}(.)")  # `(...)`, a group, and `...{...}`, a block
 
 
 class ShapeError(ValueError):
@@ -98,6 +100,22 @@ def _line_string_end(text, j, quote, esc):
 def _run_end(m, start, stop):
     """where the run that starts there ends: at the first stop character or line end, else at the end of the text."""
     return next((j for j in range(start, len(m)) if m[j] in ("\n", stop)), len(m))
+
+
+def _check_elements(elems):
+    """ShapeError when the elements, each good alone, are no shape together."""
+    names = [e for e in elems if e.kind == "name"]
+    if len(names) != 1:
+        raise ShapeError("want exactly one NAME")
+    if names[0].opt:
+        raise ShapeError("NAME cannot be optional")
+    if elems[-1].kind not in ("group", "block", "body") or elems[-1].opt:
+        raise ShapeError("must end with a body: `{...}`, `...{...}` or BODY")
+    if next(e for e in elems if not e.opt).kind != "word":  # the last one is not optional
+        raise ShapeError("the first required element must be a word")
+    for a, b in zip(elems, elems[1:]):  # no run is last: a body is
+        if a.kind == "run" and b.kind != "punct":
+            raise ShapeError(f"`{a.value}...` must be followed by a literal")
 
 
 class Lexer:
@@ -325,43 +343,31 @@ class Lexer:
         return " ".join(r.split())
 
     # ---- shapes ----
+    def _element(self, body):
+        """(kind, value) of the shape element written body (its `?` left out), or None when it is none."""
+        if body in NAMED:
+            return NAMED[body], None
+        mt = BRACKETED.fullmatch(body)
+        if mt and self.pairs.get(mt.group(2)) == mt.group(3):
+            return "block" if mt.group(1) else "group", mt.group(2)
+        ident = [self.is_ident(ch) for ch in body]
+        if len(body) > 3 and body.endswith("...") and not any(ident[:-3]):
+            return "run", body[:-3]
+        words = tuple(body.split("|"))
+        if all(words) and all(i or ch == "|" for i, ch in zip(ident, body)):
+            return "word", words
+        return None if any(ident) or "." in body else ("punct", body)
+
     def parse_shape(self, src):
         """a shape string (see docs) as a Shape; ShapeError names the bad element."""
         elems = []
-        toks = src.split()
-        for t in toks:
-            opt = t.endswith("?") and len(t) > 1
-            body = t[:-1] if opt else t
-            if body == "NAME":
-                elems.append(Elem("name", None, opt))
-            elif body == "ID":
-                elems.append(Elem("id", None, opt))
-            elif body == "BODY":
-                elems.append(Elem("body", None, opt))
-            elif len(body) == 5 and body[1:4] == "..." and self.pairs.get(body[0]) == body[4]:
-                elems.append(Elem("group", body[0], opt))
-            elif len(body) == 8 and body.startswith("...") and body[4:7] == "..." and self.pairs.get(body[3]) == body[7]:
-                elems.append(Elem("block", body[3], opt))
-            elif body.endswith("...") and len(body) > 3 and not any(self.is_ident(ch) for ch in body[:-3]):
-                elems.append(Elem("run", body[:-3], opt))
-            elif all(self.is_ident(ch) or ch == "|" for ch in body) and all(body.split("|")):
-                elems.append(Elem("word", tuple(body.split("|")), opt))
-            elif body and not any(self.is_ident(ch) or ch == "." for ch in body):
-                elems.append(Elem("punct", body, opt))
-            else:
+        for t in src.split():
+            opt = len(t) > 1 and t.endswith("?")
+            e = self._element(t[:-1] if opt else t)
+            if e is None:
                 raise ShapeError(f"unknown element `{t}`")
-        if sum(1 for e in elems if e.kind == "name") != 1:
-            raise ShapeError("want exactly one NAME")
-        if any(e.kind == "name" and e.opt for e in elems):
-            raise ShapeError("NAME cannot be optional")
-        if not elems or elems[-1].kind not in ("group", "block", "body") or elems[-1].opt:
-            raise ShapeError("must end with a body: `{...}`, `...{...}` or BODY")
-        first = next((e for e in elems if not e.opt), None)
-        if first is None or first.kind != "word":
-            raise ShapeError("the first required element must be a word")
-        for a, b in zip(elems, elems[1:] + [None]):
-            if a.kind == "run" and (b is None or b.kind != "punct"):
-                raise ShapeError(f"`{a.value}...` must be followed by a literal")
+            elems.append(Elem(*e, opt))
+        _check_elements(elems)
         return Shape(tuple(elems))
 
     def _body_after(self, m, j):

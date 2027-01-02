@@ -28,7 +28,6 @@ class Complexity(unittest.TestCase):
             "scripts/mech_review/r0.py editing": 62,
             "scripts/mech_review/r0.py static": 54,
             "scripts/mech_review/scan.py Lexer.mask": 27,
-            "scripts/mech_review/scan.py Lexer.parse_shape": 43,
             "scripts/mech_review/stack.py js_scan": 49,
             "scripts/mech_review/stack_plan.py parse": 39,
             "scripts/mech_review/sweep.py run": 49,
