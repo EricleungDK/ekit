@@ -91,6 +91,54 @@ def _adapter(ref, where, read, planned):
     return a
 
 
+def _ignored(ignore):
+    """the folders of a plan's `ignore` list"""
+    if not isinstance(ignore, list):
+        raise PlanError("ignore: want a list of folders")
+    folders = []
+    for i, v in enumerate(ignore):
+        f = _folder(v, f"ignore[{i}]")
+        if f == ".":
+            raise PlanError(f"ignore[{i}]: `{v}` is the repo root: want a folder below it")
+        folders.append(f)
+    return folders
+
+
+def _label(s, label):
+    """what a message calls one `[[stack]]` table: label (its place), then its name. Its keys and its name are good
+    when this returns; no value but the name is read."""
+    if not isinstance(s, dict):
+        raise PlanError(f"{label}: want a table")
+    name = s.get("name")
+    good = isinstance(name, str) and name and all(ch.isalnum() or ch in "_-" for ch in name)
+    if good:
+        label += f" `{name}`"
+    for k in s:
+        if k not in ENTRY_KEYS:
+            raise PlanError(f"{label}, field {k}: unknown key")
+    for k in ("name", "folder", "adapter", "status"):
+        if k not in s:
+            raise PlanError(f"{label}, field {k}: missing")
+    if not good:
+        raise PlanError(f"{label}, field name: want letters, digits, _ or -")
+    return label
+
+
+def _stack_folder(v, label, ignored):
+    """a stack's `folder`. One whose manifests never count is an error: a current stack there would always read
+    vanished, and a planned one would never start."""
+    folder = _folder(v, f"{label}, field folder")
+    hidden = [f"ignore[{j}] `{f}`" for j, f in enumerate(ignored) if holds(f, folder + "/")]
+    if hidden:
+        raise PlanError(f"{label}, field folder: `{folder}` is under {hidden[0]}: the drift check reads no manifest "
+                        f"there")
+    skip = [d for d in folder.split("/") if d in SKIP_DIRS]
+    if skip:
+        raise PlanError(f"{label}, field folder: `{folder}` is under `{skip[0]}`, a fixture, vendor or build folder: "
+                        f"the drift check reads no manifest there")
+    return folder
+
+
 def parse(data, read, vanished):
     """the Plan a parsed plan file (a dict, as tomllib reads it) describes. read(path) -> bytes or None: an adapter file
     at the plan's ref. vanished(ref, where, folder, ignore) -> the manifest names of an adapter file that is not there
@@ -100,47 +148,18 @@ def parse(data, read, vanished):
     for k in data:
         if k not in ("ignore", "stack"):
             raise PlanError(f"{k}: unknown key (want ignore and [[stack]] tables)")
-    ignore = data.get("ignore", [])
-    if not isinstance(ignore, list):
-        raise PlanError("ignore: want a list of folders")
-    folders = []
-    for i, v in enumerate(ignore):
-        f = _folder(v, f"ignore[{i}]")
-        if f == ".":
-            raise PlanError(f"ignore[{i}]: `{v}` is the repo root: want a folder below it")
-        folders.append(f)
+    folders = _ignored(data.get("ignore", []))
     stacks = data.get("stack", [])
     if not isinstance(stacks, list):
         raise PlanError("stack: want an array of tables ([[stack]])")
     entries, names, keys = [], {}, {}
     for i, s in enumerate(stacks):
-        label = f"stack[{i}]"
-        if not isinstance(s, dict):
-            raise PlanError(f"{label}: want a table")
-        name = s.get("name")
-        if isinstance(name, str) and name and all(ch.isalnum() or ch in "_-" for ch in name):
-            label += f" `{name}`"
-        for k in s:
-            if k not in ENTRY_KEYS:
-                raise PlanError(f"{label}, field {k}: unknown key")
-        for k in ("name", "folder", "adapter", "status"):
-            if k not in s:
-                raise PlanError(f"{label}, field {k}: missing")
-        if not isinstance(name, str) or not name or not all(ch.isalnum() or ch in "_-" for ch in name):
-            raise PlanError(f"{label}, field name: want letters, digits, _ or -")
+        label = _label(s, f"stack[{i}]")
+        name = s["name"]
         if name in names:
             raise PlanError(f"{label}, field name: `{name}` is already {names[name]}")
         names[name] = f"stack[{i}]"
-        folder = _folder(s["folder"], f"{label}, field folder")
-        # a folder whose manifests never count would always read vanished, and a planned one would never start
-        hidden = [f"ignore[{j}] `{f}`" for j, f in enumerate(folders) if holds(f, folder + "/")]
-        if hidden:
-            raise PlanError(f"{label}, field folder: `{folder}` is under {hidden[0]}: the drift check reads no manifest "
-                            f"there")
-        skip = [d for d in folder.split("/") if d in SKIP_DIRS]
-        if skip:
-            raise PlanError(f"{label}, field folder: `{folder}` is under `{skip[0]}`, a fixture, vendor or build folder: "
-                            f"the drift check reads no manifest there")
+        folder = _stack_folder(s["folder"], label, folders)
         status = s["status"]
         if status not in STATUSES:
             raise PlanError(f"{label}, field status: `{status}`: want planned, current or retiring")
