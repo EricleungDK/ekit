@@ -48,7 +48,7 @@ import tempfile
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
-from . import adapter_file, gitio, mutants, mutation_tool, r0, red, report, stack_plan
+from . import adapter_file, gitio, mutants, mutation_tool, mutmut_version, r0, red, report, stack_plan, stryker_version
 from .gitio import Review, blob, changes
 from .report import entry
 
@@ -65,12 +65,13 @@ SHOWN = 10  # misses named in a note or an entry, the rest counted
 OUTPUT_LINES, OUTPUT_CHARS, CMD_CHARS = 20, 2000, 300  # a failing control's output tail and command, capped (#139)
 ENGINE = os.path.dirname(os.path.abspath(__file__))
 
+PIP_SHOW = ["python3", "-m", "pip", "show", "mutmut"]
 # the built-ins' toolchain programs, as ekit names them (fixed argv, ekit's own): the run part's and R3's
 BUILTIN_PROBES = {
     "rust": {"run": (("cargo", "--version"), ("rustc", "--version")), "r3": (("cargo", "mutants", "--version"),)},
     "python": {"run": (("python3", "--version"), ("python3", "-m", "pytest", "--version")),
                # mutmut 3.8.1 reads its config as it starts, so `mutmut --version` fails outside a project: pip says
-               "r3": (("python3", "-m", "pip", "show", "mutmut"),)},
+               "r3": (PIP_SHOW,)},
     "ts": {"run": (("node", "--version"),), "r3": (("node", "--version"),)},
 }
 
@@ -374,8 +375,26 @@ def _probe_program(label, argv, prog, roots):
     return _version_line(label, argv, prog, path, java_home)
 
 
+def _install_says(argv, prog, path):
+    """the version R3's tool prints for the probe argv, read from its install (#390: Stryker takes half a second and more
+    to start, pip 0.2), or None: the program is started. prog: the program argv[0] names, path: the probe's PATH. A
+    Stryker that does not start reads the same here. That keeps no wrong pass: a pass is kept only after the control's
+    own runs of that version, and R3 itself runs Stryker after it."""
+    if os.environ.get("MECH_TEST_STUB"):  # a stand-in answers
+        return None
+    if argv == PIP_SHOW:
+        return mutmut_version.shown(prog)
+    if argv[1:] == ["--version"] and stryker_version.installed(shlex.quote(argv[0])) and _which("node", path):
+        return stryker_version.PLAIN
+    return None
+
+
 def _version_line(label, argv, prog, path, java_home):
-    """probe's line for a program that keeps its rules: what it prints, run in an empty temp dir"""
+    """probe's line for a program that keeps its rules: what its install says it prints, else what it prints, run in an
+    empty temp dir"""
+    said = _install_says(argv, prog, path)
+    if said:
+        return f"{label}: {said}"
     with tempfile.TemporaryDirectory(prefix="ekit-r0-probe-") as tmp:
         try:
             r = subprocess.run(red.stubbed([prog] + list(argv[1:]), os.environ.get("MECH_TEST_STUB")), cwd=tmp,
