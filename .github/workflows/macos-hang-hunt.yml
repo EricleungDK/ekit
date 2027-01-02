@@ -1,6 +1,6 @@
 name: macos-hang-hunt
 
-# TEMPORARY (remove before merge): runs hooks-macos (1)'s tests/py half eight times at once to catch the module that
+# TEMPORARY (remove before merge): runs hooks-macos (1)'s steps eight times at once to catch the module that
 # stood still for hours on 2 Jan 2027; py_module.py prints its processes' stacks (py-spy) when its cap runs out.
 on:
   pull_request:
@@ -12,7 +12,7 @@ jobs:
   hunt:
     if: github.head_ref == 'claude/project-thread-iv9bn3'
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -23,8 +23,16 @@ jobs:
         run: |
           python3 -I -S --version
           python3 -m venv "$RUNNER_TEMP/spy" && "$RUNNER_TEMP/spy/bin/pip" install -q py-spy && echo "$RUNNER_TEMP/spy/bin" >> "$GITHUB_PATH"
-      - name: tests/py part 1
+      - name: hooks-macos (1)'s own steps
         env:
-          PY_PART: 1/2
           PY_MODULE_CAP: 900
-        run: bash tests/py.test.sh
+        run: |
+          rc=0
+          export PY_PART="1/2"
+          for t in preflight session-start failure-match gate runner cloud-install py; do
+            echo "$t.test.sh $(date -u +%H:%M:%S)"
+            bash "tests/$t.test.sh" || rc=1
+          done
+          echo "done $(date -u +%H:%M:%S)"
+          ps -A -o pid=,ppid=,stat=,etime=,command= | grep -v " ps -A" | tail -40
+          exit $rc
