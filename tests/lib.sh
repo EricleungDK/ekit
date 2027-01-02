@@ -23,8 +23,19 @@ sha1() { python3 -c 'import hashlib,sys; print(hashlib.sha1(sys.stdin.buffer.rea
 # stub <dir> <name> <script body>: fake executable
 stub() { printf '#!/bin/bash\n%s\n' "$3" > "$1/$2"; chmod +x "$1/$2"; }
 
-ok()   { printf '  ok   %s\n' "$1"; }
-fail() { printf '  FAIL %s\n' "$1"; FAILS=$((FAILS+1)); }
+# STOP_AFTER="ok   <text>" or "FAIL <text>", in the environment of a suite that another test runs to read some of its
+# lines: the suite ends at its first such line (one that starts so), the last its caller reads (#397). Only lines of ok
+# and fail count. It never ends as a pass: exit 1 with a FAIL so far, else 3.
+STOP="${STOP_AFTER-}"; unset STOP_AFTER
+said() {
+  printf '  %s\n' "$1"
+  [[ -n $STOP && $1 == "$STOP"* ]] || return 0
+  (( FAILS > 0 )) && done_tests
+  exit 3
+}
+
+ok()   { said "ok   $1"; }
+fail() { FAILS=$((FAILS+1)); said "FAIL $1"; }
 skip() { printf '  skip %s: %s\n' "$1" "$2"; }  # could not run here; never counted as ok
 
 has()  { grep -qF -- "$2" <<<"$1" && ok "$3" || { fail "$3"; printf '       want: %s\n       got:\n%s\n' "$2" "$1"; }; }

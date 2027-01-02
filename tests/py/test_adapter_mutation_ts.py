@@ -213,9 +213,9 @@ class Suite(unittest.TestCase):
     """the TS mutants suite (tests/mech-ts-mutants.test.sh) passes with TS from the file, its assertions unchanged; a
     copy of the file that reads another report path fails it, so the pass is the file's."""
 
-    def run_suite(self, path):
+    def run_suite(self, path, **env):
         return subprocess.run(["bash", os.path.join(_kit.ROOT, "tests", "mech-ts-mutants.test.sh")],
-                              env=dict(os.environ, MECH_ADAPTER_TS=path), capture_output=True, text=True)
+                              env=dict(os.environ, MECH_ADAPTER_TS=path, **env), capture_output=True, text=True)
 
     def test_the_suite_passes_through_the_file(self):
         r = self.run_suite(TS_FILE)
@@ -229,9 +229,10 @@ class Suite(unittest.TestCase):
             text = f.read()
         with open(moved, "w") as f:
             f.write(text.replace('report = "reports/mutation/mutation.json"', 'report = "reports/elsewhere.json"'))
-        r = self.run_suite(moved)
+        line = "FAIL ts MISSED: one entry per mutant in the diff"
+        r = self.run_suite(moved, STOP_AFTER=line)  # it ends there (tests/lib.sh): nothing after it is read here
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("FAIL ts MISSED: one entry per mutant in the diff", r.stdout)  # the file's report path is read
+        self.assertIn(line, r.stdout)  # the file's report path is read
 
 
 if __name__ == "__main__":
