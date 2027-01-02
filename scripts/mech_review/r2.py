@@ -187,14 +187,15 @@ RENAME_MATCH = 0.6  # difflib's ratio over the non-assert body lines, for a rena
 RENAME_SHARED = 3  # non-assert body lines the two must share, at least, and at least half of the old test's
 
 
-def _body(text, span, skip=frozenset(), breaks="lf"):
-    """the stripped non-blank lines of a test's body, span (first, last) from the adapter (after the signature, up to
-    its end), leaving out the line numbers in skip (its assert lines). No span: no body. breaks: how the adapter's line
-    numbers count lines (scan.line_breaks), so the lines are the span's."""
-    if not span:
+def _body(text, fn, asserts, breaks):
+    """the stripped non-blank lines of fn's body without its asserts' lines: its span (first, last) from the adapter
+    (after the signature, up to its end). No span: no body. breaks: how the adapter's line numbers count lines
+    (scan.line_breaks), so the lines are the span's."""
+    if not fn.body:
         return []
     lines = source_lines(text, breaks)
-    first, last = span
+    first, last = fn.body
+    skip = {a.line for a in asserts if a.fn == fn.name}
     return [ln.strip() for no, ln in enumerate(lines[first - 1:last], start=first) if ln.strip() and no not in skip]
 
 
@@ -210,18 +211,15 @@ def _one_to_one(gone, pairs):
     return [f for f in gone if f.name not in old], out
 
 
-def _renames(bfns, afns, bas, aas, before=None, after=None, breaks="lf"):
-    """(removed fns, {new name: old fn}, [(old fn, new fn)]). A removed fn whose asserts reappear unchanged in a new fn
-    (one-to-one, non-empty) is a rename, not a removal. Then a removed fn with asserts and a new fn with no fewer, whose
-    non-assert body lines (the adapter's body span) match at least RENAME_MATCH and share at least RENAME_SHARED lines
-    and half the old test's (one-to-one, best match first), are a rename whose assertions changed: listed for a confirm
-    entry."""
-    names = {f.name for f in afns}
-    by_name = {f.name for f in bfns}
-    sigs = lambda xs, n: sorted(re.sub(r"\s+", "", a.text) for a in xs if a.fn == n)
-    gone = [f for f in bfns if f.name not in names]
+def sigs(asserts, name):
+    """the asserts of the test called name, without their spaces, sorted"""
+    return sorted(re.sub(r"\s+", "", a.text) for a in asserts if a.fn == name)
+
+
+def _same_asserts(gone, new, bas, aas):
+    """{new fn's name: old fn} of each new fn with the asserts of a removed one, which it takes out of gone"""
     renamed = {}
-    for nf in (f for f in afns if f.name not in by_name):
+    for nf in new:
         sig = sigs(aas, nf.name)
         if not sig:
             continue
@@ -230,26 +228,45 @@ def _renames(bfns, afns, bas, aas, before=None, after=None, breaks="lf"):
                 renamed[nf.name] = rf
                 gone.remove(rf)
                 break
-    changed = []
+    return renamed
+
+
+def _alike(gone, new, bas, aas, before, after, breaks):
+    """[(rank, old fn, new fn)], the best match lowest, of each pair whose bodies match and whose new fn has no fewer
+    asserts. No pair without both texts."""
+    pairs = []
     if before is not None and after is not None:
-        new = [f for f in afns if f.name not in by_name and f.name not in renamed]
-        pairs = []
         for rf in gone:
             had = sigs(bas, rf.name)
             if not had:  # no assert: no "assertions changed" to confirm
                 continue
-            rb = _body(before, rf.body, {a.line for a in bas if a.fn == rf.name}, breaks)
+            rb = _body(before, rf, bas, breaks)
             for nf in new:
                 if len(sigs(aas, nf.name)) < len(had):  # a dropped assert is no rename
                     continue
-                nb = _body(after, nf.body, {a.line for a in aas if a.fn == nf.name}, breaks)
+                nb = _body(after, nf, aas, breaks)
                 m = difflib.SequenceMatcher(None, rb, nb, autojunk=False)
                 shared = sum(b.size for b in m.get_matching_blocks())
                 if rb and nb and shared >= RENAME_SHARED and 2 * shared >= len(rb) and m.ratio() >= RENAME_MATCH:
                     pairs.append((-m.ratio(), rf, nf))
-        gone, changed = _one_to_one(gone, pairs)
-        renamed.update((nf.name, rf) for rf, nf in changed)
-    gone, near = _near_renames(gone, [f for f in afns if f.name not in by_name and f.name not in renamed], bas, aas)
+    return pairs
+
+
+def _renames(bfns, afns, bas, aas, before, after, breaks):
+    """(removed fns, {new name: old fn}, [(old fn, new fn)]). A removed fn whose asserts reappear unchanged in a new fn
+    (one-to-one, non-empty) is a rename, not a removal. Then a removed fn with asserts and a new fn with no fewer, whose
+    non-assert body lines (the adapter's body span) match at least RENAME_MATCH and share at least RENAME_SHARED lines
+    and half the old test's (one-to-one, best match first), are a rename whose assertions changed: listed for a confirm
+    entry."""
+    names = {f.name for f in afns}
+    by_name = {f.name for f in bfns}
+    gone = [f for f in bfns if f.name not in names]
+    new = [f for f in afns if f.name not in by_name]
+    renamed = _same_asserts(gone, new, bas, aas)
+    left = [f for f in new if f.name not in renamed]
+    gone, changed = _one_to_one(gone, _alike(gone, left, bas, aas, before, after, breaks))
+    renamed.update((nf.name, rf) for rf, nf in changed)
+    gone, near = _near_renames(gone, [f for f in left if f.name not in renamed], bas, aas)
     for rf, nf in near:
         renamed[nf.name] = rf
         changed.append((rf, nf))
