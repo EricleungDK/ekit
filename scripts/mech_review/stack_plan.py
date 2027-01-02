@@ -110,7 +110,7 @@ def _label(s, label):
     if not isinstance(s, dict):
         raise PlanError(f"{label}: want a table")
     name = s.get("name")
-    good = isinstance(name, str) and name and all(ch.isalnum() or ch in "_-" for ch in name)
+    good = isinstance(name, str) and valid_name(name)
     if good:
         label += f" `{name}`"
     for k in s:
