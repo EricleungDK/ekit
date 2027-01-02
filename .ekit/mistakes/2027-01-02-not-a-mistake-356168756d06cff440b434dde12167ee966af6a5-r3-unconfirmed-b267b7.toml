@@ -1,0 +1,6 @@
+result = "Not a mistake: 356168756d06cff440b434dde12167ee966af6a5: R3 unconfirmed survivor was an equivalent mutant (\"_-\" to \"XX_-XX\": X is a letter already) on a line the split moved; the fix calls valid_name, which has the check"
+mistake = "R3 unconfirmed survivor was an equivalent mutant (\"_-\" to \"XX_-XX\": X is a letter already) on a line the split moved; the fix calls valid_name, which has the check"
+evidence = "PR #402, ci-local r3 on 7cfdcf96: R3-59ed47f4"
+rounds = ["356168756d06cff440b434dde12167ee966af6a5"]
+date = "2027-01-02"
+branch = "claude/loop-401-plan-parse"

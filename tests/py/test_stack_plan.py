@@ -725,6 +725,59 @@ class Malformed(unittest.TestCase):
         self.assertIn("unknown ref: nosuch", r.stderr)
 
 
+class PlanTable(unittest.TestCase):
+    """parse() on the table itself, for what the plans in git above leave out: which of two problems is named, and how."""
+
+    GOOD = {"name": "api", "folder": "api", "adapter": "python", "status": "current"}
+
+    def parse(self, *stacks, **top):
+        return stack_plan.parse({"stack": list(stacks), **top}, lambda path: None, lambda *a: ())
+
+    def says(self, want, *stacks, **top):
+        with self.assertRaises(stack_plan.PlanError) as e:
+            self.parse(*stacks, **top)
+        self.assertEqual(str(e.exception), want)
+
+    def test_a_good_plan_keeps_its_folders_in_one_spelling(self):
+        got = self.parse({**self.GOOD, "folder": "./api/"}, {**self.GOOD, "name": "b", "folder": "."},
+                         ignore=["./demo/", "api/x"])
+        self.assertEqual(got.ignore, ["demo", "api/x"])
+        self.assertEqual([(e.name, e.folder) for e in got.entries], [("api", "api"), ("b", ".")])
+        self.assertEqual(stack_plan.parse({}, None, None), stack_plan.Plan([], []))
+
+    def test_a_bad_ignore_folder_is_named_by_its_place_and_before_the_stacks(self):
+        self.says("ignore[1]: `./` is the repo root: want a folder below it", 1, ignore=["demo", "./"])
+        self.says("ignore[1]: want a folder, a non-empty string", 1, ignore=["demo", 3])
+
+    def test_a_name_is_letters_digits_underscores_and_dashes(self):
+        for name in ("a", "_", "-", "a_b-9", "\u00e9"):
+            with self.subTest(name):
+                self.assertEqual(self.parse({**self.GOOD, "name": name}).entries[0].name, name)
+        for name in ("", "a b", "a.b", "b!", "!", 3, None, ["a"]):
+            with self.subTest(name):
+                self.says("stack[1], field name: want letters, digits, _ or -", self.GOOD, {**self.GOOD, "name": name})
+
+    def test_a_tables_keys_are_read_before_its_name_and_an_unknown_one_before_a_missing_one(self):
+        self.says("stack[0], field color: unknown key", {"name": "a b", "color": 1})
+        self.says("stack[0] `a`, field color: unknown key", {"name": "a", "color": 1})
+        for have, want in (({}, "folder"), ({"folder": 1}, "adapter"), ({"folder": 1, "adapter": 1}, "status")):
+            with self.subTest(want):
+                self.says(f"stack[0], field {want}: missing", {"name": "a b", **have})
+                self.says(f"stack[0] `a`, field {want}: missing", {"name": "a", **have})
+        self.says("stack[1]: want a table", self.GOOD, "name")
+
+    def test_a_name_used_twice_is_named_before_its_folder(self):
+        self.says("stack[1] `api`, field name: `api` is already stack[0]", self.GOOD, {**self.GOOD, "folder": 3})
+
+    def test_a_folder_no_check_reads_is_named_with_the_first_that_hides_it_and_before_the_status(self):
+        tail = ": the drift check reads no manifest there"
+        bad = {**self.GOOD, "folder": "./web/vendor/examples/", "status": "x"}
+        self.says("stack[0] `api`, field folder: `web/vendor/examples` is under ignore[1] `web`" + tail, bad,
+                  ignore=["we", "web", "web/vendor"])
+        self.says("stack[0] `api`, field folder: `web/vendor/examples` is under `vendor`, a fixture, vendor or build "
+                  "folder" + tail, bad, ignore=["we", "web/vendor/examples/x"])
+
+
 class Edges(unittest.TestCase):
     """Review round 2, finding 13: inputs the other tests leave out."""
 
