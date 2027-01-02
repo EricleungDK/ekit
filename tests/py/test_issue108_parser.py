@@ -29,18 +29,21 @@ from scripts.mech_review import comment, parser_cmd, r0_runtime
 from test_adapter_cli import BASE, MINI, Repo, r2
 from test_comment_inert import HOSTILE, problems
 from test_adapter_run import MINI_FRESH, MINI_RUN, MINI_STUB, MINI_TEST, Fixture
-from test_parser_cli import HOME_VAR, STUB, install_stub, parser_home, parser_toml
+from test_parser_cli import ForkedParser, HOME_VAR, STUB, install_stub, parser_home, parser_toml
 from test_parser_install import toml
 
 _TOOLS = _kit.fixture_tools('stub.py')  # #107: the fixtures' test-only tool `mut`, and the PATH stubs it links to
+_FORKED = _kit.forked_stub(ForkedParser)
 
 
 def setUpModule():
     _TOOLS.start()
+    _FORKED.start()
 
 
 def tearDownModule():
     _TOOLS.stop()
+    _FORKED.stop()
 
 
 PEAK = 2 ** 25  # bytes a bounded child (below) may have allocated at its peak: a whole read of a big file is far past it

@@ -101,6 +101,29 @@ class Same(Case):
         with open(os.path.join(self.tmp, "left.txt")) as f:
             self.assertEqual(f.read(), "all of it")
 
+    def test_what_its_caller_does_before_it_starts_and_a_write_past_that_limit(self):  # #405: a parser's, in parser_cmd.py
+        self.write("""
+            import os, resource
+            print(resource.getrlimit(resource.RLIMIT_FSIZE)[0], flush=True)
+            try:
+                with open("big.txt", "wb") as f:
+                    f.write(b"x" * 2000)
+            except OSError as e:
+                print(e.strerror)
+            reads, writes = os.pipe()
+            os.close(reads)
+            try:
+                os.write(writes, b"x")
+            except OSError as e:
+                print(e.strerror)
+            """)
+
+        def limit():
+            import resource
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1000, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+        here, _ = self.same(preexec_fn=limit)
+        self.assertEqual((here.returncode, here.stdout), (0, "1000\nFile too large\nBroken pipe\n"))
+
     def test_a_folder_that_is_gone(self):
         self.write(SAYS)
         for run in (self.started, self.forked):

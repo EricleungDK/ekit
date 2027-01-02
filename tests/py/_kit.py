@@ -122,6 +122,8 @@ class ForkedStub(subprocess.Popen):
     child that stands still before it closes Popen's pipe holds Popen() itself, where no timeout reaches.
     hooks-macos (1) stood still for hours on 2 Jan 2027 (#394)."""
 
+    anew = ()  # packages the stub imports itself, as a new Python does: a patch or a mutant of this process is not in them
+
     @staticmethod
     def stub(args):
         """the stub and its arguments, when args start one"""
@@ -132,13 +134,14 @@ class ForkedStub(subprocess.Popen):
         if argv and threading.active_count() == 1 and os.path.isfile(argv[0]):
             with open(argv[0], encoding="utf-8") as f:
                 code = compile(f.read(), argv[0], "exec")
-            kw["preexec_fn"] = lambda: _run_here(code, argv, kw.get("env"))
+            first = kw.get("preexec_fn") or (lambda: None)  # the caller's own: the engine limits there what a parser writes
+            kw["preexec_fn"] = lambda: (first(), _run_here(code, argv, kw.get("env"), self.anew))
         super().__init__(args, *rest, **kw)
 
 
-def _run_here(code, argv, env):
+def _run_here(code, argv, env, anew):
     """In a forked child whose folder, outputs and session are set: code runs as `python3 argv...` runs it, and the
-    process ends with its exit code."""
+    process ends with its exit code. anew: ForkedStub.anew"""
     rc = 1
     try:
         for fd in os.listdir("/dev/fd"):  # the last pipe Popen waits on too: it goes on here, as after an exec
@@ -151,6 +154,10 @@ def _run_here(code, argv, env):
         for sig in signal.valid_signals():  # an exec drops handlers, and a test before this one may have left one
             if callable(signal.getsignal(sig)):
                 signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else signal.SIG_DFL)
+        for sig in (signal.SIGPIPE, signal.SIGXFSZ):  # Popen made them end the process; a Python that starts ignores them
+            signal.signal(sig, signal.SIG_IGN)
+        for name in [m for m in sys.modules if m.split(".")[0] in anew]:
+            del sys.modules[name]
         warnings.simplefilter("ignore")  # unittest turns on those a Python of its own keeps quiet
         sys.argv = argv
         sys.stdin, sys.stdout = open(0, closefd=False), open(1, "w", closefd=False)
