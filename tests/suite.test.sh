@@ -4,7 +4,7 @@
 source "$(dirname "$0")/lib.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/tests/py"
-cp "$ROOT/tests/run.sh" "$ROOT/tests/lib.sh" "$ROOT/tests/py.test.sh" "$T/tests/"
+cp "$ROOT/tests/run.sh" "$ROOT/tests/lib.sh" "$ROOT/tests/py.test.sh" "$ROOT/tests/py_module.py" "$T/tests/"
 : > "$T/tests/windows-smoke.py"  # run.sh runs it on Windows
 mod() { { printf 'import sys\nimport unittest\n\n\nclass T(unittest.TestCase):\n'; cat; } > "$T/tests/py/test_$1.py"; }
 suite() { out="$(bash "$T/tests/run.sh" 2>&1)"; rc=$?; }
@@ -55,4 +55,21 @@ eq "$rc" "1" "a module after it fails → exit 1"
 has "$out" "FAILURES" "a module after it fails → FAILURES"
 has "$out" "test_d_fails.py (exit 1):" "the failing module is named"
 has "$out" "AssertionError: seeded" "the failing module's output is printed"
+rm "$T/tests/py/test_d_fails.py"
+
+# hooks-macos (1) stood still in py.test.sh for hours on 2 Jan 2027, its log naming no module: a module that outlives
+# PY_MODULE_CAP fails with its name and its processes, and none of them is left running
+mod e_stands_still <<'EOF'
+    def test_one(self):
+        import subprocess
+        subprocess.run([sys.executable, "-c", "import time; time.sleep(600)  # e_stands_still"], start_new_session=True)
+EOF
+start=$SECONDS
+out="$(PY_MODULE_CAP=3 bash "$T/tests/py.test.sh" 2>&1)"; rc=$?
+eq "$rc" "1" "a module past its cap → exit 1"
+(( SECONDS - start < 60 )) && ok "a module past its cap ends the run within a minute" || fail "the run waited $((SECONDS - start)) s"
+has "$out" "test_e_stands_still.py (exit timeout):" "the module past its cap is named"
+has "$out" "still running after 3 s; its processes:" "its processes are listed"
+has "$out" "time.sleep(600)  # e_stands_still" "the listing shows the child that holds it"
+pgrep -f "# e_stands_still" >/dev/null && fail "a process of the module is left running" || ok "no process of the module left"
 done_tests
