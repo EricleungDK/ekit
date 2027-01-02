@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import _kit
 from scripts.mech_review import adapter_file, parser_cmd
@@ -39,6 +40,36 @@ exec(code, {{"__name__": "__main__", "__file__": target, "KEPT": kept}})
 """
 
 
+INSTALLED = set()  # the programs install_stub wrote
+
+
+class ForkedParser(_kit.ForkedStub):
+    """A patch for the modules that parse with install_stub's program (_kit.forked_stub): it runs in the forked child, not
+    in a new Python, which took 37 ms for each file a parser reads (#405). It imports the engine anew: mutmut keeps the
+    mutant under test in this process too, and a parser that reads with the mutant agrees with it. Another program in
+    its place is started as always."""
+
+    anew = ("scripts", "mech_review", "mutmut")
+
+    @staticmethod
+    def stub(args):
+        if args[0] not in INSTALLED or not os.access(args[0], os.X_OK):
+            return []
+        with open(args[0], encoding="utf-8") as f:
+            return args if f.read() == WRAPPER.format(python=sys.executable) else []
+
+
+_FORKED = _kit.forked_stub(ForkedParser)
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
+
+
 @functools.lru_cache(maxsize=None)
 def _facts_kept():
     """a temp dir for the facts the stub parser found, for every test of this process (mini_facts.py: KEPT)"""
@@ -59,6 +90,7 @@ def install_stub(opts="", target=STUB, package="mini-facts", home=None, installe
     with open(program, "w") as f:
         f.write(WRAPPER.format(python=sys.executable))
     os.chmod(program, 0o755)
+    INSTALLED.add(program)
     record_install(program, installer, package, home)
     return f"--stub={sid}"
 
@@ -103,6 +135,18 @@ def parser_home(case, at=None):
     return at
 
 
+# a parser that says, in the file `SAYS`, whether it runs in a fork of the test's process, and whether it then sees
+# what a mutant run or a test put into that process
+SEES = """import json, os, sys
+sys.path.insert(0, {root!r})
+forked = "_kit" in sys.modules
+from scripts.mech_review import adapter_file
+with open({says!r}, "a") as f:
+    f.write(json.dumps([forked, "mutmut.now" in sys.modules, hasattr(adapter_file, "PATCHED")]) + "\\n")
+print(json.dumps(dict.fromkeys(("tests", "asserts", "suppressions", "mutation_skips"), []) | {{"format": 1, "parse_error": None}}))
+"""
+
+
 class ParserR2(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -126,6 +170,19 @@ class ParserR2(unittest.TestCase):
         r = r2(self.repo, self.base, head, adapter=adapter)
         self.assertIn(r.returncode, (0, 1), r.stderr)
         return json.loads(r.stdout)["entries"]
+
+    def test_the_stand_in_parser_is_no_new_python_and_reads_with_the_engine_as_it_is_on_disk(self):  # #405
+        says, script = os.path.join(self.tmp, "says.jsonl"), os.path.join(self.tmp, "sees.py")
+        with open(script, "w") as f:
+            f.write(SEES.format(root=_kit.ROOT, says=says))
+        path = os.path.join(self.tmp, "sees.toml")
+        with open(path, "w") as f:
+            f.write(parser_toml(target=script))
+        head = self.head({"tests/calc.mini": BASE + "\n"})
+        with mock.patch.dict(sys.modules, {"mutmut.now": os}), mock.patch.object(adapter_file, "PATCHED", 1, create=True):
+            self.entries(head, path)
+        with open(says) as f:
+            self.assertEqual({tuple(json.loads(ln)) for ln in f}, {(not _kit.WIN, False, False)})
 
     def test_valid_facts_give_the_same_r2_entries_as_the_pattern_adapter(self):
         heads = {

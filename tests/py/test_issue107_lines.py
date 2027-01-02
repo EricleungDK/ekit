@@ -10,14 +10,25 @@ import os
 import tempfile
 import unittest
 
-import _kit  # noqa: F401 - the import puts the repo root on sys.path
+import _kit
 from scripts.mech_review import mutants, scan
 from test_adapter_cli import MINI, Repo, r2
 from test_adapter_run import MINI_FRESH, MINI_RUN, MINI_STUB, Fixture
-from test_parser_cli import parser_home, parser_toml
+from test_parser_cli import ForkedParser, parser_home, parser_toml
 from test_r2_rename import (MINI_LEGIT_BASE, MINI_LEGIT_HEAD, RENAMED, RUST, TS, TS_ADAPTER, TS_SPLIT_LEGIT_BASE,
                             TS_SPLIT_LEGIT_HEAD)
 from test_r2_rename import BASE as PY_BASE
+
+_FORKED = _kit.forked_stub(ForkedParser)
+
+
+def setUpModule():
+    _FORKED.start()
+
+
+def tearDownModule():
+    _FORKED.stop()
+
 
 ODD = {"U+2028": " ", "U+2029": " ", "U+0085": "\x85", "VT": "\x0b", "FF": "\x0c"}
 MANY = 8  # each odd character this many times on one line: a splitter that breaks at it reads 8 lines off
