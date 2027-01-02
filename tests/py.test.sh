@@ -10,10 +10,10 @@ part="${PY_PART:-1/1}"; i=0
 while IFS= read -r m; do
   (( i++ % ${part#*/} == ${part%/*} - 1 )) && mods+=("$m")
 done < <(cd "$ROOT/tests/py" && ls test*.py)
-printf '%s\n' "${mods[@]}" | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -I{} bash -c \
-  'cd "$1" && TIMEFORMAT="%R %U %S" &&
-   { time python3 -m unittest discover -s tests/py -p "$2" >"$3/$2.out" 2>&1; } 2>"$3/$2.time"
-   echo $? >"$3/$2.rc"' _ "$ROOT" {} "$res"
+# Each module has PY_MODULE_CAP seconds (default 1200, three times the slowest on CI's macOS): one that stands still
+# fails with its name and what its processes were doing (tests/py_module.py).
+printf '%s\n' "${mods[@]}" | xargs -P "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -I{} \
+  python3 "$ROOT/tests/py_module.py" "$ROOT" {} "$res" "${PY_MODULE_CAP:-1200}"
 rc=0
 # Exit codes only, no sum of what a module printed: at an arithmetic error bash drops the rest of the loop (#228).
 for m in "${mods[@]}"; do

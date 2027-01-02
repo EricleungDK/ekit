@@ -37,6 +37,8 @@ jobs:
     # 2027 (actions/runner-images#15456); by then go back to macos-latest, or run this job nightly.
     # Two jobs, each with half of tests/py's modules: one took 28 to 40 minutes, the longest job of every PR.
     runs-on: macos-26-intel
+    # part 1 takes 10 to 22 minutes: a run that stands still ends here, with its log, not after GitHub's six hours (#394)
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

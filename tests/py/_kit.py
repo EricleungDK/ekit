@@ -117,7 +117,10 @@ class ForkedStub(subprocess.Popen):
     """subprocess.Popen whose child runs the stub itself when the engine starts it, `[sys.executable, $MECH_TEST_STUB, ...]`
     (red.stubbed): a process like any other, with the arguments, folder, environment, files and session asked for, but
     forked from this one, with no exec. A new Python takes 20 ms to start, longer than any stub runs (#383). The stub
-    sees this process's modules, a test's patches of them too. Any other program is started as always."""
+    sees this process's modules, a test's patches of them too. Any other program is started as always, and so is a stub
+    while this process runs another thread: a child forked then may wait forever for a lock that thread held, and a
+    child that stands still before it closes Popen's pipe holds Popen() itself, where no timeout reaches.
+    hooks-macos (1) stood still for hours on 2 Jan 2027 (#394)."""
 
     @staticmethod
     def stub(args):
@@ -126,7 +129,7 @@ class ForkedStub(subprocess.Popen):
 
     def __init__(self, args, *rest, **kw):
         argv = self.stub(list(args))
-        if argv and os.path.isfile(argv[0]):
+        if argv and threading.active_count() == 1 and os.path.isfile(argv[0]):
             with open(argv[0], encoding="utf-8") as f:
                 code = compile(f.read(), argv[0], "exec")
             kw["preexec_fn"] = lambda: _run_here(code, argv, kw.get("env"))
