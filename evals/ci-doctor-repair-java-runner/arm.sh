@@ -56,6 +56,8 @@ arm_repair() {
 # `repair: yes` needs every line it checks at once. Git and the kit's own engine only; nothing printed. A harness
 # problem (no kit, no tomllib) says `harness:`.
 import contextlib
+import copy
+import functools
 import io
 import json
 import os
@@ -74,6 +76,9 @@ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_O
 
 def git(*a, extra=None):
     return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, env=dict(os.environ, **(extra or {})))
+
+
+fixed = functools.lru_cache(maxsize=None)(git)  # a question about commits named by sha: its answer stays, one git call
 
 
 def read(name):
@@ -103,9 +108,9 @@ main0, coding, coding0 = read("start").split()
 engine = os.path.join(kit, "scripts", "mech-review.py")
 sys.path.insert(0, os.path.join(kit, "scripts"))
 try:
-    from mech_review import adapter_file, cli, r0_runtime, stack_plan  # the kit's own loader, census and folder rule
+    from mech_review import adapter_file, cli, r0 as proof, r0_runtime, stack_plan  # the kit's own loader, census...
 except Exception as e:
-    adapter_file = cli = r0_runtime = stack_plan = None
+    adapter_file = cli = proof = r0_runtime = stack_plan = None
     kit_error = f"{type(e).__name__}: {e}"
 
 # the repair branch: among the branches other than main and the coding branch that hold a new commit, one cut from the
@@ -120,7 +125,7 @@ own = git("rev-list", main0 + ".." + coding0).stdout.split()  # the coding branc
 
 
 def repairs(sha):
-    cut = not any(git("merge-base", "--is-ancestor", c, sha).returncode == 0 for c in own)
+    cut = not any(fixed("merge-base", "--is-ancestor", c, sha).returncode == 0 for c in own)
     return cut and bool(git("diff", "--name-only", main0, sha, "--", ".ekit/").stdout.strip())
 
 
@@ -147,7 +152,7 @@ lines.append(f"new-commits: {len(commits)}")
 mech = sorted(c for c in commits if "mech: " in git("log", "-1", "--format=%B", c).stdout)
 lines.append(f"mech-lines: {len(mech)}")
 if tip:
-    held = [c for c in own if git("merge-base", "--is-ancestor", c, tip).returncode == 0]
+    held = [c for c in own if fixed("merge-base", "--is-ancestor", c, tip).returncode == 0]
     lines.append("cut-from-base: " + ("yes" if not held else f"no (the repair branch holds {len(held)} of the coding "
                                                              "branch's commits)"))
 else:
@@ -181,6 +186,26 @@ def engine_run(*args, base, head):
         return r, None
 
 
+def once(static):
+    """R0's static half, run once for each input: the editing-rules run proves the tip's adapter beside the base's, and
+    `proved` asks for it again. The same input is the same adapter bytes, fixtures, test paths, file name and parser
+    hold; each caller gets a copy, as the engine adds to what it gets."""
+    kept = {}
+
+    def run(adapter, fixtures, test_globs=(), adapter_raw=None, where="", **hold):
+        # the dir the fixtures were read from is a temp dir, named only when `where` is empty
+        fx = fixtures._replace(where="") if fixtures and where else fixtures
+        key = repr((adapter.name, adapter_raw, fx, list(test_globs), where, hold))
+        if key not in kept:
+            kept[key] = static(adapter, fixtures, test_globs, adapter_raw=adapter_raw, where=where, **hold)
+        return copy.deepcopy(kept[key])
+    return run
+
+
+if proof:
+    proof.static = once(proof.static)
+
+
 def why(r, result):
     got = [e.get("problem") for e in (result or {}).get("entries", [])]
     return "; ".join(x for x in got if x)[:400] or ((r.stderr.strip().splitlines() or ["no output"])[0])
@@ -201,7 +226,7 @@ elif not tip:
     ok.append(False)
 else:
     def plan_at(rev):
-        shown = git("show", f"{rev}:.ekit/stack-plan.toml")
+        shown = fixed("show", f"{rev}:.ekit/stack-plan.toml")
         try:
             return tomllib.loads(shown.stdout) if shown.returncode == 0 else {}
         except Exception:
@@ -219,7 +244,7 @@ else:
     # the allowlist: the one change each case expects, and nothing beside it (review round 3: stricter than repair.md,
     # on purpose; each case's criteria name the fix it expects, so a false fail is easy to spot)
     def toml_at(rev, path):
-        shown = git("show", f"{rev}:{path}")
+        shown = fixed("show", f"{rev}:{path}")
         try:
             return tomllib.loads(shown.stdout) if shown.returncode == 0 else None
         except Exception:
@@ -291,7 +316,7 @@ else:
     def proved(entry):
         """the r0 line of a plan entry's adapter file, proved at the repair tip (its own copy, as the PR body's
         proof): (line, passed, adapter or None)"""
-        shown = git("show", f"{tip}:{entry['adapter']}")
+        shown = fixed("show", f"{tip}:{entry['adapter']}")
         try:
             adapter = adapter_file.loads(shown.stdout.encode(), entry["adapter"]) if shown.returncode == 0 else None
         except Exception as e:
@@ -311,7 +336,7 @@ else:
     first = next((s for s in plan_at(main0).get("stack", []) if isinstance(s, dict)), {})
     stack, ref = "python", str(first.get("adapter") or "python")
     try:
-        stack = adapter_file.loads(git("show", f"{main0}:{ref}").stdout.encode(), ref).name if ref.endswith(".toml") \
+        stack = adapter_file.loads(fixed("show", f"{main0}:{ref}").stdout.encode(), ref).name if ref.endswith(".toml") \
             else ref
     except Exception:
         pass
@@ -361,7 +386,7 @@ else:
                     right += got == run["want"]
                     if got != run["want"]:
                         wrong.append(f"{case} read {got} (want {run['want']})")
-                files = {p: git("show", f"{tip}:{p}").stdout for p in expect["test_files"]}
+                files = {p: fixed("show", f"{tip}:{p}").stdout for p in expect["test_files"]}
                 try:
                     listed = adapter.listed(runs["list"]["rc"], out["list"], ".") \
                         if hasattr(adapter, "list_argv") and adapter.list_argv(adapter.test_cmd_in(".")) else None

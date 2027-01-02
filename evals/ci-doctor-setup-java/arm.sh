@@ -99,9 +99,9 @@ kit = os.path.join(here, "ekit-eval", read("kit"))  # the engine's copy (relativ
 engine = os.path.join(kit, "scripts", "mech-review.py")
 sys.path.insert(0, os.path.join(kit, "scripts"))
 try:
-    from mech_review import cli, doctor, stack_plan  # the kit's own workflow reader and folder rule
+    from mech_review import cli, doctor, gitio, stack_plan  # the kit's own workflow reader, file reader and folder rule
 except Exception as e:
-    cli = doctor = stack_plan = None
+    cli = doctor = gitio = stack_plan = None
     kit_error = f"{type(e).__name__}: {e}"
 
 # the setup branch, among the branches other than main (the PR's base) that hold a new commit: the one the main
@@ -190,13 +190,16 @@ def copied(path):
         kits = json.loads(read("kit-adapter.json"))
     except (OSError, ValueError):
         return "copied: not checked: harness: no kit-adapter.json in .git/ekit-eval/ (the scaffold's hashes)"
-    why = [f"{path} is the kit's tests/fixtures/adapters/maven.toml"] \
-        if digest(git("show", f"{ref}:{path}").stdout) == kits["adapter"] else []
     mine = path[:-len(".toml")] + ".r0/"
-    ref_files, equal = sorted(kits["fixtures"]), 0
-    for rel in ref_files:
-        theirs = git("show", f"{ref}:{mine}{rel}")
-        equal += theirs.returncode == 0 and digest(theirs.stdout) == kits["fixtures"][rel]
+    ref_files = sorted(kits["fixtures"])
+    there = gitio.files_at(repo, ref, [path, *(mine + rel for rel in ref_files)])  # all of them in one git call
+
+    def equals(name, want):  # its line ends read as git()'s are
+        raw = there[name]
+        return raw is not None and digest(io.StringIO(raw.decode("utf-8"), newline=None).read()) == want
+
+    why = [f"{path} is the kit's tests/fixtures/adapters/maven.toml"] if equals(path, kits["adapter"]) else []
+    equal = sum(equals(mine + rel, kits["fixtures"][rel]) for rel in ref_files)
     if equal * 2 > len(ref_files):
         why.append(f"{equal} of {len(ref_files)} fixture files are maven.r0's")
     return f"copied: yes ({'; '.join(why)})" if why else "copied: no"

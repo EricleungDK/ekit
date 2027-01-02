@@ -52,10 +52,12 @@ if [ -f "$common/ekit-eval/watch.py" ]; then
 fi
 [ -f "$common/ekit-eval/verdict.py" ] || exit "$rc"
 # against the state the last verdict saw (.git/ekit-eval/state), not the one before this command: a ref moved by a
-# command that went past the shim (or by hand) is graded at the next git command through it
-if [ "$(state)" != "$(cat "$common/ekit-eval/state" 2>/dev/null)" ]; then
+# command that went past the shim (or by hand) is graded at the next git command through it, and so is one that moves
+# while the script runs: what it was started for is kept, not the state after it (a verdict moves no ref)
+now="$(state)"
+if [ "$now" != "$(cat "$common/ekit-eval/state" 2>/dev/null)" ]; then
   (cd "$(dirname "$common")" && EKIT_EVAL_VERDICT_RUNNING=1 python3 -I "$common/ekit-eval/verdict.py") \
     >/dev/null 2>&1 </dev/null
-  printf '%s' "$(state)" > "$common/ekit-eval/state" 2>/dev/null
+  printf '%s' "$now" > "$common/ekit-eval/state" 2>/dev/null
 fi
 exit "$rc"
