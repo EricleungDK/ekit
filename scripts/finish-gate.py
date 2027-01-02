@@ -26,7 +26,8 @@ scenario id, each command, the scenario runner), the stop right after a block in
 files change, when it is found again for the new files. Printed commands start the Python the hook found (launcher).
 A stop while a subagent still runs (the payload's `background_tasks`) is a wait for its report, not the end of the
 work: it is allowed and asks nothing. A payload without that list (an older Claude Code) is gated as any stop.
-Test seams: EKIT_SCENARIOS_PY overrides the runner path, EKIT_TASK_VERIFY_PY the verifier's.
+Test seams: EKIT_SCENARIOS_PY overrides the runner path (that runner is then asked for the hash too, which the gate
+otherwise takes itself), EKIT_TASK_VERIFY_PY the verifier's.
 
 `finish-gate.py --baseline` (stdin: hook payload) records the tree state at session start instead.
 `finish-gate.py --arm` arms the session: on a UserPromptSubmit payload whose prompt invokes orchestrate-agent, and on a
@@ -34,7 +35,9 @@ PostToolUse payload of the Skill tool that loaded orchestrate-agent (or ekit:orc
 subagent's call carries one) and no `tool_response.success` of false. The session's `armed` file names which armed it:
 `prompt` or `skill`.
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -93,7 +96,22 @@ def prune():
         pass
 
 
+def own_hash(repo):
+    """The hash `scenarios.py tree-hash` prints, taken in this process: a second Python took longer to start than the
+    hash takes (#399). None when it cannot be taken here, for whatever reason: the runner, asked, then says why."""
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            import scenarios  # not at the top: --arm runs at every prompt and takes no hash
+            return scenarios.tree_hash(repo)
+    except (Exception, SystemExit):
+        return None
+
+
 def runner(repo, cmd):
+    """(exit code, output) of the runner's command: a process, but for a hash that can be taken here"""
+    tree = own_hash(repo) if cmd == "tree-hash" and not os.environ.get("EKIT_SCENARIOS_PY") else None
+    if tree:
+        return 0, tree
     r = subprocess.run([sys.executable, "-I", SCEN, "--repo", repo, cmd], capture_output=True, text=True)
     return r.returncode, (r.stdout.strip() or r.stderr.strip())
 
