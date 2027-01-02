@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from unittest import mock
 
@@ -135,6 +136,27 @@ class Where(Case):
     def test_the_stub_needs_no_new_python_where_the_os_can_fork(self):
         self.assertEqual(self.started().stdout, "False\n")
         self.assertEqual(self.forked().stdout, f"{not _kit.WIN}\n")
+
+    def test_a_stub_started_while_another_thread_runs_is_a_new_python(self):
+        # hooks-macos (1) stood still for hours on 2 Jan 2027 (#394): a child forked while another thread may hold a lock
+        # can wait for it forever, and a child that stands still before it closes Popen's pipe holds Popen() itself,
+        # where no timeout reaches
+        for thread in ("main", "worker"):
+            with self.subTest(thread=thread):
+                release, got = threading.Event(), []
+                other = threading.Thread(target=release.wait)
+                other.start()
+                try:
+                    if thread == "main":
+                        got.append(self.forked().stdout)
+                    else:
+                        worker = threading.Thread(target=lambda: got.append(self.forked().stdout))
+                        worker.start()
+                        worker.join()
+                finally:
+                    release.set()
+                    other.join()
+                self.assertEqual(got, ["False\n"])
 
     def test_it_reads_the_stub_as_it_is_now(self):
         self.forked()

@@ -87,8 +87,8 @@ sys.exit(1)
 
 
 class ForkedEngine(_kit.ForkedStub):
-    """samples.py starts a stand-in about 400 times in these tests (#386), several at once from threads of its own. That is
-    safe here: what a stand-in imports, this module has imported, so a fork never waits for another thread's import"""
+    """samples.py starts a stand-in about 400 times in these tests (#386). Those it starts from threads of its own, several
+    at once, are each a new Python: ForkedStub forks only while this process runs one thread (#394)"""
     @staticmethod
     def stub(args):
         script = os.path.basename(args[2]) if args[:2] == [sys.executable, "-I"] and args[2:] else None
