@@ -496,6 +496,7 @@ jobs:
 
 - R3 runs in a separate git worktree at the PR's head, in the project folder, on the changes of `base...head` only. Your checkout is not touched. The diff is made relative to the project folder, and result paths are mapped back to the repo root.
 - R1 checks out the merge base as a worktree too, with the PR's test files on top.
+- Each such worktree is gone when its check ends: `git worktree remove` takes away its folder and git's entry for it. Only when that fails does ekit run `git worktree prune`, which also drops the entry of any other worktree of the repo whose folder is away.
 - **The full name of a test** is read in the checkout the test runs in:
   - A crate root is a file that cargo takes for one: `src/lib.rs`, `src/main.rs`, and each `<name>.rs` and `<name>/main.rs` in `src/bin/`, `tests/`, `examples/` and `benches/`. So is a file that a `path` in `Cargo.toml` names. With `autotests = false` (or `autobins` and so on), a file in that folder counts only when `Cargo.toml` names it: by its `path`, or by the `name` of a `[[test]]` that has no `path`.
   - From a crate root in a folder above the test's file, ekit follows `mod x;` and `mod x { … }` down to the file.

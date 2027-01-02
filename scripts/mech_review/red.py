@@ -111,16 +111,17 @@ def cannot_start(prog, cwd, err):
 
 @contextlib.contextmanager
 def worktree(repo, sha):
-    """Detached checkout of sha in a temp dir; removed and pruned on exit, the caller's checkout untouched."""
+    """Detached checkout of sha in a temp dir; gone on exit, git's entry for it too, the caller's checkout untouched."""
     tmp = tempfile.mkdtemp(prefix="mech-wt-")
     wt = os.path.join(tmp, "wt")
     try:
         git(repo, "worktree", "add", "--detach", wt, sha)
         yield wt
     finally:
-        subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt], capture_output=True)
+        removed = subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", wt], capture_output=True)
         shutil.rmtree(tmp, ignore_errors=True)
-        subprocess.run(["git", "-C", repo, "worktree", "prune"], capture_output=True)
+        if removed.returncode:  # git keeps its entry of the checkout: prune drops it, and that of any other folder away
+            subprocess.run(["git", "-C", repo, "worktree", "prune"], capture_output=True)
 
 
 def check(status, note):
