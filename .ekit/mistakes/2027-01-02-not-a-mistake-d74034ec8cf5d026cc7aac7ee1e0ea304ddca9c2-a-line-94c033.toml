@@ -1,0 +1,6 @@
+result = "Not a mistake: d74034ec8cf5d026cc7aac7ee1e0ea304ddca9c2: a line of the task's own doc claimed more than the code does (R3 finds a Stryker that does not start only when it has a mutant to run); review found it as an optional finding, no step was skipped"
+mistake = "a line of the task's own doc claimed more than the code does (R3 finds a Stryker that does not start only when it has a mutant to run); review found it as an optional finding, no step was skipped"
+evidence = "https://github.com/EricleungDK/ekit/pull/391, review of 66fd6586"
+rounds = ["d74034ec8cf5d026cc7aac7ee1e0ea304ddca9c2"]
+date = "2027-01-02"
+branch = "claude/loop-390-installed-version"

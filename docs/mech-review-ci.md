@@ -2572,7 +2572,11 @@ python3 -I scripts/mech-review.py r0 --repo . --base main --head HEAD --stack py
     - rust `cargo --version`, `rustc --version`, `cargo mutants --version` (its `cargo-mutants` binary under same rules);
     - python `python3 --version`, `python3 -m pytest --version`, `python3 -m pip show mutmut` (no `mutmut --version`: fails outside a project);
     - ts `node --version`, and for `r3` `<program> --version` of absolute `--mutants-cmd` (the pinned Stryker the workflow installs outside the checkout and passes there).
-  - Each runs in empty temp dir with minimal environment, handed only values the engine resolved and checked:
+  - Not started, same line, when its install says the version (#390), after every rule here let it be probed:
+    - ts: `--mutants-cmd` leads to npm's `@stryker-mutator/core` 10.0.0 and probe's `PATH` holds a `node`;
+    - python: `python3` is that of a venv closed to other packages, with pip and mutmut 3.8.1 in it;
+    - so the line does not show a Stryker or pip that is there but does not start. Without a kept pass the R3 control finds such a Stryker; with one, R3 itself does when it has a mutant to run (`n/a`), and with no changed production file nothing does.
+  - Each other one runs in empty temp dir with minimal environment, handed only values the engine resolved and checked:
     - `HOME`, rust toolchain variables, `LANG`/`LC_ALL`;
     - `PATH`: engine's absolute `PATH` entries, each resolved once to its real path, minus relative and empty entries and any whose real path is or lies under reviewed checkout;
     - `JAVA_HOME` as its real path (links resolved), never string set.
@@ -2592,7 +2596,7 @@ python3 -I scripts/mech-review.py r0 --repo . --base main --head HEAD --stack py
     - Maven's probe line reads `mvn --version: Apache Maven 3.9.11 (…); Java version: 21.0.5, vendor: …, runtime: …`.
   - A refused program is named in part's `probes` (`node_modules/.bin/vitest --version: not probed (a path in the project dir, which the PR under review can change)`), never run;
   - what `node_modules` holds and project's `rust-toolchain.toml` (invisible to empty-dir probe) enter fingerprint as data (above).
-  - In CI the key follows the `--mutants-cmd` Stryker's own `--version`, not a run of the project's `node_modules` copy (often `(not installed)`, not the one that runs).
+  - In CI the key follows the version of the `--mutants-cmd` Stryker (its package.json's, or its own `--version`), not a run of the project's `node_modules` copy (often `(not installed)`, not the one that runs).
   - Not covered:
     - adapter file's own installs (`[run].links`), whose versions only its probed programs report;
     - for rust and python an absolute `--mutants-cmd` enters by path only.

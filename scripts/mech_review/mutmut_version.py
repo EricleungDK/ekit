@@ -1,6 +1,6 @@
 """Does mutmut run here, and which one? `mutmut --version` says so, but takes half a second to start (#291). The venv the
 command runs in says the version too, and a listing that ends as mutmut ends one shows that it starts. ekit then starts
-mutmut for its version only when one of these is missing."""
+mutmut for its version only when one of these is missing. pip, which R0's fingerprint asks (#390), reads the same file."""
 import os
 import re
 import shlex
@@ -33,13 +33,30 @@ def installed(cmd):
         # a program whose python is gone does not start: the next one on PATH does
         if not os.access(text[2:python.end() - 1], os.X_OK):
             return None
-        if not ALONE.search(venv.joinpath("pyvenv.cfg").read_bytes()):
-            return None
-        [package] = venv.glob("lib/python3*/site-packages/mutmut-*.dist-info")
-        said = f"\nVersion: {NUMBER}\n".encode() in package.joinpath("METADATA").read_bytes()
+        said = _holds(venv)
     except (OSError, ValueError):  # ValueError: no such folder, or one for each of two pythons
         return None
     return mutmut_results.VERSION + "\n" if said else None
+
+
+def _holds(venv):
+    """the venv sees no other packages than its own, and its mutmut is 3.8.1. Raises OSError or ValueError (not one
+    mutmut) when that cannot be read"""
+    if not ALONE.search(venv.joinpath("pyvenv.cfg").read_bytes()):
+        return False
+    [package] = venv.glob("lib/python3*/site-packages/mutmut-*.dist-info")
+    return f"\nVersion: {NUMBER}\n".encode() in package.joinpath("METADATA").read_bytes()
+
+
+def shown(python):
+    """the version line of `<python> -m pip show mutmut`, when python is the program of a venv that holds pip and mutmut
+    3.8.1 and sees no other packages; else None"""
+    venv = Path(python).parent.parent
+    try:
+        [_] = venv.glob("lib/python3*/site-packages/pip/__main__.py")
+        return f"Version: {NUMBER}" if _holds(venv) else None
+    except (OSError, ValueError):  # as in installed
+        return None
 
 
 def limited(words, runner):
